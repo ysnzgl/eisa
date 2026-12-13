@@ -134,6 +134,17 @@ AUTH_PASSWORD_VALIDATORS = [
 
 AUTH_USER_MODEL = "users.Kullanici"
 
+# Share throttle counters across Gunicorn processes and Kubernetes replicas.
+# Uses the existing database; `migrate` creates the cache table before rollout.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache" if DEBUG
+        else "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "eisa_shared_cache",
+        "OPTIONS": {"MAX_ENTRIES": 100000},
+    },
+}
+
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         # Paneller: httpOnly çerez tabanlı JWT (SEC-002).
@@ -179,6 +190,7 @@ SIMPLE_JWT = {
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": True,
+    "CHECK_REVOKE_TOKEN": True,
 }
 
 # ─── Kiosk IoT Kimlik Dogrulama ──────────────────────────────────────────────
@@ -190,8 +202,8 @@ KIOSK_FLEET_KEY              = config("KIOSK_FLEET_KEY", default="dev_fleet_key"
 KIOSK_PROVISIONING_SECRET    = config("KIOSK_PROVISIONING_SECRET", default="dev_provisioning_secret")
 
 # ─── JWT httpOnly Çerez Ayarları (SEC-002) ──────────────────────────────────
-JWT_AUTH_COOKIE = config("JWT_AUTH_COOKIE", default="eisa_access")
-JWT_REFRESH_COOKIE = config("JWT_REFRESH_COOKIE", default="eisa_refresh")
+JWT_AUTH_COOKIE = config("JWT_AUTH_COOKIE", default="eisa_access_v2")
+JWT_REFRESH_COOKIE = config("JWT_REFRESH_COOKIE", default="eisa_refresh_v2")
 JWT_COOKIE_SAMESITE = config("JWT_COOKIE_SAMESITE", default="Strict")
 JWT_COOKIE_SECURE = config("JWT_COOKIE_SECURE", default=not DEBUG, cast=bool)
 JWT_COOKIE_DOMAIN = config("JWT_COOKIE_DOMAIN", default=None)
@@ -208,6 +220,19 @@ CORS_ALLOWED_ORIGINS = config(
 CORS_ALLOW_ALL_ORIGINS = DEBUG
 # httpOnly JWT çerezlerinin cross-origin panel istekleriyle gönderilebilmesi için.
 CORS_ALLOW_CREDENTIALS = True
+CSRF_TRUSTED_ORIGINS = config(
+    "CSRF_TRUSTED_ORIGINS",
+    default=",".join(CORS_ALLOWED_ORIGINS),
+    cast=lambda v: [s.strip() for s in v.split(",") if s.strip()],
+)
+if DEBUG:
+    # Vite changes Host when proxying to Django but retains the browser Origin.
+    CSRF_TRUSTED_ORIGINS = list(dict.fromkeys([
+        *CSRF_TRUSTED_ORIGINS, "http://localhost:5174", "http://127.0.0.1:5174",
+    ]))
+# The portal obtains a masked token from /api/auth/csrf/; JS need not read cookies.
+CSRF_COOKIE_HTTPONLY = True
+CSRF_COOKIE_SAMESITE = "Strict"
 if not DEBUG and not CORS_ALLOWED_ORIGINS:
     raise ImproperlyConfigured(
         "DJANGO_CORS_ORIGINS üretimde panel domain(leri) ile doldurulmalıdır."
@@ -239,7 +264,7 @@ if not DEBUG:
     SESSION_COOKIE_HTTPONLY = True
     CSRF_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
-    CSRF_COOKIE_SAMESITE = "Lax"
+    CSRF_COOKIE_SAMESITE = "Strict"
     SECURE_HSTS_SECONDS = 31536000  # 1 yıl
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
@@ -473,3 +498,8 @@ LOGGING = {
 # ── APScheduler (django-apscheduler) ─────────────────────────────────────────
 APSCHEDULER_DATETIME_FORMAT = "N j, Y, f:s a"
 APSCHEDULER_RUN_NOW_TIMEOUT = 25  # saniye
+
+# Yalnız ters proxy ağları; internetten gelen başlıklara doğrudan güvenilmez.
+TRUSTED_PROXY_CIDRS = config("TRUSTED_PROXY_CIDRS", default="", cast=Csv())
+CONTRACT_SMS_BACKEND = config("CONTRACT_SMS_BACKEND", default="")
+CONTRACT_LIBREOFFICE_BIN = config("CONTRACT_LIBREOFFICE_BIN", default="")

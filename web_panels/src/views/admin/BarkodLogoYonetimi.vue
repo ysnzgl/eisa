@@ -349,9 +349,14 @@ function kioskHedefOzeti(logo) {
     </table>
 
     <!-- Form modal -->
-    <div v-if="formOpen" class="modal-overlay" @click.self="closeForm">
+    <div v-if="formOpen" class="modal-overlay">
       <div class="modal-box">
-        <h2>{{ editingId ? 'Logo Düzenle' : 'Yeni Logo' }}</h2>
+        <div class="modal-header">
+          <h2>{{ editingId ? 'Logo Düzenle' : 'Yeni Logo' }}</h2>
+          <button type="button" class="modal-close" aria-label="Kapat" @click="closeForm">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
 
         <div class="form-group">
           <label>Ad *</label>
@@ -481,7 +486,10 @@ function kioskHedefOzeti(logo) {
 /* Modal */
 .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; z-index: 1000; }
 .modal-box { background: #fff; border-radius: 8px; padding: 1.5rem; width: 620px; max-height: 90vh; overflow-y: auto; }
-.modal-box h2 { font-size: 1.2rem; font-weight: 600; margin-bottom: 1rem; }
+.modal-box h2 { font-size: 1.2rem; font-weight: 600; }
+.modal-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
+.modal-close { width: 2rem; height: 2rem; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; background: none; border: none; border-radius: 6px; color: #6b7280; cursor: pointer; }
+.modal-close:hover { background: #f3f4f6; color: #111827; }
 .modal-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #e5e7eb; }
 
 /* Form */

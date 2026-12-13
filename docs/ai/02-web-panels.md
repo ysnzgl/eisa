@@ -1,5 +1,32 @@
 # Web Panels — Vue 3 + Vite + Pinia + Tailwind CSS
 
+## Orijinal fatura PDF’si (2026-12-13)
+
+Yönetici **Abonelik ve Ödeme → Faturalar → PDF ekle** üzerinden dosyayı seçer, eczaneyi kontrol eder ve kaydeder. **PDF yüklendi** bağlantısı aynı ekranda indirmeye ve değiştirmeye izin verir. Eczacı **Hesabım ve Ödemeler → Faturalarım → PDF indir** ile dosyayı alır. Her iki panelde `FaturaPdfIndir.vue` oturum üzerinden indirme yapar.
+
+## Ödeme takvimi (2026-12-13)
+
+`SozlesmeForm` tarih seçimini ve sunucudaki peşin kullanım hesabının önizlemesini içerir. Onaylı sözleşmede ödeme takvimi ayrı düzenlenir. Eczacı Hesabım ekranında sıradaki faturayı, her iki panel de kesim ve son ödeme günlerini gösterir.
+
+## Sözleşme v2 arayüzü (2026-12-13)
+
+`SozlesmeForm` yeni sürümde eczane/eczacı, SMS cep telefonu, banka/depozito, teslim personeli/saati ve taksit takvimi alanlarını içerir. Ek-1 sabit matrisine göre 24 ay + en fazla 6 ay öteleme, peşin/2/4 ay/tahsis kullanılır. Yönetici yeni kayıt, talep onayı ve eczane oluşturma aynı alanları iletir. `SozlesmeMatbu` eczacıya Bölüm J kutusu + SMS kodu, Ek-2 sekmesi ve PDF indirme sunar. Onaylı form salt okunur; imzalı Ek-2 ayrı yüklenir. [Akış](../abonelik-sozlesme-v2-2026-12-13.md).
+
+## Ürün Kutucuğu Sponsorluk (2026-12-13)
+
+- **Eczacı QR detayı:** `QrSessionCard` içinde, etken madde seçiminin altında `components/pharmacist/SponsorUrunKutulari.vue` en fazla 5 kutu gösterir (en fazla 180×240, 3:4, "Sponsorlu" rozeti + ürün adı). Yalnız `readonly=false` (eczacı) görünümünde yüklenir; admin oturum detayında yoktur. Gösterim: kutu ≥%50 görünür 1 sn kalınca bir kez; tıklama: büyük görsel açılır (yalnız X ile kapanır) ve tıklama bildirilir. Servis çağrıları `__silent`; hata olursa bölüm gizlenir, satış akışı etkilenmez. `SessionDetailModal` en fazla 1000px; dar ekranda şerit kendi içinde yatay kayar (`contain: inline-size`).
+- **Admin ekranı:** `/admin/urun-sponsorluklari` (`views/admin/UrunSponsorluklari.vue`, menü: Sponsorluk & Yayın → Ürün Kutucuğu Sponsorluk). KPI'lar (aktif, toplam görünür gösterim, teslimatı geride, paketi tamamlanan), arama + durum segmenti, teslimat ilerleme çubuğu (Planda/Geride/Tamamlandı/Başlamadı), tıklama oranı; Rapor, Düzenle, Duraklat/Sürdür, Sil.
+- **Tanım modalı (4 adım):** Bilgiler (Ürün Kutucuğu tarifesi, gösterim paketi, tarih, KDV dahil tutar ve günlük ortalama) → Ürünler (3:4, ≥360×480, ≤500 KB PNG/JPG/WebP istemcide doğrulanır; ad, etken maddeler, yayında, sıralama; en fazla 10) → Hedefleme (tüm/bölge/il-ilçe/seçili eczaneler + tahmini envanter; paket satılabiliri aşarsa uyarı, kayıt engellenmez) → Özet (eczacının göreceği 5'li şerit önizlemesi).
+- **Rapor:** teslim/hedef, teslimat hızı, tıklama, bonus; günlük gösterim çubukları + plan çizgisi (hover ipucu), gösterim kaynağı (eşleşme/adil dağıtım/bonus), ürün ve ilk 10 eczane tabloları, günlük tablo, çok sayfalı Excel.
+- **Diğer ekranlar:** Sponsorluk Tarifeleri'nde "Ürün kutucuğu sponsorluğu" türü (1.000 gösterim bedeli, cihaz aralığı gizli). Sponsorluk Tanımları tarife listesinde bu tür görünmez. Sponsor Tahsilatları `?kanal=TUMU` ile tüm kampanyaları listeler; ürün kutucuğu tahsilatında "Katkı payı yok" görünür ve katkı hesaplama düğmesi yoktur.
+- **Testler:** `components/__tests__/sponsor_urun_kutulari.test.js`, `views/admin/__tests__/urun_sponsorluklari.test.js`, görsel akış `tests/visual/urun-kutusu.spec.js` (sentetik API).
+
+## Modal kapatma kuralı (2026-12-13)
+
+- Panel modalları, çekmeceleri (`WsCekmece`) ve onay pencereleri backdrop'a (boşluğa) tıklanınca veya `Escape` ile **kapanmaz**. Kapatma yalnız açık düğmelerle yapılır: başlıktaki çarpı (X) ve varsa footer'daki Vazgeç/İptal/Kapat. Yarım kalan form verisinin yanlışlıkla kaybolması önlenir.
+- Yeni modal eklerken backdrop'a `@click.self`/`@mousedown.self`, modala `keydown` Escape dinleyicisi koyma; başlığa `eisa-modal-close` sınıflı X düğmesi ekle. X'i olmayan onay pencereleri (`EisaConfirm`, `EisaDeleteConfirm`) Vazgeç düğmesiyle kapanır.
+- İstisnalar (modal değildir): `AdminLayout` mobil off-canvas menüsü ve `SiteArama` (Ctrl+K arama paleti) dış tıklama/`Escape` ile kapanmaya devam eder.
+
 ## Sözleşme ekranları ve fiziksel cihazlar (2026-11-08)
 
 - Bölge `/admin/regions`, tarife `/admin/sponsorship-tariffs`, sponsor mali işlemleri `/admin/sponsor-payments` ayrı ekranlardır. Eski `/admin/sponsorship-settings` tarifeye yönlenir.
@@ -158,7 +185,7 @@
 
 Tüm componentler tek dosyalı Vue 3 Composition API (`.vue` dosyaları). Liste:
 - Form componentleri (input/select/button wrapper'ları)
-- Modal/Dialog componentleri
+- Modal/Dialog componentleri (kapatma kuralı: yalnız X / açık düğmeler — bkz. "Modal kapatma kuralı")
 - Table/List componentleri (kampanya listesi, kiosk listesi, vb.)
 
 (Detaylı component listesi gerekirse `src/components/` klasörü taranabilir; şimdilik top-level view'ler yeterli)
@@ -391,7 +418,7 @@ window.EISA_API_BASE_URL = 'http://localhost:8000';
 4. `GET /api/analytics/sessions/?qr_kodu={qr_kodu}` çağrılır.
 5. Backend 400/403/404 durumlarını ayrıştırır; UI bunu ayrı mesajlarla gösterir.
 6. Başarılı response'da oturum detayları, soru-cevap çözümü ve etken madde detayları gösterilir. `source` alanına göre kiosk önerileri ile eczacının sonradan ekledikleri ayrı bölümlerde; eklenenler indigo bilgi stiliyle sunulur.
-7. Detay yüklendikten sonra eczacı için `POST /api/analytics/sessions/{id}/mark-reviewed/` çağrılır; admin görüntülemesi mutation yapmaz.
+7. Detay yüklendikten sonra eczacı için `POST /api/analytics/sessions/{id}/mark-reviewed/` çağrılır; admin görüntülemesi mutation yapmaz. Böylece hareket `status=1` olur ve panelde **"Okutuldu"** görünür: Kiosk Hareketleri (admin+eczacı) `SessionsPanel` Danışma sütunu (`0` → Bekliyor, `1` → Okutuldu pill, sonuçlananlar ✓ ikonu), QR ekranı "Son 10 Bekleyen" listesindeki rozet ve Excel "Satış Sonucu" sütunu.
 8. Eczacı modalı sonuç girilene kadar çarpı/Kapat/Escape/backdrop ile kapanmaz. Açık kayıt kullanıcı+eczane anahtarlı `sessionStorage` ile yenilemede geri yüklenir; yeni QR fonksiyon seviyesinde engellenir.
 9. `POST /api/analytics/sessions/{id}/complete/` zorunlu `sale_result` (`sold|not_sold`) ve opsiyonel `ingredient_ids` alır. Diğer etken maddeler yalnız aramalı mevcut katalogdan çoklu seçilir.
 10. “Satış yapılmadı” (`status=3`) kaydı tekrar açıldığında etken madde seçimi ve “EVET - Satış Yaptım” formu görünür; mevcut not korunur. Başarılı güncellemede QR işlem listeleri ve Kiosk Hareketleri'nin açık oturum/satış sekmesi yenilenir. Satış yapılmış kayıtlar ve admin görünümü salt okunurdur.

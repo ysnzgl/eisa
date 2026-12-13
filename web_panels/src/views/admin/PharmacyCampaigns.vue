@@ -336,7 +336,7 @@ function targetSummary(c) {
 
     <!-- Form Modal -->
     <Teleport to="body">
-      <div v-if="formOpen" class="eisa-modal-backdrop" @click.self="closeForm">
+      <div v-if="formOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal ph-form-modal">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">{{ editingId ? 'Kampanya Düzenle' : 'Yeni Kampanya' }}</h3>

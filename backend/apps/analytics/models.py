@@ -103,7 +103,7 @@ class OturumLogu(BaseModel):
     danisma_notu = models.TextField(blank=True)
     class SatisDurumu(models.IntegerChoices):
         BEKLIYOR = 0, "Bekliyor"
-        INCELENDI = 1, "İncelendi"
+        INCELENDI = 1, "Okutuldu"
         SATIS_YAPILDI = 2, "Satış yapıldı"
         SATIS_YAPILMADI = 3, "Satış yapılmadı"
 

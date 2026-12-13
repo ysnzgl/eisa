@@ -34,7 +34,6 @@ function close() {
         v-if="open"
         class="fixed inset-0 z-[60] flex items-center justify-center p-4"
         style="background: rgba(15,23,42,0.45); backdrop-filter: blur(6px);"
-        @click.self="close"
       >
         <div
           class="w-full max-w-2xl bg-white border border-gray-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col"

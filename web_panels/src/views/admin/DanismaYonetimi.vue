@@ -296,7 +296,6 @@ const iconPickerOpen = ref(false);
       <div
         v-if="catModalOpen"
         class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
-        @click.self="closeCatModal"
       >
         <Transition name="modal" appear>
           <div v-if="catModalOpen" class="question-modal w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl">

@@ -220,7 +220,7 @@ onMounted(load);
     </template>
 
     <Teleport to="body">
-      <div v-if="bankModalOpen" class="eisa-modal-backdrop" @click.self="closeBankModal">
+      <div v-if="bankModalOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal bank-modal" role="dialog" aria-modal="true">
           <div class="eisa-modal-header"><div><p class="eisa-eyebrow">EFT / HAVALE</p><h3 class="eisa-modal-title">{{ editingBankId ? 'Banka Hesabını Düzenle' : 'Yeni Banka Hesabı' }}</h3></div><button class="eisa-modal-close" @click="closeBankModal"><i class="fa-solid fa-xmark"></i></button></div>
           <form @submit.prevent="saveBank">

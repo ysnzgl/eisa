@@ -19,6 +19,7 @@ PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
 # Throttle devre dışı — test sonuçlarını etkilemesin
 REST_FRAMEWORK["DEFAULT_THROTTLE_CLASSES"] = []
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
 # Sentry devre dışı
 SENTRY_DSN = ""

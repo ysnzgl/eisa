@@ -1,7 +1,10 @@
 ﻿"""Kullanici gorunumleri — JWT korumali profil + admin CRUD."""
+from django.db import transaction
+from django.utils import timezone
 from rest_framework import generics, mixins, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
 from core_api.cookie_jwt import JWTCookieAuthentication as JWTAuthentication
 
@@ -61,8 +64,11 @@ class KullaniciViewSet(viewsets.ModelViewSet):
         user = self.get_object()
         serializer = ResetPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user.set_password(serializer.validated_data["password"])
-        user.save(update_fields=["password"])
+        with transaction.atomic():
+            user.set_password(serializer.validated_data["password"])
+            user.save(update_fields=["password"])
+            for token in OutstandingToken.objects.filter(user=user, expires_at__gt=timezone.now()):
+                BlacklistedToken.objects.get_or_create(token=token)
         return Response({"detail": "Parola güncellendi."}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["post"], url_path="activate")

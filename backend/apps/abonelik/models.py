@@ -8,7 +8,7 @@ Abonelik (Sözleşme) ve Ödeme modelleri.
   - `CihazOdemePlani`: Cihaz donanım bedelinin peşin fiyat + vade farkı ile
     4 veya 8 taksite bölünmesi.
   - `Fatura`: Cariye borç olarak yansıyan kalem (kullanım bedeli veya cihaz
-    taksiti). Ödeme yapılmazsa vade + grace sonrası GECIKTI olur.
+    taksiti). Ödeme yapılmazsa vadeyi izleyen gün GECIKTI olur.
   - `Odeme`: Bir faturaya karşılık kaydedilen tahsilat (mock/manuel).
 
 Tarih aritmetiği ay-bazlıdır; `apps.abonelik.services.add_months` kullanılır.
@@ -58,6 +58,7 @@ class Sozlesme(BaseModel):
         help_text="Demo sözleşme süresi (gün, en fazla 30). Standart'ta boş.",
     )
     baslangic_tarihi = models.DateField(help_text="Sözleşme başlangıç tarihi.")
+    ilk_fatura_odeme_tarihi = models.DateField(null=True, blank=True)
     oteleme_ay = models.PositiveSmallIntegerField(
         default=0,
         help_text="Kullanım bedeli öteleme süresi (ay). Bu süre kadar fatura kesilmez "
@@ -147,6 +148,29 @@ class Sozlesme(BaseModel):
     ek2_islak_yukleme_tarihi = models.DateTimeField(null=True, blank=True)
     gercek_imza_tarihi = models.DateField(null=True, blank=True)
     sozlesme_surumu = models.CharField(max_length=32, default="2026-EK1")
+    metin_tarihi = models.DateField(null=True, blank=True)
+    eczane_unvani = models.CharField(max_length=255, blank=True, default="")
+    eczane_adresi = models.TextField(blank=True, default="")
+    eczaci_adi = models.CharField(max_length=128, blank=True, default="")
+    eczaci_sms_telefon = models.CharField(max_length=20, blank=True, default="")
+    odeme_iban = models.CharField(max_length=34, blank=True, default="")
+    odeme_banka = models.CharField(max_length=128, blank=True, default="")
+    depozito = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    teslim_eden = models.CharField(max_length=128, blank=True, default="")
+    teslim_eden_gorev = models.CharField(max_length=128, blank=True, default="")
+    teslim_eden_telefon = models.CharField(max_length=20, blank=True, default="")
+    teslim_saati = models.TimeField(null=True, blank=True)
+    # Yeni belgeler hazırlanırken alınır; dış kayıtlardaki değişikliklerden etkilenmez.
+    ek1_docx_snapshot = models.BinaryField(null=True, blank=True)
+    ek2_docx_snapshot = models.BinaryField(null=True, blank=True)
+    onaya_sunulan_ek1_docx = models.BinaryField(null=True, blank=True)
+    belge_hash = models.CharField(max_length=64, blank=True, default="")
+    belge_eksikleri = models.JSONField(default=dict, blank=True)
+    eczaci_onay_cihaz = models.TextField(blank=True, default="")
+    eczaci_onay_surumu = models.CharField(max_length=32, blank=True, default="")
+    onay_kayit_no = models.UUIDField(null=True, blank=True, unique=True)
+    onemli_hukumler_onay_tarihi = models.DateTimeField(null=True, blank=True)
+    onay_kaniti = models.JSONField(default=dict, blank=True)
     bolge_snapshot = models.JSONField(default=dict, blank=True)
     sponsorluk_tarifeleri_snapshot = models.JSONField(default=list, blank=True)
     onayli_sozlesme_metni = models.TextField(
@@ -195,7 +219,7 @@ class Sozlesme(BaseModel):
 
     @property
     def kullanim_bedeli_baslangic(self):
-        """İlk kullanım bedeli faturasının kesileceği dönem (öteleme sonrası)."""
+        """Öteleme sonrası ücretli hizmetin başladığı gün."""
         from apps.abonelik.services import add_months
 
         if self.is_demo:
@@ -285,6 +309,23 @@ class Sozlesme(BaseModel):
         return (self.aylik_kullanim_bedeli * sinirli_ay).quantize(Decimal("0.01"))
 
 
+class SozlesmeSMSDogrulama(models.Model):
+    """Tek kullanımlık onay; kod açık metin olarak tutulmaz."""
+
+    sozlesme = models.OneToOneField(Sozlesme, on_delete=models.CASCADE, related_name="sms_dogrulama")
+    kullanici = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    telefon = models.CharField(max_length=20)
+    kod_hash = models.CharField(max_length=128)
+    belge_hash = models.CharField(max_length=64)
+    gonderildi = models.DateTimeField()
+    son_gecerlilik = models.DateTimeField()
+    deneme = models.PositiveSmallIntegerField(default=0)
+    kullanildi = models.DateTimeField(null=True, blank=True)
+    pencere_baslangic = models.DateTimeField()
+    gonderim_sayisi = models.PositiveSmallIntegerField(default=0)
+    saglayici_kayit_no = models.CharField(max_length=128, blank=True, default="")
+
+
 class SozlesmeUzatma(BaseModel):
     """Bir sözleşmeye uygulanan uzatma veya iptal kaydı."""
 
@@ -354,6 +395,8 @@ class CihazOdemePlani(BaseModel):
         help_text="Cihaz tanımı / marka-model / açıklama; manuel olarak girilebilir.",
     )
     # Satılık alanları
+    birim_satis_bedeli = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True,
+        help_text="Sürümlü Ek-1 tablosundaki seçilen vadeye ait kesin birim bedel.")
     pesin_fiyat = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True,
         help_text="Birim peşin fiyat (TL). Satılıkta zorunlu.",
@@ -394,6 +437,8 @@ class CihazOdemePlani(BaseModel):
         help_text="KDV tevkifat oranı.",
     )
     baslangic_tarihi = models.DateField(help_text="İlk faturalandırma ayı.")
+    ilk_taksit_tarihi = models.DateField(null=True, blank=True)
+    taksit_gunu = models.PositiveSmallIntegerField(null=True, blank=True)
     durum = models.CharField(
         max_length=16, choices=Durum.choices, default=Durum.AKTIF, db_index=True
     )
@@ -412,6 +457,8 @@ class CihazOdemePlani(BaseModel):
         """Satılık: adet × peşin × (1 + vade%). Kiralık: adet × aylık kira."""
         if self.tip == self.Tip.KIRALIK:
             return ((self.aylik_kira_bedeli or Decimal("0.00")) * Decimal(self.adet)).quantize(Decimal("0.01"))
+        if self.tip == self.Tip.SATILIK and self.birim_satis_bedeli is not None:
+            return (self.birim_satis_bedeli * self.adet).quantize(Decimal("0.01"))
         if not self.pesin_fiyat:
             return Decimal("0.00")
         oran = (Decimal("100.00") + self.vade_farki_orani) / Decimal("100.00")
@@ -577,6 +624,10 @@ class Fatura(BaseModel):
     kesim_tarihi = models.DateField(null=True, blank=True, db_index=True)
     hizmet_baslangic = models.DateField(null=True, blank=True)
     hizmet_bitis = models.DateField(null=True, blank=True)
+    # Düzeltmede aynı kıst oranı kullanılmalı.
+    kullanim_tam_ay = models.PositiveSmallIntegerField(default=1)
+    kullanim_ek_gun = models.PositiveSmallIntegerField(default=0)
+    kullanim_baz_gun = models.PositiveSmallIntegerField(default=0)
     matrah = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     kdv_tutari = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     tevkifat_tutari = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
@@ -601,11 +652,17 @@ class Fatura(BaseModel):
                 condition=models.Q(cihaz_plani__isnull=False),
                 name="uniq_fatura_plan_tip_donem",
             ),
-            # Cihaz planına bağlı olmayan kalemlerde eczane + tip + dönem tekildir.
+            # Takvim değiştiğinde aynı ayda birden fazla hizmet aralığı olabilir.
             models.UniqueConstraint(
                 fields=["eczane", "tip", "donem"],
-                condition=models.Q(cihaz_plani__isnull=True, taksit_no__isnull=True),
+                condition=models.Q(cihaz_plani__isnull=True, taksit_no__isnull=True)
+                & ~models.Q(tip="KULLANIM_BEDELI", hizmet_baslangic__isnull=False),
                 name="uniq_fatura_plansiz_tip_donem",
+            ),
+            models.UniqueConstraint(
+                fields=["sozlesme", "hizmet_baslangic"],
+                condition=models.Q(tip="KULLANIM_BEDELI", hizmet_baslangic__isnull=False),
+                name="uniq_fatura_kullanim_baslangic",
             ),
         ]
 
@@ -616,6 +673,28 @@ class Fatura(BaseModel):
     def acik(self) -> bool:
         """Henüz ödenmemiş (borç) mu?"""
         return self.durum in (self.Durum.BEKLIYOR, self.Durum.GECIKTI)
+
+    @property
+    def orijinal_pdf(self):
+        return next((pdf for pdf in self.pdfler.all() if pdf.aktif), None)
+
+
+class FaturaPdf(BaseModel):
+    """Muhasebe belgesinin her yüklemesi ayrı saklanır. Yalnız güncel belge paylaşılır."""
+
+    fatura = models.ForeignKey(Fatura, on_delete=models.PROTECT, related_name="pdfler")
+    object_key = models.CharField(max_length=255, unique=True)
+    checksum = models.CharField(max_length=71)
+    boyut = models.PositiveIntegerField()
+    aktif = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "abonelik_fatura_pdfleri"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["fatura"], condition=models.Q(aktif=True), name="uniq_aktif_fatura_pdf",
+            ),
+        ]
 
 
 class Odeme(BaseModel):

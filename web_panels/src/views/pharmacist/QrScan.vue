@@ -302,6 +302,7 @@ function openPendingSession(item) {
                   <span class="qr-pending-code">{{ item.qr_kodu || '—' }}</span>
                   <span class="qr-pending-meta">
                     {{ item.kiosk_detay?.ad || item.kiosk_ad || 'Kiosk' }}
+                    <span v-if="Number(item.status) === 1" class="eisa-pill eisa-pill-info" style="font-size:0.65rem;margin-left:0.35rem;">Okutuldu</span>
                   </span>
                 </div>
                 <div class="qr-pending-side">

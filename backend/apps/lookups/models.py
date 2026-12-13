@@ -46,6 +46,26 @@ class Ilce(LookupModel):
         return f"{self.ad} / {self.il.ad}"
 
 
+class VergiDairesi(LookupModel):
+    """GIB vergi daireleri — Eczane.vergi_dairesi referansi.
+
+    `kod` GIB'in 6 haneli daire kodudur; ilk 3 hane il plaka kodudur.
+    """
+
+    il = models.ForeignKey(Il, on_delete=models.PROTECT, related_name="vergi_daireleri")
+    kod = models.CharField(max_length=6, unique=True)
+    ad = models.CharField(max_length=128)
+
+    class Meta:
+        db_table = "vergi_daireleri"
+        ordering = ("il__ad", "ad")
+        verbose_name = "Vergi Dairesi"
+        verbose_name_plural = "Vergi Daireleri"
+
+    def __str__(self) -> str:
+        return self.ad
+
+
 class Cinsiyet(LookupModel):
     """Cinsiyet sabitleri (Kadin, Erkek, Diger)."""
 

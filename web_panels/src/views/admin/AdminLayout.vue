@@ -140,6 +140,7 @@ const adminNavGroups = [
     { to: '/admin/sponsorship-tariffs', icon: 'fa-tags', label: 'Sponsorluk Tarifeleri' },
     { to: '/admin/sponsor-payments', icon: 'fa-building-columns', label: 'Sponsor Tahsilatları' },
     { to: '/admin/pharmacy-campaigns',  icon: 'fa-prescription-bottle-medical', label: 'Eczacı Ekran Sponsorluk' },
+    { to: '/admin/urun-sponsorluklari', icon: 'fa-box-open',   label: 'Ürün Kutucuğu Sponsorluk' },
     { to: '/admin/barkod-logolar',      icon: 'fa-barcode',    label: 'Barkod Logo Sponsorluk' },
   ] },
   { key: 'web-sitesi', title: 'Web Sitesi', icon: 'fa-globe', web: true },

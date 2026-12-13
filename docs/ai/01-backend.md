@@ -1,5 +1,17 @@
 # Backend — Django 5 + DRF + PostgreSQL
 
+## Orijinal fatura PDF’leri (2026-12-13)
+
+`abonelik.0029_fatura_pdf` ile her yükleme için bir `FaturaPdf` satırı tutulur. Fatura başına en fazla bir kayıt aktiftir. `invoice_pdf.py` dosyayı RustFS üzerinde `faturalar/<fatura_id>/<uuid>.pdf` altında saklar. Bu dizine anonim okuma ve otomatik silme izni verilmemelidir. Genel medya proxy’si bu dizini sunmaz. İndirme sırasında sunucu boyutu ve SHA-256 özetini doğrular.
+
+## Peşin faturalama güncellemesi (2026-12-13)
+
+Yeni sürüm `2026-12-13-v2.1` Ek-1 E'de 10 takvim günü vade kullanır. Günlük iş ve önizleme için `services.kullanim_donemi` ilk kesimde ara günleri gelecek aya ekler. Gerçek kesim tarihi + 10 gün kuralı önceki 7 iş günlük vadenin yerini aldı. Vade sonrası gecikme ve erişim kısıtı ayrı hesaplanır. [Takvim](../abonelik-sozlesme-v2-2026-12-13.md).
+
+## Sözleşme v2 ve SMS onayı (2026-12-13)
+
+Yeni sözleşmeler `2026-12-13-v2` sürüm/tarih ve Ek-1/Ek-2 DOCX kopyalarıyla oluşturulur. `contract_versions`, `contract_v2`, `contract_approval`, `contract_pdf` modülleri; migration `abonelik.0026/0027`. Önemli hükümler kabulü + süreli, deneme/gönderim sınırlı SMS kodu; sürüm, hash, IP, cihaz ve zaman kanıtı. Onaylı koşullar/planlar düzenlenemez. Ek-2 yüklemesi ana sözleşmenin onayını değiştirmez. PDF için Docker imajında LibreOffice bulunur. SMS sağlayıcısı henüz seçilmedi; yapılandırma yokken onay kapalıdır. [Ayrıntı ve kurulum](../abonelik-sozlesme-v2-2026-12-13.md).
+
 ## Abonelik sözleşmesi ve sponsorluk mali akışı (2026-11-08)
 
 Kullanıcı incelemesi düzeltmesi: `pharmacies.0019` fiziksel seri envanterini, `abonelik.0025` ödeme planı-cihaz bağını ekler. Provizyon ve mevcut kiosk eşleştirmesi aynı atomik servisle yapılır. Kaynak DOCX'ler SHA-256 kaydıyla `backend/contract_templates` içinde saklanır; yeni sürümde görüntüleme tam doldurulan DOCX'ten HTML üretir. Admin ve eczacı indirmesi aynı üreticiyi kullanır; eczacı sorgusu kendi eczanesiyle sınırlanır. Ek-2 manuel 4/5/7 bölümleri ve Ek-1 sabit paket/teyit hükümleri korunur. Bölge/tarife API'sinde kullanıcıdan kod istenmez.
@@ -129,7 +141,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 | `/api/abonelik/faturalarim/` | `FaturalarimView` | JWT (Eczacı) | Kendi eczanesinin faturaları |
 | `/api/abonelik/faturalarim/{id}/ode/` | `FaturaOdeView` | JWT (Eczacı) | Kendi faturasını öder (mock tahsilat) |
 | `/api/announcements/duty/` | `DutyCalendarView` | JWT (Eczacı) | Ay bazlı nöbet günü / nöbetim yok kaydı |
-| `/api/analytics/sessions/{id}/mark-reviewed/` | `OturumLoguMarkReviewedView` | JWT (Eczacı) | Tarihsel eczane scope'unda idempotent `BEKLIYOR -> INCELENDI` |
+| `/api/analytics/sessions/{id}/mark-reviewed/` | `OturumLoguMarkReviewedView` | JWT (Eczacı) | Tarihsel eczane scope'unda idempotent `BEKLIYOR -> INCELENDI` ("Okutuldu") |
 | `/api/analytics/dashboard-series/` | `DashboardSeriesView` | JWT (Admin/Eczacı) | İstanbul zamanıyla aylık/haftalık etkileşim ve satış serileri |
 | `/api/pharmacies/kiosks/{id}/transfer/` | `KioskViewSet.transfer` | JWT (SuperAdmin) | Transaction'lı eczane taşıma ve atama geçmişi |
 | `/api/announcements/admin/duty/` | `AdminDutyCalendarView` | JWT (SuperAdmin) | Eczane+ay bazlı salt-okunur nöbet görünümü |
@@ -179,7 +191,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 - `KioskProvisioningRequest`: Kayıtsız kiosk onay talebi (UUID pk, mac_adresi, **device_id** (max 36, partial-unique non-empty), hostname, device_metadata JSON, status PENDING/APPROVED/REJECTED, last_seen_at, request_count, approved_by/at, rejected_by/at, rejection_reason, kiosk FK nullable). Onay anında `device_id` `Kiosk.device_id`'ye aktarılır. **Raw fleet_key/provision_secret saklanmaz.**
 
 ### Analytics (`apps.analytics`) *(updated 2026-08-11)*
-- `OturumLogu`: Anonim session; olay anındaki `eczane` snapshot FK'si authoritative'dir. Satış iş akışı `status` (`0 BEKLIYOR`, `1 INCELENDI`, `2 SATIS_YAPILDI`, `3 SATIS_YAPILMADI`) ve sonuç zamanı `result_at` ile tutulur. Nullable Boolean `sold` yalnız geriye uyumluluk alanıdır ve merkezi satış service'i dışında yazılmaz.
+- `OturumLogu`: Anonim session; olay anındaki `eczane` snapshot FK'si authoritative'dir. Satış iş akışı `status` (`0 BEKLIYOR`, `1 INCELENDI` — etiket/panel adı **"Okutuldu"**: eczacı QR'ı okutunca set edilir, `2 SATIS_YAPILDI`, `3 SATIS_YAPILMADI`) ve sonuç zamanı `result_at` ile tutulur. Nullable Boolean `sold` yalnız geriye uyumluluk alanıdır ve merkezi satış service'i dışında yazılmaz.
 - `OturumCevap`: Normalize cevaplar.
 - `OturumOnerilenEtkenMadde`: Normalize önerilen etken maddeler.
 
@@ -228,6 +240,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 - `Creative` API: `duration_seconds` 1..60; grid uyumu {15,30,45,60}.
 - `IdleScreenContent` API *(2026-08-16)*: `GET/POST/PUT/PATCH/DELETE /api/campaigns/v2/idle-contents/` (JWT SuperAdmin, router basename `dooh-idle-content`); serializer alanları `id, baslik, baslik_en, metin, metin_en, aktif, kategori, created_at, updated_at`. Eski `/api/campaigns/v2/house-ads/` viewset kaldırıldı.
 - Yerleşim: `apps/campaigns/services/sponsorship_engine.py` tek homojen deterministik motor (plan_day / plan_kiosk_day / persist_day / validate_kiosk / probe_window / simulate_scenario). Eski `scheduler.py`, `placement_engine_v2.py`, `activation_service.py`, `quota_service.py`, `follows_service.py` **kaldırıldı**. PricingMatrix / PlaylistTemplate / HourPlan / DayPlan **kaldırıldı**.
+- **Ürün kutucuğu** *(2026-12-13)*: `Campaign.kanal` (`KIOSK_EKRAN`/`URUN_KUTUSU`), `UrunSponsorluk` (paket + hedefleme + teslimat sayaçları), `SponsorUrun`, `OturumSponsorUrun` (oturum başına seçim ve gösterim/tıklama kanıtı). Servis `services/urun_kutusu.py` (seçim, hız puanı, rapor, envanter), API `views_urun.py`. Katkı payına girmez. Ayrıntı `08-dooh-advertising.md`.
 
 ### Analytics (`apps.analytics`)
 - `OturumLogu`: (see above — updated 2026-07-20)

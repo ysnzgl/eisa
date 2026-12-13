@@ -536,7 +536,7 @@ function fmtDate(iso) {
 
     <!-- Form Modal -->
     <Teleport to="body">
-      <div v-if="formOpen" class="eisa-modal-backdrop" @click.self="closeForm">
+      <div v-if="formOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal cm-form-modal">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">{{ editingId ? 'İçerik Düzenle' : 'Yeni İçerik' }}</h3>
@@ -651,7 +651,7 @@ function fmtDate(iso) {
 
     <!-- Excel Import Modal -->
     <Teleport to="body">
-      <div v-if="importOpen" class="eisa-modal-backdrop" @click.self="closeImport">
+      <div v-if="importOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal cm-import-modal">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">Excel İçe Aktar</h3>
@@ -700,7 +700,7 @@ function fmtDate(iso) {
 
     <!-- Silme Onay Modalı -->
     <Teleport to="body">
-      <div v-if="deleteTarget" class="eisa-modal-backdrop" @click.self="cancelDelete">
+      <div v-if="deleteTarget" class="eisa-modal-backdrop">
         <div class="eisa-modal cm-confirm-modal">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">İçeriği Sil</h3>

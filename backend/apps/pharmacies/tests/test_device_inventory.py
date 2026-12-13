@@ -71,15 +71,15 @@ def test_sozlesme_onizlemesi_ve_indirme_ayni_dolu_belgeyi_kullanir(admin_client,
     assert "SN-555" in preview.data["html"]
     assert "K21" in preview.data["html"]
     if kind == "EK1":
-        assert "Seçilen model: Tahsis" in preview.data["html"]
-        assert "Taksit takvimi: Tahsis" in preview.data["html"]
-        assert "Paket kapsamı" in preview.data["html"]
-        assert "teyit ediniz" in preview.data["html"]
+        assert "Tahsis (bedel:" in preview.data["html"]
+        assert "Taksit takvimi bu bölüme eklenir: Tahsis" in preview.data["html"]
+        assert "Sponsorluk paketleri, fiyatları" in preview.data["html"]
+        assert "teyit ediniz" not in preview.data["html"]
         assert "5.000 TL + KDV" not in preview.data["html"]
         assert "Planlanan azami Cihaz sayısı hedef doygunluk düzeyidir" in preview.data["html"]
     assert ("MADDE 26" in preview.data["html"]) if kind == "EK1" else ("Aktivasyon Tarihi" in preview.data["html"])
     assert "Cihaz seri numaraları" not in preview.data["eksik_alanlar"]
-    assert "Gerçek imza tarihi" in preview.data["eksik_alanlar"]
+    assert "Gerçek imza tarihi" not in preview.data["eksik_alanlar"]  # Aktivasyonla aynı tarih.
     download = admin_client.get(f"/api/abonelik/sozlesmeler/{contract_id}/belge-olustur/?belge_turu={kind}")
     assert download.status_code == 200
     content = b"".join(download.streaming_content)
@@ -90,7 +90,7 @@ def test_sozlesme_onizlemesi_ve_indirme_ayni_dolu_belgeyi_kullanir(admin_client,
         if kind == "EK1":
             namespace = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
             region = root.findall(".//w:tbl", namespace)[6]
-            assert all(len(row.findall("./w:tc", namespace)) == 2 for row in region.findall("./w:tr", namespace))
+            assert all(len(row.findall("./w:tc", namespace)) == 3 for row in region.findall("./w:tr", namespace))
     if kind == "EK2":
         assert "Ödeme Başlangıç Tarihi: #" not in all_text
         assert "Aktivasyon Tarihi: #" not in all_text

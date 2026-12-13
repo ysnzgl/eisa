@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from core_api.cookie_jwt import JWTCookieAuthentication as JWTAuthentication
 
-from .models import Cinsiyet, Il, Ilce, YasAraligi
+from .models import Cinsiyet, Il, Ilce, VergiDairesi, YasAraligi
 
 
 class IllerView(APIView):
@@ -40,6 +40,23 @@ class IlcelerView(APIView):
         if request.query_params.get("has_pharmacies"):
             qs = qs.filter(eczaneler__isnull=False).distinct()
         return Response(list(qs.values("id", "ad", "il_id").order_by("ad")))
+
+
+class VergiDaireleriView(APIView):
+    """GET /api/lookups/vergi-daireleri/?il={id} — Vergi dairelerini döner.
+
+    `il` verilmezse tüm daireler döner (il dışı daire seçimi için).
+    """
+
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        qs = VergiDairesi.objects.all()
+        il_id = request.query_params.get("il")
+        if il_id:
+            qs = qs.filter(il_id=il_id)
+        return Response(list(qs.values("id", "kod", "ad", "il_id").order_by("ad")))
 
 
 class CinsiyetlerView(APIView):

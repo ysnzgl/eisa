@@ -6,7 +6,7 @@ defineEmits(['close', 'save']);
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="eisa-modal-backdrop" @click.self="!busy && $emit('close')" @keydown.esc="!busy && $emit('close')">
+    <div v-if="open" class="eisa-modal-backdrop">
       <form class="eisa-modal eisa-modal--medium" role="dialog" aria-modal="true" :aria-label="title" @submit.prevent="$emit('save')">
         <div class="eisa-modal-header"><h2 class="eisa-modal-title">{{ title }}</h2><button type="button" class="eisa-modal-close" :disabled="busy" aria-label="Kapat" @click="$emit('close')"><i class="fa-solid fa-xmark"></i></button></div>
         <div class="eisa-modal-body"><p v-if="error" class="eisa-error-banner" role="alert">{{ error }}</p><slot /></div>

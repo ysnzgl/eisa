@@ -6,11 +6,12 @@
 import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { toast } from 'vue-sonner';
+import { contractDetails, CURRENT_CONTRACT_VERSION, isSmsContract } from '../../services/contractForm';
 import {
   listSozlesmeler, createSozlesme, updateSozlesme, saveCihazPlanlari,
   listFaturalar, odeFaturaAdmin, uzatSozlesme, getSozlesmeGecmis,
   iptalSozlesme, listTalepler, kararVerTalep, listOdemeler,
-  getFaturaAdmin,
+  getFaturaAdmin, uploadFaturaPdf,
   listFiyatlar, createFiyat, deleteFiyat, getAktifFiyat, faturalandir,
   uploadIslakImza, getIslakImzaUrl, getContractDataCheck, downloadGeneratedContract,
 } from '../../services/abonelik';
@@ -20,6 +21,7 @@ import EisaLookup from '../../components/shared/EisaLookup.vue';
 import EczanePicker from '../../components/shared/EczanePicker.vue';
 import SozlesmeMatbu from '../../components/shared/SozlesmeMatbu.vue';
 import FaturaIslemModal from '../../components/shared/FaturaIslemModal.vue';
+import FaturaPdfIndir from '../../components/shared/FaturaPdfIndir.vue';
 import { useConfirm } from '../../composables/useConfirm.js';
 import { useExcelExport } from '../../composables/useExcelExport.js';
 
@@ -33,16 +35,16 @@ async function downloadContract(kind) {
   try {
     const [{ data: check }, response] = await Promise.all([
       getContractDataCheck(editingId.value, kind),
-      downloadGeneratedContract(editingId.value, kind),
+      downloadGeneratedContract(editingId.value, kind, 'admin', kind === 'EK2' ? 'pdf' : 'docx'),
     ]);
     const url = URL.createObjectURL(response.data);
     const link = document.createElement('a');
-    link.href = url; link.download = `sozlesme-${editingId.value}-${kind.toLowerCase()}.docx`;
+    link.href = url; link.download = `sozlesme-${editingId.value}-${kind.toLowerCase()}.${kind === 'EK2' ? 'pdf' : 'docx'}`;
     link.click(); URL.revokeObjectURL(url);
     if (check.eksik_alanlar?.length) {
       toast.warning(`Belge oluşturuldu. Elle tamamlanacak alanlar: ${check.eksik_alanlar.join(', ')}`);
-    } else toast.success('Doldurulmuş Word belgesi indirildi.');
-  } catch (e) { toast.error(e?.response?.data?.detail || 'Word belgesi oluşturulamadı.'); }
+    } else toast.success('Belge indirildi.');
+  } catch (e) { toast.error(e?.response?.data?.detail || 'Belge oluşturulamadı.'); }
 }
 
 const sozlesmeler = ref([]);
@@ -254,6 +256,9 @@ const islakImzaDosya = ref(null);      // seçilen dosya (File obj)
 const ek2IslakImzaDosya = ref(null);
 const islakImzaYukleniyor = ref(false);
 const emptySozlesme = () => ({
+  ...contractDetails(),
+  id: null,
+  eczaci_onay_tarihi: null,
   eczane: null,
   tur: 'STANDART',
   sozlesme_tipi_ay: 24,
@@ -273,8 +278,8 @@ const emptySozlesme = () => ({
   cihaz_kdv_orani: aktifFiyat.value?.cihaz_kdv_orani ?? 0,
   tevkifat_orani: '',
   iptal_ceza_orani: aktifFiyat.value?.iptal_ceza_orani ?? '2.00',
-  imza_tipi: 'ISLAK',
-  sozlesme_surumu: '2026-EK1',
+  imza_tipi: 'DIJITAL',
+  sozlesme_surumu: CURRENT_CONTRACT_VERSION,
   gercek_imza_tarihi: '',
   islak_imza_url: '',
   ek2_islak_imza_url: '',
@@ -401,7 +406,7 @@ function openKarar(t, onayla) {
     Object.assign(kararSozlesme, emptySozlesme());
     kararSozlesme.tur = t.istenen_tur || 'STANDART';
     kararSozlesme.eczane = t.eczane;
-    kararSozlesme.sozlesme_tipi_ay = Number(t.istenen_tip_ay || 24);
+    kararSozlesme.sozlesme_tipi_ay = 24;
     kararSozlesme.demo_gun = Number(t.istenen_demo_gun || 30);
     kararSozlesme.baslangic_tarihi = '';
     kararSozlesme.cihaz_baslangic_tarihi = '';
@@ -428,6 +433,7 @@ async function saveKarar() {
     const f = kararSozlesme;
     if (!f.baslangic_tarihi) { toast.error('Başlangıç tarihi girin.'); return; }
     Object.assign(detail, {
+      ...contractDetails(f),
       istenen_tur: f.tur,
       istenen_tip_ay: Number(f.sozlesme_tipi_ay || 0),
       istenen_demo_gun: Number(f.demo_gun || 0),
@@ -453,9 +459,9 @@ async function saveKarar() {
     toast.success(kararForm.onayla ? 'Talep onaylandı.' : 'Talep reddedildi.');
     kararOpen.value = false;
     kararTarget.value = null;
-    await Promise.all([loadTalepler(), loadSozlesmeler()]);
+    await Promise.all([loadTalepler(), loadSozlesmeler(), loadFaturalar()]);
   } catch (e) {
-    toast.error(e?.response?.data?.detail || 'İşlem başarısız.');
+    toast.error(e?.response?.data?.ilk_fatura_odeme_tarihi?.[0] || e?.response?.data?.detail || 'İşlem başarısız.');
   } finally { kararSaving.value = false; }
 }
 
@@ -496,6 +502,9 @@ async function openCreate() {
 function openEdit(s) {
   editingId.value = s.id;
   Object.assign(form, {
+    ...contractDetails(s),
+    id: s.id,
+    eczaci_onay_tarihi: s.eczaci_onay_tarihi,
     eczane: s.eczane,
     tur: s.tur,
     sozlesme_tipi_ay: s.sozlesme_tipi_ay ?? 24,
@@ -535,6 +544,8 @@ function openEdit(s) {
       tevkifat_orani: p.tevkifat_orani || '',
       oteleme_ay: p.oteleme_ay ?? 0,
       baslangic_tarihi: p.baslangic_tarihi || s.baslangic_tarihi,
+      ilk_taksit_tarihi: p.ilk_taksit_tarihi || null,
+      taksit_gunu: p.taksit_gunu || null,
     })),
   });
   formOpen.value = true;
@@ -546,6 +557,7 @@ async function saveSozlesme() {
   saving.value = true;
   try {
     const payload = {
+      ...contractDetails(form),
       eczane: form.eczane,
       tur: form.tur,
       sozlesme_tipi_ay: form.sozlesme_tipi_ay,
@@ -559,14 +571,15 @@ async function saveSozlesme() {
       kdv_orani: Number(form.kdv_orani || 0),
       tevkifat_orani: form.tevkifat_orani || '',
       iptal_ceza_orani: String(form.iptal_ceza_orani || '0.00'),
-      imza_tipi: form.imza_tipi || 'ISLAK',
-      gercek_imza_tarihi: form.gercek_imza_tarihi || null,
+      imza_tipi: form.imza_tipi || 'DIJITAL',
+      gercek_imza_tarihi: isSmsContract(form.sozlesme_surumu) ? form.baslangic_tarihi : (form.gercek_imza_tarihi || null),
       cihaz_planlari: form.cihaz_planlari || [],
     };
 
     let saved;
     if (editingId.value) {
-      saved = await updateSozlesme(editingId.value, payload);
+      saved = await updateSozlesme(editingId.value,
+        isSmsContract(form.sozlesme_surumu) && form.eczaci_onay_tarihi ? { notlar: form.notlar, ilk_fatura_odeme_tarihi: payload.ilk_fatura_odeme_tarihi } : payload);
     } else {
       // Atomik: sözleşme + cihaz planları tek istekte (ya hep ya hiç).
       saved = await createSozlesme({ ...payload, cihaz_planlari: form.cihaz_planlari || [] });
@@ -586,7 +599,7 @@ async function saveSozlesme() {
         islakImzaYukleniyor.value = false;
       }
     }
-    if (targetId && form.imza_tipi === 'ISLAK' && ek2IslakImzaDosya.value) {
+    if (targetId && ek2IslakImzaDosya.value) {
       islakImzaYukleniyor.value = true;
       try {
         const { data } = await uploadIslakImza(targetId, ek2IslakImzaDosya.value, 'EK2');
@@ -596,8 +609,9 @@ async function saveSozlesme() {
     }
     toast.success(editingId.value ? 'Sözleşme güncellendi.' : 'Sözleşme oluşturuldu.');
     closeForm();
+    loadFaturalar();
   } catch (e) {
-    toast.error(e?.response?.data?.detail || 'Kaydedilemedi.');
+    toast.error(e?.response?.data?.ilk_fatura_odeme_tarihi?.[0] || e?.response?.data?.detail || 'Kaydedilemedi.');
   } finally { saving.value = false; }
 }
 
@@ -697,6 +711,9 @@ const faturaModalOpen = ref(false);
 const faturaModalLoading = ref(false);
 const faturaHedef = ref(null);
 const faturaIslem = ref(null);
+const faturaPdfDosya = ref(null);
+const faturaPdfSaving = ref(false);
+let faturaRequest = 0;
 async function faturaIslemSaved(data) {
   faturaIslem.value = null;
   if (faturaHedef.value?.id === data.id) faturaHedef.value = data;
@@ -705,23 +722,60 @@ async function faturaIslemSaved(data) {
 }
 
 async function openFaturaModal(f) {
+  const request = ++faturaRequest;
+  faturaPdfDosya.value = null;
   faturaModalOpen.value = true;
   faturaModalLoading.value = true;
   faturaHedef.value = null;
   try {
     const { data } = await getFaturaAdmin(f.id);
-    faturaHedef.value = data;
+    if (request === faturaRequest) faturaHedef.value = data;
   } catch (e) {
+    if (request !== faturaRequest) return;
     faturaHedef.value = f;
     toast.error(e?.response?.data?.detail || 'Fatura detayı yüklenemedi.');
   } finally {
-    faturaModalLoading.value = false;
+    if (request === faturaRequest) faturaModalLoading.value = false;
   }
 }
 
 function kapatFaturaModal() {
+  if (faturaPdfSaving.value) return;
+  faturaRequest++;
+  faturaPdfDosya.value = null;
   faturaModalOpen.value = false;
   faturaHedef.value = null;
+}
+
+function selectFaturaPdf(event) {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  faturaPdfDosya.value = null;
+  if (!file) return;
+  if (!/\.pdf$/i.test(file.name) || !file.size || file.size > 10 * 1024 * 1024) {
+    toast.error('En fazla 10 MB boyutunda, boş olmayan bir PDF seçin.');
+    return;
+  }
+  faturaPdfDosya.value = file;
+}
+
+async function saveFaturaPdf() {
+  const fatura = faturaHedef.value;
+  if (!fatura?.surum || !faturaPdfDosya.value || faturaPdfSaving.value) return;
+  faturaPdfSaving.value = true;
+  try {
+    const { data } = await uploadFaturaPdf(fatura, faturaPdfDosya.value);
+    faturaHedef.value = data;
+    const index = faturalar.value.findIndex(row => row.id === data.id);
+    if (index !== -1) faturalar.value[index] = data;
+    faturaPdfDosya.value = null;
+    toast.success('Fatura PDF’si kaydedildi. Eczane artık indirebilir.');
+  } catch (err) {
+    const body = err.response?.data;
+    toast.error(body?.detail || body?.belge?.[0] || 'Fatura PDF’si yüklenemedi.');
+  } finally {
+    faturaPdfSaving.value = false;
+  }
 }
 
 const faturaKalemler = computed(() => {
@@ -1058,16 +1112,25 @@ function fmtDate(iso) {
           <thead>
             <tr>
               <th>Eczane</th><th>Tip</th><th>Dönem</th><th>Taksit</th>
-              <th class="ay-money">Tutar</th><th>Vade</th><th>Durum</th><th class="ay-actions-heading">İşlemler</th>
+              <th class="ay-money">Tutar</th><th>Kesim</th><th>Son ödeme</th><th>Durum</th><th class="ay-actions-heading">İşlemler</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="f in faturalar" :key="f.id">
-              <td><strong>{{ f.eczane_ad }}</strong><span class="ay-cell-sub">Fatura #{{ f.id }}</span></td>
+              <td>
+                <strong>{{ f.eczane_ad }}</strong>
+                <span class="ay-cell-sub">Fatura #{{ f.id }} ·
+                  <button type="button" class="invoice-pdf-link" @click="openFaturaModal(f)">
+                    <i class="fa-solid" :class="f.orijinal_pdf ? 'fa-file-pdf' : 'fa-upload'" aria-hidden="true"></i>
+                    {{ f.orijinal_pdf ? 'PDF yüklendi' : 'PDF ekle' }}
+                  </button>
+                </span>
+              </td>
               <td>{{ f.tip_display }}</td>
-              <td>{{ f.donem }}</td>
+              <td>{{ f.donem }}<span v-if="f.kullanim_ek_gun" class="ay-cell-sub">{{ f.kullanim_ek_gun }} günlük kıst</span></td>
               <td>{{ f.taksit_no ?? '—' }}</td>
               <td class="ay-money"><strong>{{ fmtTL(f.tutar) }}</strong></td>
+              <td class="cell-muted">{{ f.kesim_tarihi || '—' }}</td>
               <td class="cell-muted">{{ f.vade_tarihi }}</td>
               <td><span class="eisa-pill" :class="PILL[f.durum]">{{ f.durum_display }}</span></td>
               <td class="cell-actions"><div class="ay-row-actions">
@@ -1090,7 +1153,7 @@ function fmtDate(iso) {
               </div></td>
             </tr>
             <tr v-if="!faturalar.length && !loading">
-              <td colspan="8" class="empty-row">Fatura bulunamadı.</td>
+              <td colspan="9" class="empty-row">Fatura bulunamadı.</td>
             </tr>
           </tbody>
         </table>
@@ -1197,7 +1260,7 @@ function fmtDate(iso) {
 
     <!-- ── Talep karar modal ─────────────────────────────────────────── -->
     <Teleport to="body">
-      <div v-if="kararOpen" class="eisa-modal-backdrop" @click.self="kararOpen = false">
+      <div v-if="kararOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal" :class="{ 'eisa-modal--big': kararForm.onayla && kararTarget?.talep_tipi === 'YENI' }" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div>
@@ -1267,14 +1330,13 @@ function fmtDate(iso) {
 
     <!-- ── Admin fatura görüntüleme ─────────────────────────────────── -->
     <Teleport to="body">
-      <div v-if="faturaModalOpen" class="eisa-modal-backdrop" @click.self="kapatFaturaModal">
+      <div v-if="faturaModalOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal eisa-modal--big" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div>
-              <h3 class="eisa-modal-title">Fatura Görüntüleme</h3>
-              <p class="eisa-reset-info">Basit önizleme</p>
+              <h3 class="eisa-modal-title">Fatura detayı</h3>
             </div>
-            <button class="eisa-modal-close" @click="kapatFaturaModal"><i class="fa-solid fa-xmark"></i></button>
+            <button class="eisa-modal-close" aria-label="Kapat" :disabled="faturaPdfSaving" @click="kapatFaturaModal"><i class="fa-solid fa-xmark"></i></button>
           </div>
           <div class="eisa-modal-body">
             <div v-if="faturaModalLoading" class="cell-muted">Yükleniyor…</div>
@@ -1282,7 +1344,7 @@ function fmtDate(iso) {
               <div class="invoice-head">
                 <div>
                   <p class="invoice-brand">E-ISA</p>
-                  <h4>FATURA</h4>
+                  <h4>Portal kaydı</h4>
                 </div>
                 <div class="invoice-meta-right">
                   <p><strong>No:</strong> #{{ faturaHedef.id }}</p>
@@ -1293,9 +1355,46 @@ function fmtDate(iso) {
               <div class="invoice-meta-grid">
                 <p><strong>Eczane:</strong> {{ faturaHedef.eczane_ad }}</p>
                 <p><strong>Tip:</strong> {{ faturaHedef.tip_display }}</p>
-                <p><strong>Vade:</strong> {{ faturaHedef.vade_tarihi || '—' }}</p>
+                <p><strong>Kesim:</strong> {{ faturaHedef.kesim_tarihi || '—' }}</p>
+                <p><strong>Son ödeme:</strong> {{ faturaHedef.vade_tarihi || '—' }}</p>
                 <p><strong>Durum:</strong> {{ faturaHedef.durum_display }}</p>
               </div>
+
+              <section v-if="faturaHedef.surum" class="invoice-pdf" aria-label="Orijinal fatura PDF’si">
+                <div class="invoice-pdf-row">
+                  <div>
+                    <strong>Orijinal fatura PDF’si</strong>
+                    <span v-if="faturaHedef.orijinal_pdf" class="ay-cell-sub">
+                      {{ fmtDate(faturaHedef.orijinal_pdf.olusturulma_tarihi) }} tarihinde yüklendi ·
+                      {{ Math.ceil(faturaHedef.orijinal_pdf.boyut / 1024) }} KB
+                    </span>
+                    <span v-else class="ay-cell-sub">Muhasebe programından aldığınız PDF’yi seçin (en fazla 10 MB).</span>
+                  </div>
+                  <div class="invoice-pdf-actions">
+                    <FaturaPdfIndir v-if="faturaHedef.orijinal_pdf" :fatura-id="faturaHedef.id" admin />
+                    <input ref="pdfInput" type="file" accept=".pdf,application/pdf" hidden @change="selectFaturaPdf" />
+                    <button type="button" class="eisa-btn eisa-btn-ghost eisa-btn--sm" :disabled="faturaPdfSaving" @click="$refs.pdfInput.click()">
+                      <i class="fa-solid fa-upload" aria-hidden="true"></i>
+                      {{ faturaHedef.orijinal_pdf ? 'Yeni PDF seç' : 'PDF seç' }}
+                    </button>
+                  </div>
+                </div>
+                <div v-if="faturaPdfDosya" class="invoice-pdf-row invoice-pdf-selected">
+                  <div>
+                    <strong>{{ faturaPdfDosya.name }}</strong>
+                    <span class="ay-cell-sub">
+                      Kaydettiğinizde {{ faturaHedef.eczane_ad }} bu belgeyi indirebilir.
+                      <template v-if="faturaHedef.orijinal_pdf">Önceki PDF arşivlenecek.</template>
+                    </span>
+                  </div>
+                  <div class="invoice-pdf-actions">
+                    <button type="button" class="eisa-btn eisa-btn-ghost eisa-btn--sm" :disabled="faturaPdfSaving" @click="faturaPdfDosya = null">Vazgeç</button>
+                    <button type="button" class="eisa-btn eisa-btn-cta eisa-btn--sm" :disabled="faturaPdfSaving" @click="saveFaturaPdf">
+                      {{ faturaPdfSaving ? 'Yükleniyor…' : faturaHedef.orijinal_pdf ? 'PDF’yi değiştir' : 'PDF’yi kaydet' }}
+                    </button>
+                  </div>
+                </div>
+              </section>
 
               <table class="invoice-table">
                 <thead>
@@ -1330,7 +1429,7 @@ function fmtDate(iso) {
             </div>
           </div>
           <div class="eisa-modal-footer">
-            <button class="eisa-btn eisa-btn-ghost" @click="kapatFaturaModal">Kapat</button>
+            <button class="eisa-btn eisa-btn-ghost" :disabled="faturaPdfSaving" @click="kapatFaturaModal">Kapat</button>
           </div>
         </div>
       </div>
@@ -1340,7 +1439,7 @@ function fmtDate(iso) {
 
     <!-- ── Fiyat tanımları modal ─────────────────────────────────── -->
     <Teleport to="body">
-      <div v-if="fiyatOpen" class="eisa-modal-backdrop" @click.self="fiyatOpen = false">
+      <div v-if="fiyatOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal eisa-modal--big" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div>
@@ -1430,7 +1529,7 @@ function fmtDate(iso) {
 
     <!-- ── İptal modal ───────────────────────────────────────────── -->
     <Teleport to="body">
-      <div v-if="iptalOpen" class="eisa-modal-backdrop" @click.self="closeIptal">
+      <div v-if="iptalOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div>
@@ -1474,7 +1573,7 @@ function fmtDate(iso) {
 
     <!-- ── Sözleşme modal ──────────────────────────────────────────── -->
     <Teleport to="body">
-      <div v-if="formOpen" class="eisa-modal-backdrop" @click.self="closeForm">
+      <div v-if="formOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal eisa-modal--big" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">{{ editingId ? 'Sözleşme Düzenle' : 'Yeni Sözleşme' }}</h3>
@@ -1499,25 +1598,26 @@ function fmtDate(iso) {
               <div class="sf-section-header"><i class="fa-solid fa-signature"></i> İmza Tipi</div>
               <div class="eisa-form-grid sf-section-body">
                 <div v-if="editingId" class="eisa-form-row eisa-form-row-full">
-                  <span class="eisa-field-label">Otomatik Doldurulan Word Belgeleri</span>
+                  <span class="eisa-field-label">Sözleşme ve Teslim Belgeleri</span>
                   <div style="display:flex;flex-wrap:wrap;gap:.5rem;">
                     <button type="button" class="eisa-btn eisa-btn-ghost eisa-btn--sm" @click="downloadContract('EK1')">
                       <i class="fa-solid fa-file-word"></i> Ana Sözleşme ve Ek-1'i İndir
                     </button>
                     <button type="button" class="eisa-btn eisa-btn-ghost eisa-btn--sm" @click="downloadContract('EK2')">
-                      <i class="fa-solid fa-file-word"></i> Ek-2'yi İndir
+                      <i class="fa-solid fa-file-pdf"></i> Ek-2 Teslim Tutanağı PDF
                     </button>
                   </div>
                   <span class="cell-muted" style="font-size:.78rem;">Eksik seri no, teslim personeli ve teslim saati belgede açıkça işaretlenir; 4, 5 ve 7. bölümler elle doldurulur.</span>
                 </div>
                 <label class="eisa-form-row">
                   <span class="eisa-field-label">İmza Tipi</span>
-                  <select v-model="form.imza_tipi" class="eisa-field">
-                    <option value="DIJITAL" :disabled="form.sozlesme_surumu !== 'LEGACY'">Dijital İmza (entegrasyon bekleniyor)</option>
+                  <select v-model="form.imza_tipi" class="eisa-field" :disabled="isSmsContract(form.sozlesme_surumu)">
+                    <option value="DIJITAL" :disabled="form.sozlesme_surumu === '2026-EK1'">SMS ile elektronik onay</option>
                     <option value="ISLAK">Islak İmza (taranıp yüklenir)</option>
                   </select>
                 </label>
-                <label class="eisa-form-row"><span class="eisa-field-label">Gerçek imza tarihi</span><input v-model="form.gercek_imza_tarihi" type="date" class="eisa-field" /></label>
+                <label v-if="!isSmsContract(form.sozlesme_surumu)" class="eisa-form-row"><span class="eisa-field-label">Gerçek imza tarihi</span><input v-model="form.gercek_imza_tarihi" type="date" class="eisa-field" /></label>
+                <p v-else class="eisa-form-note">Ana sözleşme ve Ek-1 eczacının SMS koduyla onaylanır. Ek-2, Aktivasyon Tarihi’nde ıslak imzalanır.</p>
                 <label v-if="form.imza_tipi === 'ISLAK'" class="eisa-form-row eisa-form-row-full">
                   <span class="eisa-field-label">
                     Taranmış Belge
@@ -1544,8 +1644,8 @@ function fmtDate(iso) {
                     </span>
                   </div>
                 </label>
-                <label v-if="form.imza_tipi === 'ISLAK'" class="eisa-form-row eisa-form-row-full">
-                  <span class="eisa-field-label">Ek-2 Teslim ve Zimmet Tutanağı</span>
+                <label class="eisa-form-row eisa-form-row-full">
+                  <span class="eisa-field-label">İmzalı Ek-2 Teslim Tutanağı</span>
                   <div style="display:flex;flex-direction:column;gap:.4rem;">
                     <label class="eisa-btn eisa-btn-ghost eisa-btn--sm" style="cursor:pointer;width:fit-content;">
                       <i class="fa-solid fa-upload"></i>
@@ -1577,7 +1677,7 @@ function fmtDate(iso) {
 
     <!-- ── Admin ödeme modal (zorunlu açıklama) ─────────────────── -->
     <Teleport to="body">
-      <div v-if="odemeModalOpen" class="eisa-modal-backdrop" @click.self="closeOdemeModal">
+      <div v-if="odemeModalOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div>
@@ -1610,7 +1710,7 @@ function fmtDate(iso) {
 
     <!-- ── Admin matbu sözleşme görüntüle ──────────────────────── -->
     <Teleport to="body">
-      <div v-if="matbuAdminOpen" class="eisa-modal-backdrop" @click.self="closeMatbuAdmin">
+      <div v-if="matbuAdminOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal eisa-modal--medium" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div>
@@ -1631,7 +1731,7 @@ function fmtDate(iso) {
 
     <!-- ── Cihaz planı modal ───────────────────────────────────────── -->
     <Teleport to="body">
-      <div v-if="cihazOpen" class="eisa-modal-backdrop" @click.self="cihazOpen = false">
+      <div v-if="cihazOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div>
@@ -1694,7 +1794,7 @@ function fmtDate(iso) {
 
     <!-- ── Uzatma modal ────────────────────────────────────────────── -->
     <Teleport to="body">
-      <div v-if="uzatOpen" class="eisa-modal-backdrop" @click.self="uzatOpen = false">
+      <div v-if="uzatOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div>
@@ -1736,7 +1836,7 @@ function fmtDate(iso) {
 
     <!-- ── Geçmiş modal ────────────────────────────────────────────── -->
     <Teleport to="body">
-      <div v-if="gecmisOpen" class="eisa-modal-backdrop" @click.self="gecmisOpen = false">
+      <div v-if="gecmisOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal eisa-modal--big" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div>
@@ -1931,6 +2031,34 @@ function fmtDate(iso) {
   gap: 0.45rem 1rem;
   margin-bottom: 0.75rem;
 }
+
+.invoice-pdf-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #0c7773;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.invoice-pdf-link:hover { text-decoration: underline; }
+.invoice-pdf {
+  padding: .85rem;
+  margin: 1rem 0;
+  background: #f0fdfa;
+  border: 1px solid #99e4da;
+  border-radius: 10px;
+  font-size: .85rem;
+}
+.invoice-pdf-row, .invoice-pdf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem;
+}
+.invoice-pdf-row { justify-content: space-between; overflow-wrap: anywhere; }
+.invoice-pdf-row > div:first-child { flex: 1 1 14rem; min-width: 0; }
+.invoice-pdf-selected { border-top: 1px solid #99e4da; padding-top: .75rem; margin-top: .75rem; }
 
 .invoice-table {
   width: 100%;

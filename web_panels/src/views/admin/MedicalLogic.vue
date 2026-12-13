@@ -568,7 +568,6 @@ const iconPickerOpen = ref(false);
         <div
           v-if="qIngModalOpen"
           class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
-          @click.self="qIngModalOpen = false"
         >
           <Transition name="modal" appear>
             <div v-if="qIngModalOpen" class="question-modal w-full max-w-md rounded-2xl overflow-hidden shadow-2xl">
@@ -630,7 +629,6 @@ const iconPickerOpen = ref(false);
         <div
           v-if="qModalOpen"
           class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
-          @click.self="qModalOpen = false"
         >
           <Transition name="modal" appear>
             <div v-if="qModalOpen" class="question-modal w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl">
@@ -735,7 +733,6 @@ const iconPickerOpen = ref(false);
         <div
           v-if="qDeleteOpen"
           class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
-          @click.self="qDeleteOpen = false"
         >
           <Transition name="modal" appear>
             <div v-if="qDeleteOpen" class="question-modal w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl">
@@ -774,7 +771,6 @@ const iconPickerOpen = ref(false);
       <div
         v-if="catModalOpen"
         class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
-        @click.self="closeCatModal"
       >
         <Transition name="modal" appear>
           <div v-if="catModalOpen" class="question-modal w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl">

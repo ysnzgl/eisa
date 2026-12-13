@@ -1,14 +1,31 @@
 """Eczane ve kiosk serileştiricileri."""
+import re
+
 from rest_framework import serializers
 
 from .models import Eczane, FizikselCihaz, Kiosk, KioskAudioAsset, KioskEczaneAtama, KioskIdleAudio, KioskProvisioningRequest
 
 
+def tc_kimlik_gecerli(value: str) -> bool:
+    """T.C. kimlik numarası algoritma kontrolü (11 hane, ilk hane 0 değil, 2 kontrol hanesi)."""
+    if not re.fullmatch(r"[1-9]\d{10}", value):
+        return False
+    d = [int(c) for c in value]
+    if ((sum(d[0:9:2]) * 7) - sum(d[1:8:2])) % 10 != d[9]:
+        return False
+    return sum(d[:10]) % 10 == d[10]
+
+
 class EczaneSerializer(serializers.ModelSerializer):
-    """Eczane CRUD serileştiricisi. Lookup id'lerini direkt alir; isimleri read-only doner."""
+    """Eczane CRUD serileştiricisi. Lookup id'lerini direkt alir; isimleri read-only doner.
+
+    Kimlik/iletişim alanları (adres, eczacı, TC, vergi dairesi/no, telefon, e-posta)
+    zorunludur; model tarafında eski kayıtlar için boş bırakılabilir durumdadır.
+    """
 
     il_adi = serializers.CharField(source="il.ad", read_only=True)
     ilce_adi = serializers.CharField(source="ilce.ad", read_only=True)
+    vergi_dairesi_adi = serializers.CharField(source="vergi_dairesi.ad", read_only=True, default="")
     kiosk_sayisi = serializers.IntegerField(read_only=True, default=0)
     aktif_sozlesme = serializers.SerializerMethodField()
     odeme_durumu = serializers.SerializerMethodField()
@@ -26,8 +43,12 @@ class EczaneSerializer(serializers.ModelSerializer):
             "ilce_adi",
             "adres",
             "sahip_adi",
+            "tc_no",
+            "vergi_dairesi",
+            "vergi_dairesi_adi",
             "vergi_no",
             "telefon",
+            "eposta",
             "eczane_kodu",
             "aktif",
             "olusturulma_tarihi",
@@ -46,9 +67,56 @@ class EczaneSerializer(serializers.ModelSerializer):
             "kiosk_sayisi",
             "il_adi",
             "ilce_adi",
+            "vergi_dairesi_adi",
             "aktif_sozlesme",
             "odeme_durumu",
         )
+        extra_kwargs = {
+            "adres": {"required": True, "allow_blank": False},
+            "sahip_adi": {"required": True, "allow_blank": False},
+            "tc_no": {"required": True, "allow_blank": False},
+            "vergi_dairesi": {"required": True, "allow_null": False},
+            "vergi_no": {"required": True, "allow_blank": False},
+            "telefon": {"required": True, "allow_blank": False},
+            "eposta": {"required": True, "allow_blank": False},
+        }
+
+    def validate_adres(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Adres zorunludur.")
+        return value
+
+    def validate_sahip_adi(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Eczacı adı zorunludur.")
+        return value
+
+    def validate_tc_no(self, value):
+        value = re.sub(r"\s+", "", value or "")
+        if not tc_kimlik_gecerli(value):
+            raise serializers.ValidationError("Geçerli bir T.C. kimlik numarası girin.")
+        return value
+
+    def validate_vergi_no(self, value):
+        value = re.sub(r"\s+", "", value or "")
+        if not re.fullmatch(r"\d{10}", value):
+            raise serializers.ValidationError("Vergi numarası 10 rakamdan oluşmalıdır.")
+        return value
+
+    def validate_telefon(self, value):
+        digits = re.sub(r"\D", "", value or "")
+        if len(digits) == 12 and digits.startswith("90"):
+            digits = digits[2:]
+        elif len(digits) == 11 and digits.startswith("0"):
+            digits = digits[1:]
+        if not re.fullmatch(r"[2-5]\d{9}", digits):
+            raise serializers.ValidationError("Geçerli bir telefon numarası girin (örn: 0532 123 45 67).")
+        return "0" + digits
+
+    def validate_eposta(self, value):
+        return value.strip().lower()
 
     def get_aktif_sozlesme(self, obj):
         from apps.abonelik.services import eczane_aktif_sozlesme

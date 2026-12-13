@@ -14,9 +14,11 @@ from __future__ import annotations
 from django.conf import settings
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from .csrf import enforce_csrf
+
 
 class JWTCookieAuthentication(JWTAuthentication):
-    """JWT token'ını önce çerezden, yoksa Authorization başlığından okur."""
+    """Bearer başlığını, yoksa CSRF korumalı JWT çerezini doğrular."""
 
     def authenticate(self, request):
         header = self.get_header(request)
@@ -29,11 +31,12 @@ class JWTCookieAuthentication(JWTAuthentication):
                 return None
 
         if raw_token is None:
-            cookie_name = getattr(settings, "JWT_AUTH_COOKIE", "eisa_access")
+            cookie_name = settings.JWT_AUTH_COOKIE
             raw_cookie = request.COOKIES.get(cookie_name)
             if not raw_cookie:
                 return None
             raw_token = raw_cookie.encode("utf-8") if isinstance(raw_cookie, str) else raw_cookie
+            enforce_csrf(request)
 
         validated_token = self.get_validated_token(raw_token)
         return self.get_user(validated_token), validated_token

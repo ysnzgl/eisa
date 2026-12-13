@@ -21,7 +21,7 @@ class KullaniciSerializer(serializers.ModelSerializer):
     class Meta:
         model = Kullanici
         fields = ["id", "username", "email", "rol", "eczane"]
-        read_only_fields = ["id", "username", "rol"]
+        read_only_fields = ["id", "username", "rol", "eczane"]
 
 
 class EczaneMinSerializer(serializers.ModelSerializer):

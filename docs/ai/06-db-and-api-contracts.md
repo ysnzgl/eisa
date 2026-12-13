@@ -1,5 +1,25 @@
 # DB and API Contracts
 
+## Orijinal fatura PDF’si (2026-12-13)
+
+`abonelik.0029` ile `abonelik_fatura_pdfleri` tablosu eklenir. Fatura yanıtlarında `orijinal_pdf` alanı boşsa `null`, doluysa `{olusturulma_tarihi, boyut}` döner. Boyut bayt cinsindendir.
+
+- SuperAdmin, `POST /api/abonelik/faturalar/{id}/orijinal-pdf/` isteğinde `multipart/form-data` ile tek `belge` (PDF, en fazla 10 MB) ve güncel `surum` gönderir. Başarıda güncellenmiş fatura döner. Eski sürüm 409, geçersiz belge 400 döndürür.
+- SuperAdmin aynı adrese GET isteği gönderir. Eczacı yalnızca kendi eczanesi için `GET /api/abonelik/faturalarim/{id}/orijinal-pdf/` kullanır. Yanıt `application/pdf` ekidir. Başka eczaneye ait veya belgesiz faturada 404, depolama veya bütünlük hatasında 503 döner.
+
+## Ödeme takvimi (2026-12-13)
+
+`abonelik.0028` ile `Sozlesme.ilk_fatura_odeme_tarihi` ve `Fatura.kullanim_tam_ay/kullanim_ek_gun/kullanim_baz_gun` eklenir. Kullanım faturası sözleşme ve hizmet başlangıcına göre tekildir. Yönetici `POST /api/abonelik/sozlesmeler/fatura-onizleme/` ile planı okur. Tarih doğrudan sözleşme, eczane kaydı, talep kararı ve PATCH üzerinden kaydedilebilir. Eczacı için `hesabim/` yanıtında `sonraki_fatura` vardır.
+
+## Sözleşme v2 (2026-12-13)
+
+- `Sozlesme`: sürüm tarihi, forma ait eczane/iletişim/banka/depozito/teslim alanları, iki DOCX snapshot, kabul öncesi özgün DOCX, belge hash'i ve onay kanıtı. `SozlesmeSMSDogrulama`: hash'lenmiş kod, süre/deneme/gönderim sınırları, bağlı kullanıcı/telefon/belge. Migration `0026/0027` eski sürümleri dönüştürmez.
+- `cihaz_planlari`: `ilk_taksit_tarihi`, `taksit_gunu`, salt okunur `birim_satis_bedeli`; v2 satışta peşin/2/4, kullanım ötelemesi 0–6. Sabit Ek-1 matrisi uygulanır.
+- Eczacı `POST /api/abonelik/sozlesmelerim/{id}/onay-kodu/`: `{belge_hash, onemli_hukumler_okundu:true}` → maskeli telefon + süreler. `onayla/`: aynı alanlar + `kod`; yalnız kendi eczanesi, etkin kayıt, güncel belge.
+- Admin/eczacı `belge-olustur/?belge_turu=EK1|EK2&dosya_tipi=docx|pdf` aynı saklanan belgeyi indirir. `metin/` taslakta `belge_hash`, `sozlesme_surumu`, `metin_tarihi`, `sms_onay` içerir; onaylı metin ve Ek-2 ayrı döner.
+- Yeni sözleşmede ana belgeyi ıslak imzaya çevirme reddedilir. `islak-imza-yukle` Ek-2 yükleyebilir, SMS onayını etkilemez. Onaylı koşul/plan düzenleme ve silme reddedilir.
+- Sağlayıcı/proxy/PDF ayarları: [v2 uygulama notu](../abonelik-sozlesme-v2-2026-12-13.md).
+
 ## Fiziksel cihaz ve belge API'leri (2026-11-08)
 
 - `pharmacies.0019`: `FizikselCihaz` (tekil seri, marka/model/ekran, garanti, donanım değeri, opsiyonel eczane ve tekil kiosk bağı). `abonelik.0025`: cihaz ödeme planında fiziksel cihaz M2M bağı.
@@ -652,13 +672,13 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 - Request: `{ "note": "Optional pharmacist note.", "sale_result": "sold|not_sold", "ingredient_ids": [1,2] }`
 - Response: (single updated `OturumLoguSerializer` object)
 - Response `onerilen_etken_madde_detaylari` öğeleri `id`, `ad`, `satildi`, `source` alanlarını taşır; aynı katalog girdisi öneri+eczacı seçimi kesişiminde tek normalize satır olarak kalır.
-- `status` integer authoritative kaynaktır: `0 BEKLIYOR`, `1 INCELENDI`, `2 SATIS_YAPILDI`, `3 SATIS_YAPILMADI`; sonuçlarda `result_at` set edilir. Boolean `sold` response alanı status'tan türetilen geriye uyumluluktur.
+- `status` integer authoritative kaynaktır: `0 BEKLIYOR`, `1 INCELENDI`, `2 SATIS_YAPILDI`, `3 SATIS_YAPILMADI`; sonuçlarda `result_at` set edilir. `status_label` görünen adı döner: `Bekliyor`, `Okutuldu`, `Satış yapıldı`, `Satış yapılmadı` (migration `analytics.0020` yalnız etiketi değiştirdi; integer değerler aynı). Boolean `sold` response alanı status'tan türetilen geriye uyumluluktur.
 - `3 -> 2` geçişi `sale_result="sold"` ile desteklenir; etken madde/not doğrulamaları tekrar uygulanır, sonuç zamanı ve tamamlayan eczacı güncellenir. Aynı sonuç tekrarları ve `status=2` kayıtlarına çağrılar mevcut kaydı değiştirmeden döndürür; `2 -> 3` desteklenmez.
 - `not_sold` ile ingredient gönderimi, pasif/geçersiz ID ve duplicate global kayıt oluşturma reddedilir.
 
 **POST /api/analytics/sessions/{id}/mark-reviewed/**
 - Auth: JWT (Pharmacist), tarihsel `OturumLogu.eczane_id` scope'u.
-- Yalnız `0 -> 1`; 1/2/3 için idempotent 200, final status geriye dönmez ve `result_at` set edilmez.
+- Yalnız `0 -> 1` (QR okutuldu); 1/2/3 için idempotent 200, final status geriye dönmez ve `result_at` set edilmez. Response `status_label="Okutuldu"`.
 
 **GET /api/analytics/dashboard-series/**
 - Auth: JWT (SuperAdmin/Pharmacist). Params: `month=YYYY-MM`, `week=YYYY-MM-DD`; admin için `il_id`, `ilce_id`, `eczane_id`.
@@ -742,6 +762,22 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 - Request: `{ "kiosk_ids": [1,2], "window_start": "08:00", "window_end": "19:00", "count": 100, "active_weekdays": [1,2,3,4,5], "start_date": null, "end_date": null, "is_active": true, "dry_run": false }`
 - Response: `{ "assigned": [1], "skipped_already_assigned": [2], "rejected": [{kiosk_id, kiosk_name, conflicts}], "dry_run": false }`
 - Kapasite aşarsa (dry_run=false) 400 `capacity_exceeded` — hiçbir şey kaydedilmez
+
+- `GET campaigns/` varsayılan yalnız `kanal=KIOSK_EKRAN` döner; `?kanal=URUN_KUTUSU` veya `?kanal=TUMU` (tahsilat ekranı). Response `kanal` alanını taşır. *(2026-12-13)*
+
+### Ürün Kutucuğu Endpoints *(2026-12-13)*
+
+**GET/POST/PATCH/DELETE /api/campaigns/v2/urun-sponsorluklari/** (JWT SuperAdmin)
+- Request: `{ name, advertiser_name, status, start_date, end_date, sponsorluk_tarifesi (tur=URUN_KUTUSU), bolge|null, hedef_gosterim, hedef_tipi: "TUMU|BOLGE|IL_ILCE|ECZANE", hedef_iller: [id], hedef_ilceler: [id], hedef_eczaneler: [id], urunler: [{ id?, ad, gorsel_url, object_key?, etken_maddeler: [id], aktif }] }`
+- Doğrulama: tarife türü kanalla uyumlu; BOLGE→bolge, IL_ILCE→en az bir il/ilçe, ECZANE→en az bir eczane; en az 1 aktif, en fazla 10 ürün. `urunler` gönderilirse liste tam değiştirilir; listede olmayan ve gösterimi olan ürün silinmez, pasife alınır.
+- Response ek alanlar: `tarife_snapshot`, `effective_state`, `hedef_ilce_detaylari`, `sayac { hedef_gosterim, gosterim, bonus_gosterim, secilme, tiklama, beklenen_gosterim, teslimat_hizi, ilerleme, tiklama_orani }`, `tutar { bin_gosterim_bedeli, net, kdv_orani, kdv, toplam }` (bedel KDV dahil).
+- DELETE: gösterimi veya tahsilatı olan kayıtta 400 (duraklatılabilir).
+- `GET {id}/rapor/` → `{ ozet, gunluk: [{gun, gosterim, bonus, tiklama}], urunler: [{urun_id, ad, secilme, gosterim, bonus, eslesme, tiklama}], kirilim: {ESLESME, NORMAL, BONUS}, eczaneler: [ilk 10] }`
+- `POST envanter/` `{ hedef_tipi, bolge, hedef_iller, hedef_ilceler, hedef_eczaneler, start_date, end_date, haric? }` → `{ eczane_sayisi, son_30_gun_qr, gunluk_ortalama_qr, gorunurluk_orani, tahmini_kapasite, diger_taahhut, satilabilir }` (tahmin; kayıt engellemez).
+
+**POST /api/campaigns/v2/urun-kutulari/oturumlar/{oturum_id}/** (JWT Eczacı, yalnız kendi eczanesinin oturumu; aksi 404)
+- İlk çağrıda seçer, sonra aynı seçimi döner: `{ "urunler": [{ "id": "uuid", "ad": "...", "gorsel_url": "...", "sira": 1 }] }` (en fazla 5). Sponsor firma/kampanya/sayaç bilgisi dönmez.
+- `.../gosterim/` ve `.../tiklama/` `{ "urun": "uuid" }` → `{ "kaydedildi": true|false }` (tekrarlar `false`); seçilmemiş ürün 404.
 
 ---
 

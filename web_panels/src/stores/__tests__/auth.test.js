@@ -90,4 +90,18 @@ describe('useAuthStore', () => {
     expect(store.role).toBe('pharmacist');
     expect(store.pharmacyId).toBe(5);
   });
+
+  it('revoked sessions clear cached roles and billing restrictions', async () => {
+    mockLogin.mockResolvedValueOnce({ role: 'pharmacist', pharmacyId: 5, userId: 9 });
+    const store = useAuthStore();
+    await store.login('user', 'password');
+    store.setBilling({ demo: true, panelKisitli: true });
+    store.clearSession();
+    expect(store.isAuthenticated).toBe(false);
+    expect(store.pharmacyId).toBeNull();
+    expect(store.userId).toBeNull();
+    expect(store.demo).toBe(false);
+    expect(store.panelKisitli).toBe(false);
+    expect(localStorageMock.getItem('eisa_role')).toBeNull();
+  });
 });

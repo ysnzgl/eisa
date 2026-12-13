@@ -1,0 +1,254 @@
+import datetime as dt
+import hashlib
+import io
+import re
+from decimal import Decimal
+from unittest.mock import MagicMock
+from zipfile import ZipFile
+import xml.etree.ElementTree as ET
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import RequestFactory
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.abonelik import services
+from apps.abonelik.contract_docx import NS, generate_contract_docx, contract_preview_html
+from apps.abonelik.contract_versions import CURRENT_VERSION, VERSION_DATE
+from apps.abonelik.models import Sozlesme, SozlesmeSMSDogrulama, Fatura
+from apps.core.client_ip import get_client_ip
+from apps.pharmacies.models import FizikselCihaz
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def v2(admin_client, eczane):
+    device = FizikselCihaz.objects.create(seri_no="V2-TEST-001", model="FHD kiosk", ekran_boyutu="21.5", garanti_ay=24)
+    response = admin_client.post('/api/abonelik/sozlesmeler/', {
+        'eczane': eczane.pk, 'sozlesme_tipi_ay': 24, 'baslangic_tarihi': str(timezone.localdate()),
+        'eczane_unvani': 'Örnek Eczanesi', 'eczane_adresi': 'Örnek Mah. Uzun Sok. No:12 Kayseri',
+        'eczaci_adi': 'Ecz. Ayşe Örnek', 'eczaci_sms_telefon': '05321234567',
+        'odeme_iban': 'TR330006100519786457841326', 'odeme_banka': 'Test Bankası',
+        'depozito': '2500.00', 'teslim_eden': 'Ali Teknik', 'teslim_eden_gorev': 'Teknisyen',
+        'teslim_eden_telefon': '05551112233', 'teslim_saati': '14:30', 'oteleme_ay': 2,
+        'cihaz_planlari': [{'tip': 'SATILIK', 'cihaz_bilgisi': '21.5 inç FHD kiosk', 'cihazlar': [device.pk],
+                           'adet': 1, 'taksit_sayisi': 2, 'taksit_gunu': 15}],
+    }, format='json')
+    assert response.status_code == 201, response.content
+    return Sozlesme.objects.get(pk=response.data['id'])
+
+
+@pytest.fixture
+def pharmacist(v2):
+    user = get_user_model().objects.create_user(username='v2-pharmacist', rol='pharmacist', eczane=v2.eczane)
+    client = APIClient()
+    client.force_authenticate(user=user)
+    return user, client
+
+
+@pytest.fixture
+def sms(monkeypatch):
+    sent = []
+    def send(**kwargs):
+        sent.append(kwargs)
+        return 'provider-test-id'
+    monkeypatch.setattr('apps.abonelik.contract_approval.send_contract_sms', send)
+    return sent
+
+
+def _payload(contract, **extra):
+    return {'belge_hash': contract.belge_hash, 'onemli_hukumler_okundu': True, **extra}
+
+
+def _send(contract, client, sent):
+    result = client.post(f'/api/abonelik/sozlesmelerim/{contract.pk}/onay-kodu/', _payload(contract), format='json')
+    assert result.status_code == 200, result.content
+    assert 'kod' not in result.data
+    return re.search(r'onay kodunuz: (\d{6})', sent[-1]['message']).group(1)
+
+
+def _xml(content):
+    with ZipFile(io.BytesIO(content)) as archive:
+        return ET.fromstring(archive.read('word/document.xml'))
+
+
+def test_v2_fixed_contract_tables_and_separate_money_free_delivery(v2):
+    assert v2.sozlesme_surumu == CURRENT_VERSION and v2.metin_tarihi == VERSION_DATE
+    assert v2.imza_tipi == 'DIJITAL' and v2.gercek_imza_tarihi == v2.baslangic_tarihi
+    assert v2.sponsorluk_tarifeleri_snapshot == []
+    assert v2.eczaci_sms_telefon == '+905321234567'
+    from django.conf import settings
+    from pathlib import Path
+    source = _xml((Path(settings.BASE_DIR) / 'contract_templates/e-isa_Eczane_Sozlesmesi_Ek1_v2.docx').read_bytes())
+    filled = _xml(bytes(v2.ek1_docx_snapshot))
+    source_tables, tables = source.findall('.//w:tbl', NS), filled.findall('.//w:tbl', NS)
+    # Fiyat matrisi, katkı payı ve bölge tablosu birebir aynı kalır.
+    assert len(tables) == len(source_tables) == 9
+    for index in (1, 5, 6):
+        assert ET.tostring(tables[index]) == ET.tostring(source_tables[index])
+    original_body = source.find('./w:body', NS)
+    filled_body = filled.find('./w:body', NS)
+    for old, new in zip(original_body, filled_body):
+        text = ''.join(t.text or '' for t in old.findall('.//w:t', NS))
+        if text.startswith('EK-1'):
+            break
+        assert ET.tostring(old) == ET.tostring(new)
+    html, missing = contract_preview_html(v2)
+    assert not missing
+    assert 'MADDE 26' in html and '2.500,00 TL' in html and v2.odeme_iban in html
+    assert '2 nüsha olarak düzenlenmiş ve imza altına alınmıştır' not in html
+    assert v2.cihaz_planlari.get().toplam_tutar == Decimal('50500.00')
+    delivery, missing = contract_preview_html(v2, 'EK2')
+    assert not missing
+    assert '14:30' in delivery and 'Ali Teknik' in delivery and 'V2-TEST-001' in delivery
+    assert '2.500' not in delivery and '50.500' not in delivery and '3.900' not in delivery
+    assert v2.baslangic_tarihi.strftime('%d.%m.%Y') in delivery
+
+
+def test_sms_approval_records_evidence_and_freezes_both_documents(v2, pharmacist, sms, settings, admin_client):
+    user, client = pharmacist
+    settings.TRUSTED_PROXY_CIDRS = ['10.42.0.0/16']
+    code = _send(v2, client, sms)
+    challenge = SozlesmeSMSDogrulama.objects.get(sozlesme=v2)
+    assert challenge.kod_hash != code
+    r = client.post(f'/api/abonelik/sozlesmelerim/{v2.pk}/onayla/', _payload(v2, kod=code), format='json',
+                    REMOTE_ADDR='10.42.0.124', HTTP_X_FORWARDED_FOR='8.8.4.4, 10.42.1.5', HTTP_USER_AGENT='Test Browser / Mobile')
+    assert r.status_code == 200, r.content
+    v2.refresh_from_db()
+    assert v2.eczaci_onay_ip == '8.8.4.4' and v2.eczaci_onay_cihaz == 'Test Browser / Mobile'
+    assert v2.eczaci_onay_surumu == CURRENT_VERSION and v2.onay_kayit_no
+    assert v2.onemli_hukumler_onay_tarihi == v2.eczaci_onay_tarihi
+    assert v2.onay_kaniti['belge_sha256'] == hashlib.sha256(v2.onaya_sunulan_ek1_docx).hexdigest()
+    assert 'Onay bekleniyor' not in v2.onayli_sozlesme_metni
+    approved_bytes = bytes(v2.ek1_docx_snapshot), bytes(v2.ek2_docx_snapshot)
+    v2.eczane.ad = 'Değişen Eczane'; v2.eczane.save()
+    device = v2.cihaz_planlari.get().cihazlar.get(); device.model = 'Değişen Model'; device.save()
+    for index, kind in enumerate(('EK1', 'EK2')):
+        assert generate_contract_docx(v2, kind)[0] == approved_bytes[index]
+        response = client.get(f'/api/abonelik/sozlesmelerim/{v2.pk}/metin/?belge_turu={kind}')
+        assert response.status_code == 200 and response.data['dondurulmus']
+        assert ('CİHAZ TESLİM' in response.data['html']) == (kind == 'EK2')
+    assert admin_client.patch(f'/api/abonelik/sozlesmeler/{v2.pk}/', {'aylik_kullanim_bedeli': '1'}, format='json').status_code == 400
+    assert admin_client.put(f'/api/abonelik/sozlesmeler/{v2.pk}/cihaz-planlari/', [], format='json').status_code == 400
+    assert admin_client.delete(f'/api/abonelik/sozlesmeler/{v2.pk}/').status_code == 400
+    # Başarılı isteğin ağ nedeniyle tekrarı kanıtı veya kodu değiştirmez.
+    assert client.post(f'/api/abonelik/sozlesmelerim/{v2.pk}/onayla/', _payload(v2, kod=code), format='json').status_code == 200
+
+
+def test_sms_ack_code_expiry_attempts_and_document_changes(v2, pharmacist, sms, admin_client):
+    _, client = pharmacist
+    url = f'/api/abonelik/sozlesmelerim/{v2.pk}/onayla/'
+    send_url = f'/api/abonelik/sozlesmelerim/{v2.pk}/onay-kodu/'
+    assert client.post(send_url, _payload(v2, onemli_hukumler_okundu=False), format='json').status_code == 400
+    assert not sms
+    code = _send(v2, client, sms)
+    assert client.post(send_url, _payload(v2), format='json').status_code == 400
+    for _ in range(5):
+        assert client.post(url, _payload(v2, kod='abcdef'), format='json').status_code == 400
+    assert SozlesmeSMSDogrulama.objects.get(sozlesme=v2).deneme == 5
+    assert client.post(url, _payload(v2, kod=code), format='json').status_code == 400
+    challenge = SozlesmeSMSDogrulama.objects.get(sozlesme=v2)
+    challenge.gonderildi -= dt.timedelta(seconds=61); challenge.save()
+    code = _send(v2, client, sms)
+    SozlesmeSMSDogrulama.objects.filter(sozlesme=v2).update(son_gecerlilik=timezone.now() - dt.timedelta(seconds=1))
+    assert client.post(url, _payload(v2, kod=code), format='json').status_code == 400
+    SozlesmeSMSDogrulama.objects.filter(sozlesme=v2).update(son_gecerlilik=timezone.now() + dt.timedelta(minutes=1))
+    assert admin_client.patch(f'/api/abonelik/sozlesmeler/{v2.pk}/', {'depozito': '3000'}, format='json').status_code == 200
+    assert client.post(url, _payload(v2, kod=code), format='json').status_code == 400
+    v2.refresh_from_db()
+    assert v2.eczaci_onay_tarihi is None
+
+
+def test_missing_sms_provider_does_not_fake_a_sent_code(v2, pharmacist, settings):
+    settings.CONTRACT_SMS_BACKEND = ''
+    _, client = pharmacist
+    r = client.post(f'/api/abonelik/sozlesmelerim/{v2.pk}/onay-kodu/', _payload(v2), format='json')
+    assert r.status_code == 400 and 'yapılandırılmadı' in r.data['detail']
+    assert not SozlesmeSMSDogrulama.objects.filter(sozlesme=v2).exists()
+
+
+@pytest.mark.parametrize('route', ['metin', 'belge-olustur', 'onay-kodu', 'onayla'])
+def test_another_pharmacy_cannot_read_or_approve(v2, eczane_b, route):
+    other = get_user_model().objects.create_user(username='other-v2', rol='pharmacist', eczane=eczane_b)
+    client = APIClient(); client.force_authenticate(user=other)
+    method = client.post if route.startswith('onay') else client.get
+    assert method(f'/api/abonelik/sozlesmelerim/{v2.pk}/{route}/').status_code == 404
+
+
+def test_ek2_upload_does_not_bypass_sms(v2, admin_client, monkeypatch):
+    storage = MagicMock(); storage.upload_file.return_value = 'sozlesmeler/ek2.pdf'
+    monkeypatch.setattr('apps.core.services.storage_service.StorageService', lambda: storage)
+    r = admin_client.post(f'/api/abonelik/sozlesmeler/{v2.pk}/islak-imza-yukle/', {
+        'belge_turu': 'EK2', 'belge': SimpleUploadedFile('ek2.pdf', b'%PDF-test', content_type='application/pdf')})
+    assert r.status_code == 200
+    v2.refresh_from_db()
+    assert v2.imza_tipi == 'DIJITAL' and v2.onay_gerekli and v2.eczaci_onay_tarihi is None
+    assert v2.gercek_imza_tarihi == v2.baslangic_tarihi
+
+
+@pytest.mark.parametrize('data', [{'oteleme_ay': 7}, {'depozito': '-1'}, {'gercek_imza_tarihi': '2020-01-01'}, {'imza_tipi': 'ISLAK'}])
+def test_v2_constraints(v2, admin_client, data):
+    assert admin_client.patch(f'/api/abonelik/sozlesmeler/{v2.pk}/', data, format='json').status_code == 400
+
+
+def test_billing_starts_at_activation_plus_deferral(v2):
+    assert not Fatura.objects.filter(sozlesme=v2, tip='KULLANIM_BEDELI').exists()
+    start = v2.kullanim_bedeli_baslangic
+    services.faturala_ayri(bugun=start - dt.timedelta(days=1), sozlesme_id=v2.pk)
+    assert not Fatura.objects.filter(sozlesme=v2, tip='KULLANIM_BEDELI').exists()
+    services.faturala_ayri(bugun=start, sozlesme_id=v2.pk)
+    assert Fatura.objects.get(sozlesme=v2, tip='KULLANIM_BEDELI').hizmet_baslangic == start
+    plan = v2.cihaz_planlari.get()
+    assert services.cihaz_donem_tarihi(plan, 1).day == 15
+    assert sum(Fatura.objects.filter(cihaz_plani=plan).values_list('matrah', flat=True)) == Decimal('50500.00')
+
+
+@pytest.mark.parametrize('peer,forwarded,expected', [
+    ('10.42.0.124', '8.8.8.8, 10.42.0.5', '8.8.8.8'),
+    ('8.8.4.4', '1.1.1.1', '8.8.4.4'),
+    ('10.42.0.124', 'spoof, 8.8.8.8', '10.42.0.124'),
+    ('10.42.0.124', '1.1.1.1, 8.8.8.8', '8.8.8.8'),
+    ('10.42.0.124', '2001:4860:4860::8888', '2001:4860:4860::8888'),
+])
+def test_client_ip_uses_only_trusted_proxy_chain(settings, peer, forwarded, expected):
+    settings.TRUSTED_PROXY_CIDRS = ['10.42.0.0/16']
+    request = RequestFactory().get('/', REMOTE_ADDR=peer, HTTP_X_FORWARDED_FOR=forwarded)
+    assert get_client_ip(request) == expected
+
+
+def test_real_pdf_download_uses_frozen_delivery(v2, pharmacist):
+    import shutil
+    if not shutil.which('libreoffice'):
+        pytest.skip('LibreOffice installed in production/test container')
+    _, client = pharmacist
+    r = client.get(f'/api/abonelik/sozlesmelerim/{v2.pk}/belge-olustur/?belge_turu=EK2&dosya_tipi=pdf')
+    assert r.status_code == 200, getattr(r, 'data', None)
+    assert r['Content-Type'] == 'application/pdf'
+    assert b''.join(r.streaming_content).startswith(b'%PDF-')
+
+
+def test_releasing_next_version_does_not_replace_existing_text(v2, monkeypatch):
+    before = generate_contract_docx(v2, 'EK1')[0]
+    monkeypatch.setattr('apps.abonelik.contract_versions.CURRENT_VERSION', 'NEXT-VERSION')
+    assert generate_contract_docx(v2, 'EK1')[0] == before
+
+
+def test_serial_and_selected_screen_must_match(v2, admin_client):
+    plan = v2.cihaz_planlari.get()
+    response = admin_client.patch(f'/api/abonelik/sozlesmeler/{v2.pk}/', {
+        'cihaz_planlari': [{'id': plan.pk, 'tip': 'SATILIK', 'cihaz_bilgisi': '15.6 inç FHD kiosk',
+                           'cihazlar': list(plan.cihazlar.values_list('pk', flat=True)), 'adet': 1}],
+    }, format='json')
+    assert response.status_code == 400 and 'cihazlar' in response.data
+
+
+def test_new_draft_content_is_html_escaped(v2, admin_client, pharmacist):
+    _, client = pharmacist
+    response = admin_client.patch(f'/api/abonelik/sozlesmeler/{v2.pk}/',
+        {'eczane_unvani': '<img src=x onerror=alert(1)>'}, format='json')
+    assert response.status_code == 200
+    html = client.get(f'/api/abonelik/sozlesmelerim/{v2.pk}/metin/').data['html']
+    assert '<img' not in html and '&lt;img' in html

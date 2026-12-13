@@ -239,7 +239,7 @@ async function sil(s) {
 
     <!-- Yeni sayfa -->
     <Teleport to="body">
-      <div v-if="formAcik" class="eisa-modal-backdrop" @click.self="formAcik = false">
+      <div v-if="formAcik" class="eisa-modal-backdrop">
         <form class="eisa-modal" role="dialog" aria-modal="true" aria-label="Yeni sayfa" @submit.prevent="olustur">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">Yeni Sayfa</h3>

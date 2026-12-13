@@ -73,6 +73,8 @@ class SponsorlukTarifesi(BaseModel):
     class Tur(models.TextChoices):
         ECZANE = "ECZANE", "Eczane Sponsorluğu"
         BOLGE = "BOLGE", "Bölge Sponsorluğu"
+        # Bedel 1.000 gösterim başınadır; cihaz aralığı kullanılmaz.
+        URUN_KUTUSU = "URUN_KUTUSU", "Ürün Kutucuğu Sponsorluğu"
 
     kod = models.CharField(max_length=40)
     ad = models.CharField(max_length=160)
@@ -115,7 +117,15 @@ class Campaign(BaseModel):
         PAUSED = "PAUSED", "Paused"
         COMPLETED = "COMPLETED", "Completed"
 
+    class Kanal(models.TextChoices):
+        KIOSK_EKRAN = "KIOSK_EKRAN", "Kiosk Ekran"
+        # Eczacı QR detayındaki ürün kutucukları; kiosk/playlist sistemine girmez.
+        URUN_KUTUSU = "URUN_KUTUSU", "Ürün Kutucuğu"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kanal = models.CharField(
+        max_length=16, choices=Kanal.choices, default=Kanal.KIOSK_EKRAN, db_index=True,
+    )
     advertiser_name = models.CharField(
         max_length=255, blank=True, default="",
         help_text="Sponsor firma adi (admin panel icin serbest metin).",
@@ -681,3 +691,110 @@ class PharmacyCampaign(BaseModel):
 
     def __str__(self) -> str:
         return self.name
+
+
+# =============================================================================
+# Ürün Kutucuğu Sponsorluğu — eczacı QR detayındaki 5 sponsorlu ürün kutusu
+# =============================================================================
+
+
+class UrunSponsorluk(BaseModel):
+    """``kanal=URUN_KUTUSU`` kampanyasının paket, hedefleme ve teslimat sayaçları.
+
+    Satış birimi görünür gösterim paketidir; ``hedef_gosterim`` kampanya tarih
+    aralığına eşit yayılır. Sayaçlar seçim servisinde ``F()`` ile artırılır ve
+    adil dağıtımın hız puanı bunlardan hesaplanır. Kiosk, playlist, QR fişi ve
+    eczane katkı payı hesabına girmez.
+    """
+
+    class HedefTipi(models.TextChoices):
+        TUMU = "TUMU", "Tüm eczaneler"
+        BOLGE = "BOLGE", "Bölge"
+        IL_ILCE = "IL_ILCE", "İl / ilçe"
+        ECZANE = "ECZANE", "Seçili eczaneler"
+
+    campaign = models.OneToOneField(
+        Campaign, on_delete=models.CASCADE, primary_key=True, related_name="urun_sponsorluk",
+    )
+    hedef_gosterim = models.PositiveIntegerField(help_text="Satılan görünür gösterim paketi.")
+    hedef_tipi = models.CharField(max_length=8, choices=HedefTipi.choices, default=HedefTipi.TUMU)
+    hedef_iller = models.ManyToManyField("lookups.Il", blank=True, related_name="urun_sponsorluklari")
+    hedef_ilceler = models.ManyToManyField("lookups.Ilce", blank=True, related_name="urun_sponsorluklari")
+    hedef_eczaneler = models.ManyToManyField(
+        "pharmacies.Eczane", blank=True, related_name="urun_sponsorluklari",
+    )
+    secilme_sayisi = models.PositiveIntegerField(default=0)
+    gosterim_sayisi = models.PositiveIntegerField(
+        default=0, help_text="Pakete sayılan görünür gösterim.",
+    )
+    bonus_gosterim_sayisi = models.PositiveIntegerField(
+        default=0, help_text="Hedef dolduktan sonra kutu boş kalmasın diye yapılan ücretsiz gösterim.",
+    )
+    tiklama_sayisi = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "urun_sponsorluklari"
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"{self.campaign.name} ({self.hedef_gosterim})"
+
+
+class SponsorUrun(BaseModel):
+    """Ürün kutucuğunda gösterilen sponsor ürünü (3:4 görsel)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name="sponsor_urunleri")
+    ad = models.CharField(max_length=160)
+    gorsel_url = models.URLField(max_length=2048, validators=[_https_url_validator])
+    object_key = models.CharField(max_length=512, null=True, blank=True)
+    etken_maddeler = models.ManyToManyField(
+        "products.EtkenMadde", blank=True, related_name="sponsor_urunleri",
+    )
+    sira = models.PositiveSmallIntegerField(default=0)
+    aktif = models.BooleanField(default=True)
+    secilme_sayisi = models.PositiveIntegerField(
+        default=0, help_text="Kampanya içindeki ürünler arası sıralı dönüş için.",
+    )
+
+    class Meta:
+        db_table = "sponsor_urunleri"
+        ordering = ("campaign_id", "sira", "olusturulma_tarihi")
+
+    def __str__(self) -> str:  # pragma: no cover
+        return self.ad
+
+
+class OturumSponsorUrun(BaseModel):
+    """Bir QR oturumu için seçilen kutucuk; gösterim ve tıklama kanıtıdır.
+
+    Seçim oturum başına bir kez yapılır; aynı QR tekrar açıldığında aynı ürünler
+    döner ve sayaçlar artmaz.
+    """
+
+    class SecimTipi(models.TextChoices):
+        ESLESME = "ESLESME", "Etken madde eşleşmesi"
+        NORMAL = "NORMAL", "Adil dağıtım"
+        BONUS = "BONUS", "Bonus (hedef dolmuş)"
+
+    oturum = models.ForeignKey(
+        "analytics.OturumLogu", on_delete=models.CASCADE, related_name="sponsor_urun_secimleri",
+    )
+    urun = models.ForeignKey(SponsorUrun, on_delete=models.PROTECT, related_name="oturum_secimleri")
+    campaign = models.ForeignKey(Campaign, on_delete=models.PROTECT, related_name="urun_kutusu_secimleri")
+    eczane = models.ForeignKey(
+        "pharmacies.Eczane", on_delete=models.PROTECT, related_name="sponsor_urun_secimleri",
+    )
+    sira = models.PositiveSmallIntegerField()
+    secim_tipi = models.CharField(max_length=8, choices=SecimTipi.choices)
+    eslesen_etken_madde_sayisi = models.PositiveSmallIntegerField(default=0)
+    gosterim_zamani = models.DateTimeField(null=True, blank=True, db_index=True)
+    tiklama_zamani = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "oturum_sponsor_urunleri"
+        ordering = ("oturum_id", "sira")
+        constraints = [
+            models.UniqueConstraint(fields=("oturum", "campaign"), name="uniq_oturum_sponsor_kampanya"),
+            models.UniqueConstraint(fields=("oturum", "sira"), name="uniq_oturum_sponsor_sira"),
+        ]
+        indexes = [models.Index(fields=("campaign", "gosterim_zamani"))]

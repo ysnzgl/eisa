@@ -27,11 +27,20 @@ class Eczane(BaseModel):
     )
     adres = models.TextField(blank=True, default="")
     sahip_adi = models.CharField(max_length=128, blank=True, default="")
+    tc_no = models.CharField(
+        max_length=11, blank=True, default="",
+        help_text="Eczacının T.C. kimlik numarası.",
+    )
+    vergi_dairesi = models.ForeignKey(
+        "lookups.VergiDairesi", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="eczaneler",
+    )
     vergi_no = models.CharField(
         max_length=20, blank=True, default="",
-        help_text="Vergi dairesi / vergi numarası (sözleşmede görünür).",
+        help_text="10 haneli vergi kimlik numarası (sözleşmede görünür).",
     )
     telefon = models.CharField(max_length=20, blank=True, default="")
+    eposta = models.EmailField(blank=True, default="")
     eczane_kodu = models.CharField(
         max_length=32, unique=True, null=True, blank=True,
         help_text="Elle girilen eczane kodu (opsiyonel).",

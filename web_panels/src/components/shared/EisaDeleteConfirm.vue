@@ -11,7 +11,7 @@
  *
  * Emits:
  *   confirm   — kullanıcıc onay butonuna tklad
- *   cancel    — kullanıcıc iptal etti / backdrop'a tklad
+ *   cancel    — kullanıcıc iptal etti
  */
 defineProps({
   open:         { type: Boolean, default: false },
@@ -30,7 +30,6 @@ defineEmits(['confirm', 'cancel']);
         v-if="open"
         id="delete-confirm-backdrop"
         class="eisa-modal-backdrop"
-        @click.self="$emit('cancel')"
       >
         <Transition name="modal" appear>
           <div

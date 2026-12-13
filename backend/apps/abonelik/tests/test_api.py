@@ -102,7 +102,7 @@ def test_aktif_sozlesme_varken_cakisan_yeni_sozlesme_olusturulamaz(admin_client,
     payload = {
         "eczane": eczane.id,
         "tur": "STANDART",
-        "sozlesme_tipi_ay": 12,
+        "sozlesme_tipi_ay": 24,
         "baslangic_tarihi": "2026-06-01",
         "durum": "AKTIF",
     }
@@ -122,7 +122,7 @@ def test_aktif_sozlesme_bittikten_sonra_yeni_sozlesme_olusturulabilir(admin_clie
     payload = {
         "eczane": eczane.id,
         "tur": "STANDART",
-        "sozlesme_tipi_ay": 12,
+        "sozlesme_tipi_ay": 24,
         "baslangic_tarihi": "2027-03-01",
         "durum": "AKTIF",
     }

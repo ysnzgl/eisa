@@ -273,7 +273,7 @@ onMounted(async () => {
     </div>
 
     <!-- ── Detay Modalı ───────────────────────────────────────────────────── -->
-    <div v-if="detailOpen" class="eisa-modal-backdrop" @click.self="detailOpen=false">
+    <div v-if="detailOpen" class="eisa-modal-backdrop">
       <div class="eisa-modal" style="max-width:680px">
         <div class="eisa-modal-header">
           <h3 class="eisa-modal-title">

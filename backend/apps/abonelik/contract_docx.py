@@ -142,6 +142,10 @@ def _device_rows(sozlesme):
 
 
 def missing_fields(sozlesme, kind: str) -> list[str]:
+    from .contract_versions import SMS_VERSIONS
+    if sozlesme.sozlesme_surumu in SMS_VERSIONS:
+        from .contract_v2 import missing_fields as v2_missing
+        return v2_missing(sozlesme, kind)
     missing = []
     if not sozlesme.gercek_imza_tarihi:
         missing.append("Gerçek imza tarihi")
@@ -335,20 +339,35 @@ def _fill_ek2(root, sozlesme) -> None:
     _set_cell(_cells(signatures[1])[1], f"Ad Soyad: {pharmacy.sahip_adi or '[GİRİLMELİ]'}\nKaşe - İmza:\nTarih: {date}")
 
 
-def generate_contract_docx(sozlesme, kind: str) -> tuple[bytes, list[str]]:
-    if sozlesme.sozlesme_surumu != "2026-EK1":
+def generate_contract_docx(sozlesme, kind: str, *, fresh=False) -> tuple[bytes, list[str]]:
+    from .contract_versions import SMS_VERSIONS, DOCUMENT_VERSIONS
+    if sozlesme.sozlesme_surumu not in DOCUMENT_VERSIONS:
         raise ContractTemplateError(
             "Eski sözleşme yeni Ek-1/Ek-2 şablonuyla yeniden yorumlanamaz."
         )
     kind = kind.upper()
     if kind not in ("EK1", "EK2"):
         raise ContractTemplateError("Belge türü EK1 veya EK2 olmalıdır.")
-    template = _template_path(kind)
+    if not fresh and sozlesme.sozlesme_surumu in SMS_VERSIONS:
+        snapshot = getattr(sozlesme, f"{kind.lower()}_docx_snapshot")
+        if snapshot:
+            return bytes(snapshot), sozlesme.belge_eksikleri.get(kind, [])
+    if sozlesme.sozlesme_surumu in SMS_VERSIONS:
+        name = "e-isa_Eczane_Sozlesmesi_Ek1_v2.docx" if kind == "EK1" else "e-isa_Teslim_Tutanagi_Ek2_v2.docx"
+        template = Path(settings.BASE_DIR) / "contract_templates" / name
+        if not template.is_file():
+            raise ContractTemplateError(f"{kind} v2 şablonu bulunamadı.")
+    else:
+        template = _template_path(kind)
     output = io.BytesIO()
     with ZipFile(template, "r") as source, ZipFile(output, "w", ZIP_DEFLATED) as target:
         document_xml = source.read("word/document.xml")
         root = _parse_document(document_xml)
-        (_fill_ek1 if kind == "EK1" else _fill_ek2)(root, sozlesme)
+        if sozlesme.sozlesme_surumu in SMS_VERSIONS:
+            from .contract_v2 import fill_ek1, fill_ek2
+            (fill_ek1 if kind == "EK1" else fill_ek2)(root, sozlesme)
+        else:
+            (_fill_ek1 if kind == "EK1" else _fill_ek2)(root, sozlesme)
         rendered_xml = _serialize_document(root, document_xml)
         for info in source.infolist():
             target.writestr(info, rendered_xml if info.filename == "word/document.xml" else source.read(info.filename))
@@ -358,6 +377,10 @@ def generate_contract_docx(sozlesme, kind: str) -> tuple[bytes, list[str]]:
 def contract_preview_html(sozlesme, kind="EK1"):
     """İndirilen dosyayla aynı doldurulmuş Word içeriğinin güvenli HTML önizlemesi."""
     content, missing = generate_contract_docx(sozlesme, kind)
+    return docx_preview_html(content), missing
+
+
+def docx_preview_html(content):
     with ZipFile(io.BytesIO(content)) as archive:
         root = ET.fromstring(archive.read("word/document.xml"))
 
@@ -395,4 +418,4 @@ def contract_preview_html(sozlesme, kind="EK1"):
     body = root.find("./w:body", NS)
     rendered = "".join(paragraph(node) if node.tag == f"{{{W}}}p" else table(node)
                        if node.tag == f"{{{W}}}tbl" else "" for node in body)
-    return '<article class="sz-contract sz-official-document">' + rendered + "</article>", missing
+    return '<article class="sz-contract sz-official-document">' + rendered + "</article>"

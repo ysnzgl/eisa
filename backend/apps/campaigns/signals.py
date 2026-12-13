@@ -37,6 +37,8 @@ def _enqueue_campaign(campaign_id, trigger_reason: str) -> None:
 
 @receiver(post_save, sender=Campaign)
 def _on_campaign_save(sender, instance: Campaign, created: bool, update_fields=None, **kwargs) -> None:
+    if instance.kanal == Campaign.Kanal.URUN_KUTUSU:
+        return  # Kiosk playlist'ini etkilemez.
     if not created and update_fields is not None:
         if not (set(update_fields) & _CAMPAIGN_TRIGGER_FIELDS):
             return

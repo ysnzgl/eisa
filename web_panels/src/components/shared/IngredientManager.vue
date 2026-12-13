@@ -134,7 +134,7 @@ async function activate(ing) {
 <template>
   <Teleport to="body">
     <Transition name="ing-backdrop">
-      <div class="ing-backdrop" @click.self="emit('close')">
+      <div class="ing-backdrop">
         <Transition name="ing-modal" appear>
           <div class="ing-modal">
 

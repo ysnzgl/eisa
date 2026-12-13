@@ -268,7 +268,7 @@ ${sections}
 
 <template>
   <Teleport to="body">
-    <div class="eisa-modal-backdrop" @click.self="emit('close')">
+    <div class="eisa-modal-backdrop">
       <div class="eisa-modal rpt-modal" role="dialog" aria-modal="true">
 
         <!-- Header -->

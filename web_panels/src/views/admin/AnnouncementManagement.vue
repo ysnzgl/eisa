@@ -149,7 +149,7 @@ onMounted(load);
     </template>
 
     <Teleport to="body">
-      <div v-if="formOpen" class="eisa-modal-backdrop" @click.self="closeForm">
+      <div v-if="formOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal announcement-editor-modal" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div><h3 class="eisa-modal-title">{{ isSystem ? 'Sistem Duyurusunu Düzenle' : selected ? 'Genel Duyuruyu Düzenle' : 'Yeni Genel Duyuru' }}</h3><p v-if="isSystem" class="modal-subtitle">Yalnızca kullanıcıya gösterilen alanlar değiştirilebilir.</p></div>

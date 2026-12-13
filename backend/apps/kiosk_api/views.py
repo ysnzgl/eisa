@@ -461,9 +461,15 @@ class KioskMediaProxyView(KioskAPIView):
     """
 
     def get(self, request, object_key: str):
-        # path traversal koruşası
-        if ".." in object_key or object_key.startswith("/"):
-            return Response({"detail": "Geçersiz anahtar."}, status=status.HTTP_400_BAD_REQUEST)
+        from apps.core.media_proxy import validate_media_object_key
+
+        try:
+            object_key = validate_media_object_key(
+                object_key,
+                allowed_prefixes=("ads/", "barkod-logo/", "website/", "kiosk-audio/"),
+            )
+        except ValueError:
+            return Response({"detail": "Medya bulunamadı."}, status=status.HTTP_404_NOT_FOUND)
         # Kiosk-bazli idle ses baska bir cihaz tarafindan okunamaz. Generic
         # creative proxy davranisi geriye uyumluluk icin aynen korunur.
         if object_key.startswith("kiosk-audio/"):

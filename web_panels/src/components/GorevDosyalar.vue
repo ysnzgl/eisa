@@ -101,7 +101,7 @@ onBeforeUnmount(closePreview);
     </div>
     <p v-if="busy" role="status">Dosya açılıyor…</p>
     <Teleport to="body">
-      <div v-if="preview" class="eisa-modal-backdrop document-backdrop" @click.self="closePreview">
+      <div v-if="preview" class="eisa-modal-backdrop document-backdrop">
         <section class="eisa-modal document-preview" role="dialog" aria-modal="true" :aria-label="preview.ad">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">{{ preview.ad }}</h3>

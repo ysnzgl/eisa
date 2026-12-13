@@ -8,6 +8,7 @@ from django.views import View
 from apps.core.views import PublicMediaProxyView
 
 from .auth_views import (
+    CsrfTokenView,
     CookieLogoutView,
     CookieTokenObtainPairView,
     CookieTokenRefreshView,
@@ -63,6 +64,7 @@ urlpatterns = [
     path("readyz/", _Readyz.as_view()),
     path("admin/", admin.site.urls),
     # Panel kimlik doğrulama (httpOnly çerez tabanlı JWT) — rate-limited
+    path("api/auth/csrf/", CsrfTokenView.as_view(), name="csrf_token"),
     path("api/auth/token/", CookieTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("api/auth/token/refresh/", CookieTokenRefreshView.as_view(), name="token_refresh"),
     path("api/auth/logout/", CookieLogoutView.as_view(), name="token_logout"),

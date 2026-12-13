@@ -1,5 +1,4 @@
 """Fatura düzeltmeleri: aynı kimlik/dönem, gerekçeli ve sürümlü işlem geçmişi."""
-import datetime as dt
 import hashlib
 import json
 from decimal import Decimal
@@ -10,6 +9,7 @@ from django.utils import timezone
 
 from apps.core.uow import UnitOfWork
 from . import services
+from .invoice_pdf import archive_pdf
 from .models import CihazOdemePlani, Fatura, FaturaIslem, FaturaKalemi
 
 
@@ -59,7 +59,8 @@ def preview(fatura):
                 raise ValueError("Standart sözleşme bulunamadı; faturayı iptal edebilirsiniz.")
             if not (s.kullanim_bedeli_baslangic.strftime('%Y-%m') <= fatura.donem <= s.bitis_tarihi.strftime('%Y-%m')):
                 continue
-            tutar = s.aylik_kullanim_bedeli
+            tutar = services.kullanim_matrahi(s.aylik_kullanim_bedeli, fatura.kullanim_tam_ay,
+                                               fatura.kullanim_ek_gun, fatura.kullanim_baz_gun)
             kdv_orani, tevkifat_orani = s.kdv_orani, s.tevkifat_orani
         elif k.tip in (FaturaKalemi.KalemTip.CIHAZ_TAKSIT, FaturaKalemi.KalemTip.CIHAZ_KIRA):
             p = k.cihaz_plani
@@ -139,6 +140,8 @@ def correct(fatura_id, *, islem, neden, surum, user, onizleme_anahtari=""):
                 raise ValueError("Hesaplama değişmiş. Önizlemeyi yenileyip tekrar onaylayın.")
             if data["engel"]:
                 raise ValueError(data["engel"])
+            # Aynı kayıt numarasıyla yeniden hesaplanan faturada eski belgeyi sunma.
+            archive_pdf(fatura, uow)
             for kalem in fatura.kalemler.all():
                 uow.delete(kalem)
             for k in data["kalemler"]:
@@ -162,5 +165,5 @@ def correct(fatura_id, *, islem, neden, surum, user, onizleme_anahtari=""):
 
 
 def _unpaid_status(fatura):
-    return (Fatura.Durum.GECIKTI if fatura.vade_tarihi < timezone.localdate() - dt.timedelta(days=services.GRACE_DAYS)
+    return (Fatura.Durum.GECIKTI if fatura.vade_tarihi < timezone.localdate()
             else Fatura.Durum.BEKLIYOR)

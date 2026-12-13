@@ -38,7 +38,11 @@ def render_sozlesme_html(sozlesme) -> str:
     ec = sozlesme.eczane
     eczane_ad = _esc(getattr(ec, "ad", "") or getattr(ec, "name", ""))
     eczane_adres = _esc(getattr(ec, "adres", "") or getattr(ec, "address", ""))
-    vergi_no = _esc(getattr(ec, "vergi_no", ""))
+    # Vergi dairesi seçilmemiş eski kayıtlarda vergi_no "VD / No" serbest metnidir.
+    vergi_dairesi = getattr(ec, "vergi_dairesi", None)
+    vergi_no = _esc(" / ".join(filter(None, (
+        getattr(vergi_dairesi, "ad", ""), getattr(ec, "vergi_no", "")
+    ))))
 
     # İş sağlayan bilgileri merkezi Şirket Tanımı modülünden al. Profil henüz
     # doldurulmadıysa mevcut sözleşme çıktısıyla geriye dönük uyumlu kal.

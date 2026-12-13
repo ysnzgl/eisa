@@ -5,9 +5,9 @@
  *
  * Props: open, title, subtitle, width (CSS genişliği)
  * Slots: default (gövde), footer, header-extra
+ * Yalnız çarpı (veya slot içindeki açık kapatma düğmeleri) ile kapanır;
+ * backdrop tıklaması ve Escape kapatmaz.
  */
-import { onBeforeUnmount, onMounted } from 'vue';
-
 const props = defineProps({
   open: { type: Boolean, default: false },
   title: { type: String, default: '' },
@@ -15,18 +15,12 @@ const props = defineProps({
   width: { type: String, default: '480px' },
 });
 const emit = defineEmits(['close']);
-
-function onKey(e) {
-  if (e.key === 'Escape' && props.open) emit('close');
-}
-onMounted(() => window.addEventListener('keydown', onKey));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="ws-cekmece">
-      <div v-if="open" class="ws-cekmece-backdrop" @click.self="emit('close')">
+      <div v-if="open" class="ws-cekmece-backdrop">
         <aside class="ws-cekmece" :style="{ width }" role="dialog" aria-modal="true" :aria-label="title">
           <header class="ws-cekmece-header">
             <div class="ws-cekmece-baslik">

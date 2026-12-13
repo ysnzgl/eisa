@@ -20,7 +20,7 @@ function sec(m) {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="eisa-modal-backdrop ws-ust-katman" @click.self="emit('close')">
+    <div v-if="open" class="eisa-modal-backdrop ws-ust-katman">
       <div class="eisa-modal eisa-modal--big ws-medya-dialog" role="dialog" aria-modal="true" :aria-label="baslik">
         <div class="eisa-modal-header">
           <div>

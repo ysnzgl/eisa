@@ -7,13 +7,14 @@
 import { ref, reactive, computed, onMounted } from 'vue';
 import { toast } from 'vue-sonner';
 import {
-  getHesabim, getFaturalarim, odeFatura,
+  getHesabim, getFaturalarim,
   getOdemelerim, getHareketlerim, getTaleplerim, createTalep,
   onaylaSozlesme, getIslakImzaUrl,
 } from '../../services/abonelik';
 import { getOdemeBilgileri } from '../../services/sirket';
 import { listMySponsorContributions } from '../../services/dooh';
 import SozlesmeMatbu from '../../components/shared/SozlesmeMatbu.vue';
+import FaturaPdfIndir from '../../components/shared/FaturaPdfIndir.vue';
 
 const loading = ref(false);
 const hesap = ref(null);
@@ -22,7 +23,6 @@ const odemeler = ref([]);
 const hareketler = ref([]);
 const talepler = ref([]);
 const katkilar = ref([]);
-const odenenId = ref(null);
 const bankaHesabi = ref(null);
 
 const aktifSozlesme = computed(() => hesap.value?.sozlesme || null);
@@ -43,11 +43,11 @@ const matbuOnaylaniyor = ref(false);
 
 function openMatbu() { matbuOpen.value = true; }
 
-async function handleOnay() {
+async function handleOnay(payload = {}) {
   if (!aktifSozlesme.value) return;
   matbuOnaylaniyor.value = true;
   try {
-    await onaylaSozlesme(aktifSozlesme.value.id);
+    await onaylaSozlesme(aktifSozlesme.value.id, payload);
     toast.success('Sözleşme onaylandı. Teşekkürler.');
     matbuOpen.value = false;
     await load();
@@ -58,7 +58,8 @@ async function handleOnay() {
 
 function daysUntil(dateStr) {
   if (!dateStr) return Infinity;
-  return Math.ceil((new Date(dateStr) - new Date()) / 86400000);
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
+  return (Date.parse(dateStr) - Date.parse(today)) / 86400000;
 }
 const bitisYakin = computed(() => {
   const s = aktifSozlesme.value;
@@ -69,7 +70,8 @@ const suresiDoldu = computed(() => aktifSozlesme.value?.suresi_doldu === true);
 const odemeYakin = computed(() =>
   faturalar.value.some((f) =>
     (f.durum === 'BEKLIYOR' || f.durum === 'GECIKTI') && daysUntil(f.vade_tarihi) <= 10));
-// Sarı uyarı: vade 10 gün içinde; kırmızı uyarı: vade geçmiş
+const gecikmisBorc = computed(() => faturalar.value.some(f =>
+  ['BEKLIYOR', 'GECIKTI'].includes(f.durum) && daysUntil(f.vade_tarihi) < 0));
 const odemeKritik = computed(() =>
   faturalar.value.some((f) =>
     (f.durum === 'BEKLIYOR' || f.durum === 'GECIKTI') && daysUntil(f.vade_tarihi) <= 3));
@@ -104,34 +106,14 @@ async function load() {
 
 onMounted(load);
 
-// ── Ödeme modal (yöntem seçimi) ───────────────────────────────────────────────────
+// Ödeme bilgileri: tahsilat yalnız yönetici tarafından doğrulanınca işlenir.
 const odemeOpen = ref(false);
 const odemeHedef = ref(null);
-const odemeYontem = ref('KREDI_KARTI');
-const odemeAciklama = ref('');
-const odemeSaving = ref(false);
 
 function openOdeme(f) {
   odemeHedef.value = f;
-  odemeYontem.value = 'KREDI_KARTI';
-  odemeAciklama.value = '';
   odemeOpen.value = true;
 }
-
-async function saveOdeme() {
-  if (!odemeHedef.value) return;
-  odemeSaving.value = true;
-  try {
-    await odeFatura(odemeHedef.value.id, odemeYontem.value, odemeAciklama.value.trim());
-    toast.success('Ödemeniz alındı. Teşekkürler.');
-    odemeOpen.value = false;
-    await load();
-  } catch (e) {
-    toast.error(e?.response?.data?.detail || 'Ödeme başarısız.');
-  } finally { odemeSaving.value = false; }
-}
-
-// legacy pay wrapper kaldırıldı; openOdeme kullanılıyor
 
 // ── Talep ────────────────────────────────────────────────────────────────────
 const talepOpen = ref(false);
@@ -307,7 +289,8 @@ const HAREKET_ICON = {
     </div>
     <div v-if="odemeKritik" class="eisa-error-banner">
       <i class="fa-solid fa-hand-holding-dollar"></i>
-      <span><strong>Ödeme gününüz yaklaşıyor.</strong> Gecikmeden ödeme yaparak hesabınızın kısıtlanmasını önleyin.</span>
+      <span v-if="gecikmisBorc"><strong>Son ödeme tarihi geçti.</strong> Ödenmemiş faturalarınızı aşağıda görebilirsiniz.</span>
+      <span v-else><strong>Ödeme gününüz yaklaşıyor.</strong> Gecikmeden ödeme yaparak hesabınızın kısıtlanmasını önleyin.</span>
     </div>
 
     <!-- Özet -->
@@ -351,32 +334,42 @@ const HAREKET_ICON = {
     <!-- Faturalar -->
     <section v-if="aktifSozlesme || faturalar.length" class="eisa-panel">
       <div class="eisa-panel-header"><h3 class="eisa-panel-title">Faturalarım</h3></div>
+      <div v-if="hesap?.sonraki_fatura" class="eisa-panel-body">
+        <strong>Sıradaki kullanım faturası · {{ fmtTL(hesap.sonraki_fatura.tutar) }}</strong>
+        <p class="cell-muted">{{ hesap.sonraki_fatura.aciklama }}</p>
+        <span>Planlanan kesim {{ hesap.sonraki_fatura.kesim_tarihi }} · Son ödeme {{ hesap.sonraki_fatura.vade_tarihi }}</span>
+      </div>
       <div class="eisa-table-wrap">
-        <table class="eisa-table">
-          <thead><tr><th>Tip</th><th>Dönem</th><th>Taksit</th><th>Tutar</th><th>Vade</th><th>Durum</th><th></th></tr></thead>
+        <table class="eisa-table invoice-list">
+          <thead><tr><th>Tip</th><th>Dönem</th><th>Taksit</th><th>Tutar</th><th>Kesim</th><th>Son ödeme</th><th>Durum</th><th>Orijinal fatura</th><th>Ödeme</th></tr></thead>
           <tbody>
-            <tr v-for="f in faturalar" :key="f.id">
-              <td>{{ tipLabel(f.tip) }}</td>
-              <td>{{ f.donem }}</td>
-              <td>{{ f.taksit_no ?? '—' }}</td>
-              <td>
+            <tr v-for="f in faturalar" :key="f.id" class="invoice-row">
+              <td class="invoice-type">{{ tipLabel(f.tip) }}</td>
+              <td data-label="Dönem">{{ f.donem }}</td>
+              <td data-label="Taksit">{{ f.taksit_no ?? '—' }}</td>
+              <td data-label="Tutar" class="invoice-amount">
                 {{ fmtTL(f.tutar) }}
                 <!-- Fatura kalem detayları -->
                 <ul v-if="f.kalemler && f.kalemler.length" style="margin:.3rem 0 0;padding-left:1rem;font-size:.75rem;color:#6B7280;">
-                  <li v-for="k in f.kalemler" :key="k.id">{{ k.tip_display }}: {{ fmtTL(k.tutar) }}</li>
+                  <li v-for="k in f.kalemler" :key="k.id">{{ k.tip === 'ABONELIK' && k.aciklama ? k.aciklama : k.tip_display }} · {{ fmtTL(k.tutar) }}</li>
                 </ul>
               </td>
-              <td class="cell-muted">{{ f.vade_tarihi }}</td>
-              <td><span class="eisa-pill" :class="PILL[f.durum]">{{ faturaDurum(f.durum) }}</span></td>
-              <td class="cell-actions">
+              <td class="cell-muted" data-label="Kesim">{{ f.kesim_tarihi || '—' }}</td>
+              <td class="cell-muted" data-label="Son ödeme">{{ f.vade_tarihi }}</td>
+              <td class="invoice-state"><span class="eisa-pill" :class="PILL[f.durum]">{{ faturaDurum(f.durum) }}</span></td>
+              <td :data-label="f.orijinal_pdf ? null : 'Orijinal fatura'">
+                <FaturaPdfIndir v-if="f.orijinal_pdf" :fatura-id="f.id" />
+                <span v-else class="cell-muted">Yüklenmedi</span>
+              </td>
+              <td>
                 <button v-if="f.durum === 'BEKLIYOR' || f.durum === 'GECIKTI'"
-                        class="eisa-btn eisa-btn-success eisa-btn--sm" :disabled="odemeSaving" @click="openOdeme(f)">
+                        class="eisa-btn eisa-btn-success eisa-btn--sm" @click="openOdeme(f)">
                   <i class="fa-solid fa-credit-card"></i>
-                  Ödeme Yap
+                  Ödeme Bilgileri
                 </button>
               </td>
             </tr>
-            <tr v-if="!faturalar.length && !loading"><td colspan="7" class="empty-row">Faturanız bulunmuyor.</td></tr>
+            <tr v-if="!faturalar.length && !loading"><td colspan="9" class="empty-row">Faturanız bulunmuyor.</td></tr>
           </tbody>
         </table>
       </div>
@@ -448,7 +441,7 @@ const HAREKET_ICON = {
 
     <!-- Matbu sözleşme modal -->
     <Teleport to="body">
-      <div v-if="matbuOpen" class="eisa-modal-backdrop" @click.self="matbuOpen = false">
+      <div v-if="matbuOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal eisa-modal--medium" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">Sözleşmem</h3>
@@ -471,12 +464,12 @@ const HAREKET_ICON = {
       </div>
     </Teleport>
 
-    <!-- Ödeme yöntemi modal -->
+    <!-- EFT / havale bilgileri -->
     <Teleport to="body">
-      <div v-if="odemeOpen" class="eisa-modal-backdrop" @click.self="odemeOpen = false">
+      <div v-if="odemeOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
-            <h3 class="eisa-modal-title">Ödeme Yap</h3>
+            <h3 class="eisa-modal-title">Ödeme Bilgileri</h3>
             <button class="eisa-modal-close" @click="odemeOpen = false"><i class="fa-solid fa-xmark"></i></button>
           </div>
           <div class="eisa-modal-body">
@@ -485,15 +478,8 @@ const HAREKET_ICON = {
                 <strong>{{ odemeHedef?.eczane_ad || 'Fatura' }}</strong> &mdash; {{ fmtTL(odemeHedef?.tutar) }}
                 <div class="cell-muted" style="font-size:.8rem;">Vade: {{ odemeHedef?.vade_tarihi }}</div>
               </div>
-              <label class="eisa-form-row eisa-form-row-full">
-                <span class="eisa-field-label">Ödeme Yöntemi</span>
-                <select v-model="odemeYontem" class="eisa-field">
-                  <option value="KREDI_KARTI">Kredi Kartı</option>
-                  <option value="EFT_HAVALE">EFT / Havale</option>
-                </select>
-              </label>
               <!-- EFT bilgileri -->
-              <div v-if="odemeYontem === 'EFT_HAVALE'" class="eisa-info-box eisa-form-row-full" style="background:#F0FDF4;border-color:#86EFAC;">
+              <div class="eisa-info-box eisa-form-row-full" style="background:#F0FDF4;border-color:#86EFAC;">
                 <p style="font-weight:700;margin-bottom:.4rem;"><i class="fa-solid fa-building-columns"></i> EFT / Havale Bilgileri</p>
                 <template v-if="bankaHesabi">
                   <p>Banka: <strong>{{ bankaHesabi.banka_adi }}</strong></p>
@@ -504,20 +490,13 @@ const HAREKET_ICON = {
                 <template v-else>
                   <p style="color:#6B7280;">Banka bilgileri yüklenemedi. Lütfen yöneticinize danışın.</p>
                 </template>
-                <p style="margin-top:.4rem;color:#166534;"><i class="fa-solid fa-triangle-exclamation"></i> Açıklama alanına <strong>Fatura No'nuzu</strong> yazmanız zorunludur.</p>
+                <p style="margin-top:.4rem;color:#166534;">Havale açıklamasına <strong>Fatura No: {{ odemeHedef?.id }}</strong> yazın.</p>
+                <p>Ödemeniz doğrulandıktan sonra hesabınıza işlenir. Bu ekran üzerinden kredi kartıyla ödeme alınmamaktadır.</p>
               </div>
-              <label v-if="odemeYontem === 'EFT_HAVALE'" class="eisa-form-row eisa-form-row-full">
-                <span class="eisa-field-label">Açıklama (Fatura No dahil)</span>
-                <textarea v-model="odemeAciklama" rows="2" class="eisa-field" placeholder="Örn: FATURA-2026-001, Kasım 2026"></textarea>
-              </label>
             </div>
           </div>
           <div class="eisa-modal-footer">
-            <button class="eisa-btn eisa-btn-ghost" :disabled="odemeSaving" @click="odemeOpen = false">Vazgeç</button>
-            <button class="eisa-btn eisa-btn-success" :disabled="odemeSaving || (odemeYontem === 'EFT_HAVALE' && !odemeAciklama.trim())" @click="saveOdeme">
-              <i :class="odemeSaving ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-check'"></i>
-              {{ odemeSaving ? 'İşleniyor…' : 'Ödemeyi Onayla' }}
-            </button>
+            <button class="eisa-btn eisa-btn-ghost" @click="odemeOpen = false">Kapat</button>
           </div>
         </div>
       </div>
@@ -525,7 +504,7 @@ const HAREKET_ICON = {
 
     <!-- Talep modal -->
     <Teleport to="body">
-      <div v-if="talepOpen" class="eisa-modal-backdrop" @click.self="talepOpen = false">
+      <div v-if="talepOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">{{ TALEP_BASLIK[talepForm.talep_tipi] || 'Sözleşme Talebi' }}</h3>
@@ -537,9 +516,7 @@ const HAREKET_ICON = {
                 <label class="eisa-form-row">
                   <span class="eisa-field-label">Süre</span>
                   <select v-model.number="talepForm.istenen_tip_ay" class="eisa-field">
-                    <option :value="12">12 Ay</option>
                     <option :value="24">24 Ay</option>
-                    <option :value="36">36 Ay</option>
                   </select>
                 </label>
               </template>
@@ -584,3 +561,29 @@ const HAREKET_ICON = {
     </Teleport>
   </div>
 </template>
+
+<style scoped>
+@media (max-width: 768px) {
+  .invoice-list, .invoice-list tbody { display: block; }
+  .invoice-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .invoice-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .8rem;
+    align-items: center;
+    padding: 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .invoice-list .invoice-row td { padding: 0; border: 0; overflow-wrap: anywhere; }
+  .invoice-row td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: .75rem;
+  }
+  .invoice-type { font-weight: 700; }
+  .invoice-state { grid-area: 1 / 2; justify-self: end; }
+  .invoice-amount { grid-column: 1 / -1; }
+  .invoice-row :deep(.eisa-btn) { width: 100%; padding-inline: .4rem; white-space: normal; }
+}
+</style>

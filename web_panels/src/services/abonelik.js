@@ -38,9 +38,9 @@ export const getContractDataCheck = (sozlesmeId, belgeTuru = 'EK1') =>
     params: { belge_turu: belgeTuru },
   });
 
-export const downloadGeneratedContract = (sozlesmeId, belgeTuru = 'EK1', role = 'admin') =>
+export const downloadGeneratedContract = (sozlesmeId, belgeTuru = 'EK1', role = 'admin', format = 'docx') =>
   http.get(`/api/abonelik/${role === 'eczaci' ? 'sozlesmelerim' : 'sozlesmeler'}/${sozlesmeId}/belge-olustur/`, {
-    params: { belge_turu: belgeTuru }, responseType: 'blob',
+    params: { belge_turu: belgeTuru, dosya_tipi: format }, responseType: 'blob',
   });
 
 export const uzatSozlesme = (sozlesmeId, data) =>
@@ -62,14 +62,29 @@ export const correctFatura = (id, action, data) => http.post(`/api/abonelik/fatu
 export const getFaturaAdmin = (faturaId) =>
   http.get(`/api/abonelik/faturalar/${faturaId}/`);
 
+export const uploadFaturaPdf = (fatura, file) => {
+  const form = new FormData();
+  form.append('belge', file);
+  form.append('surum', String(fatura.surum));
+  return http.post(`/api/abonelik/faturalar/${fatura.id}/orijinal-pdf/`, form, { __silent: true });
+};
+
+export const downloadFaturaPdf = (id, admin = false) =>
+  http.get(`/api/abonelik/${admin ? 'faturalar' : 'faturalarim'}/${id}/orijinal-pdf/`, {
+    responseType: 'blob', __silent: true,
+  });
+
 export const odeFaturaAdmin = (faturaId, yontem = 'MANUEL', aciklama = '') =>
   http.post(`/api/abonelik/faturalar/${faturaId}/ode/`, { yontem, aciklama });
 
 export const faturalandir = () =>
   http.post('/api/abonelik/faturalar/faturalandir/', {});
 
-export const onaylaSozlesme = (sozlesmeId) =>
-  http.post(`/api/abonelik/sozlesmelerim/${sozlesmeId}/onayla/`, {});
+export const onaylaSozlesme = (sozlesmeId, data = {}) =>
+  http.post(`/api/abonelik/sozlesmelerim/${sozlesmeId}/onayla/`, data);
+
+export const requestContractCode = (sozlesmeId, data) =>
+  http.post(`/api/abonelik/sozlesmelerim/${sozlesmeId}/onay-kodu/`, data);
 
 export const sozlesmeOnayBekleyen = () =>
   http.get('/api/abonelik/talepler/onay-bekleyen/', { __silent: true });

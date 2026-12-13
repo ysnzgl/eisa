@@ -1,5 +1,42 @@
 # AI Changelog — Dokümantasyon ve Kod Değişiklikleri
 
+## 2026-12-13
+
+### Muhasebe faturalarının PDF olarak paylaşılması
+
+`abonelik.0029` ve `invoice_pdf.py` ile orijinal PDF mevcut faturaya bağlanır. `AbonelikYonetimi` yükleme ve değiştirmeyi, `HesabimOdemeler` eczaneye özel indirmeyi destekler. Tahsilat ve borç hesapları korunur.
+
+### Peşin kullanım faturası ve 10 günlük vade
+
+Yeni Ek-1 sürümü v2.1, migration `abonelik.0028`. Yönetici ilk ödeme tarihi seçebilir ve onaydan sonra da sonraki dönemi değiştirebilir. İlk fark ve peşin ay tek faturada birleşir. Önizleme, eczacı ekranı ve günlük iş aynı hesaplamayı kullanır. Eski faturalar ve onaylı belgeler korunur. [Hesap örneği ve API](../abonelik-sozlesme-v2-2026-12-13.md).
+
+### [Sponsorluk] Ürün Kutucuğu Sponsorluğu — eczacı QR detayında 5 sponsorlu kutu
+
+**Değişiklik:** Yeni sponsorluk kanalı `Campaign.kanal=URUN_KUTUSU`; `UrunSponsorluk`, `SponsorUrun`, `OturumSponsorUrun` (migration `campaigns.0038`). Gösterim paketiyle satılır (tarife türü `URUN_KUTUSU`, KDV dahil 1.000 gösterim bedeli). Oturum başına bir kez seçim: etken madde eşleşmesi önce, boş kutular teslimat hızına göre adil sırayla, paketi dolanlar bonus. Görünür gösterim (%50/1 sn) ve tıklama tekil sayılır; paket aşılmaz.
+**Panel:** Eczacı QR kartında `SponsorUrunKutulari`; admin `/admin/urun-sponsorluklari` (4 adımlı tanım, tahmini envanter, rapor + Excel); tarife ekranında yeni tür; tahsilat ekranında katkı payı yok.
+**İzolasyon:** Kiosk sync/playlist/fişe veri gitmez; kampanya listesi varsayılan kiosk kanalı; creative/kiosk ataması ve katkı payı hesabı reddedilir; admin aktif reklam sayısına girmez.
+**Doğrulama:** Backend 908 geçti/1 atlandı (yeni `test_urun_kutusu.py` 23 test: eşleşme, dolgu, 10 sponsor/5 kutu adil dağıtım, bonus, tekil sayım, eczane izolasyonu, katkı/kiosk izolasyonu). Web Vitest 226/226, production build, Playwright görsel akış 2/2 (masaüstü + mobil ekran görüntüleri incelendi). Dağıtımda `migrate` gerekir.
+
+### [Abonelik] Sözleşme v2, SMS onayı ve PDF teslim tutanağı
+
+**Değişiklik:** Kullanıcının v2 Word kaynakları sürümlü eklendi; eski onaylar korunur. Ek-1'in sabit düzeni ve matris fiyatları, form alanları, 6 ay öteleme sınırı, ayrı taksit takvimi, iki belge kopyası ve onay kanıtları uygulandı. SMS süre/deneme/gönderim sınırları, önemli hükümler kabulü ve güvenilen proxy IP çözümlemesi eklendi. Ek-2 PDF ve eczacı erişimi; ıslak teslim yüklemesi dijital onaydan ayrıldı.
+**Dosyalar:** `backend/apps/abonelik`, `apps/core/client_ip.py`, `contract_templates`, `Dockerfile`, ayarlar/deployment; panel `SozlesmeForm`, `SozlesmeMatbu`, sözleşme/eczane/hesabım ekranları ve servisler.
+**Etki:** Yeni standart sözleşmeler 24 ay + öteleme ve peşin/2/4/tahsis koşullarını kullanır. Migration `0026/0027` ve LibreOffice içeren yeni backend imajı gerekir. SMS sağlayıcısı yanıtı bekleniyor; ayarsızken gönderim/onay başarılı gösterilmez. Canlı dağıtım yapılmadı.
+**Doğrulama:** Yeni SMS, sürüm, sahiplik, IP, faturalama, gerçek PDF ve Vue onay akışı testleri eklendi; örnek PDF'ler görsel incelendi. [Uygulama notu](../abonelik-sozlesme-v2-2026-12-13.md).
+
+### [Web Panel + Backend] QR okutulan hareket "Okutuldu" görünür
+
+**Sorun:** QR okutulunca `mark-reviewed` kaydı `status=1 INCELENDI` yapıyordu ama panel bunu göstermiyordu; Kiosk Hareketleri'nde "Bekliyor", Excel'de "—" kalıyordu.
+**Değişiklik:** `SessionsPanel` Danışma sütunu `status=1` için "Okutuldu" pill'i, QR ekranı "Son 10 Bekleyen" listesi "Okutuldu" rozeti, Excel "Satış Sonucu" "Okutuldu" gösterir. Backend `SatisDurumu.INCELENDI` etiketi "Okutuldu" oldu (`status_label`); migration `analytics.0020` yalnız choices etiketini değiştirir, integer değer/enum adı aynı.
+**Doğrulama:** Backend `test_consultation_status.py` 8/8 (status_label assertion eklendi), Web Vitest 213/213 (`sessions_panel_status.test.js` eklendi), `makemigrations --check` temiz.
+
+### [Web Panel] Modallar yalnız çarpı (X) ile kapanır
+
+**Değişiklik:** 29 dosyadaki 55 modal/çekmece/onay penceresinden backdrop tıklamasıyla kapatma (`@click.self`) kaldırıldı. `DefinitionDialog`, `FaturaIslemModal`, `SessionDetailModal` ve `WsCekmece` içindeki `Escape` ile kapatma da kaldırıldı. X'i olmayan Barkod Logo form modalına başlık X düğmesi eklendi.
+**Etki:** Kapatma yalnız X ve varsa Vazgeç/İptal/Kapat düğmeleriyle yapılır; `busy`/zorunlu QR kilitleri aynen geçerlidir. Mobil yan menü ve `SiteArama` (Ctrl+K) modal olmadığından değişmedi. API/iş mantığı değişmedi.
+**Dosyalar:** `web_panels/src/{components,views}/**/*.vue`, `docs/ai/02-web-panels.md` ("Modal kapatma kuralı").
+**Doğrulama:** Web Vitest 212/212, production build başarılı.
+
 ## 2026-11-08
 
 ### Sözleşme ekranları, fiziksel seri ve tam belge önizlemesi

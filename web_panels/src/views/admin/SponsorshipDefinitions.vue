@@ -78,7 +78,9 @@ async function loadCommercialDefinitions() {
     const [tariffResponse, regionResponse] = await Promise.all([
       listSponsorshipTariffs({ aktif: 1 }), listSponsorshipRegions(),
     ]);
-    tariffs.value = Array.isArray(tariffResponse.data) ? tariffResponse.data : (tariffResponse.data?.results ?? []);
+    // Ürün Kutucuğu tarifeleri kendi ekranında kullanılır.
+    tariffs.value = (Array.isArray(tariffResponse.data) ? tariffResponse.data : (tariffResponse.data?.results ?? []))
+      .filter((t) => t.tur !== 'URUN_KUTUSU');
     regions.value = Array.isArray(regionResponse.data) ? regionResponse.data : (regionResponse.data?.results ?? []);
   } catch { toast.error('Tarife ve bölge tanımları yüklenemedi.'); }
 }
@@ -485,7 +487,7 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
     <!-- Drawer -->
     <Teleport to="body">
       <Transition name="backdrop">
-        <div v-if="drawerOpen" class="eisa-modal-backdrop" @click.self="close">
+        <div v-if="drawerOpen" class="eisa-modal-backdrop">
           <div class="eisa-modal eisa-modal--medium sd-drawer">
             <div class="eisa-modal-header">
               <div class="sd-modal-head">
@@ -679,7 +681,7 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
     <!-- Kiosklara Ata modalı -->
     <Teleport to="body">
       <Transition name="backdrop">
-        <div v-if="assignOpen" class="eisa-modal-backdrop" @click.self="assignOpen = false">
+        <div v-if="assignOpen" class="eisa-modal-backdrop">
           <div class="eisa-modal eisa-modal--medium sd-assign-modal">
             <div class="eisa-modal-header">
               <div class="sd-modal-head">

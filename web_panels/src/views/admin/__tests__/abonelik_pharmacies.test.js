@@ -1,8 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { get, error } = vi.hoisted(() => ({ get: vi.fn(), error: vi.fn() }));
-vi.mock('../../../services/api', () => ({ http: { get } }));
+const { get, post, patch, error } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), error: vi.fn() }));
+vi.mock('../../../services/api', () => ({ http: { get, post, patch } }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }));
 vi.mock('vue-sonner', () => ({ toast: { error, success: vi.fn() } }));
 
@@ -38,11 +38,40 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   wrapper?.unmount();
   document.body.innerHTML = '';
 });
 
 describe('Yeni Sözleşme eczane seçimi', () => {
+  it('onaylı sözleşmede yalnızca ödeme takvimini değiştirir ve gün farkını gösterir', async () => {
+    vi.useFakeTimers();
+    const contract = { id: 12, eczane: 7, tur: 'STANDART', sozlesme_surumu: '2026-12-13-v2.1',
+      durum: 'AKTIF', etkin_durum: 'AKTIF', eczaci_onay_tarihi: '2027-03-01T09:00:00Z',
+      imza_tipi: 'DIJITAL', sozlesme_tipi_ay: 24, baslangic_tarihi: '2027-03-01',
+      aylik_kullanim_bedeli: '3100.00', cihaz_planlari: [], kalan_gun: 700 };
+    get.mockImplementation(url => Promise.resolve({ data: url === '/api/abonelik/sozlesmeler/' ? [contract] : [] }));
+    post.mockResolvedValue({ data: { fatura: { kesim_tarihi: '2027-03-15', vade_tarihi: '2027-03-25',
+      matrah: '4500.00', tutar: '4500.00', aciklama: '1 ay + 14 günlük kıst' } } });
+    patch.mockResolvedValue({ data: contract });
+    wrapper = mount(AbonelikYonetimi, { attachTo: document.body, global: { stubs: { Teleport: true, SozlesmeMatbu: true } } });
+    await flushPromises();
+    await wrapper.get('[aria-label="Düzenle"]').trigger('click');
+    const due = wrapper.get('.sf-billing input[type="date"]');
+    expect(due.element.matches(':disabled')).toBe(false);
+    expect(wrapper.get('fieldset.sf-wrapper').element.disabled).toBe(true);
+    await due.setValue('2027-03-25');
+    await vi.advanceTimersByTimeAsync(350);
+    expect(post).toHaveBeenCalledWith('/api/abonelik/sozlesmeler/fatura-onizleme/',
+      expect.objectContaining({ id: 12, ilk_fatura_odeme_tarihi: '2027-03-25' }), expect.anything());
+    expect(wrapper.get('.sf-billing').text()).toContain('14 günlük kıst');
+    expect(wrapper.get('.sf-billing').text()).toContain('15.03.2027');
+    const save = wrapper.findAll('.eisa-modal button').find(b => /Kaydet|Güncelle/.test(b.text()));
+    await save.trigger('click');
+    await flushPromises();
+    expect(patch).toHaveBeenCalledWith('/api/abonelik/sozlesmeler/12/', { notlar: '', ilk_fatura_odeme_tarihi: '2027-03-25' });
+  });
+
   it('görüntüle ikonundan doğru sözleşme metnini açar, kapatır ve başka sözleşmeye geçer', async () => {
     const contracts = [7, 12].map(id => ({ id, eczane_ad: `Eczane ${id}`, tur: 'STANDART',
       durum: 'AKTIF', etkin_durum: 'AKTIF', kalan_gun: 100, cihaz_planlari: [] }));

@@ -30,6 +30,7 @@ const routes = [
       { path: 'sponsor-payments', component: () => import('../views/admin/SponsorPayments.vue') },
       { path: 'sponsorship-settings', redirect: '/admin/sponsorship-tariffs' },
       { path: 'pharmacy-campaigns', component: () => import('../views/admin/PharmacyCampaigns.vue') },
+      { path: 'urun-sponsorluklari', component: () => import('../views/admin/UrunSponsorluklari.vue') },
       { path: 'barkod-logolar', component: () => import('../views/admin/BarkodLogoYonetimi.vue') },
       { path: 'destek', component: () => import('../views/admin/DestekYonetimi.vue') },
       { path: 'is-takip', component: () => import('../views/admin/GorevYonetimi.vue') },

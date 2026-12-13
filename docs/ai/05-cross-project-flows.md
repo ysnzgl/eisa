@@ -1,5 +1,17 @@
 # Cross-Project Flows — Backend ↔ web_panels ↔ kiosk_edge
 
+## Muhasebeden portala fatura aktarımı (2026-12-13)
+
+Yönetici muhasebe programından aldığı PDF’yi mevcut portal faturasına elle ekler. Yükleme yeni borç veya tahsilat oluşturmaz. Eczane ödeme durumundan bağımsız olarak kendi belgesini indirebilir. Yönetici PDF’yi değiştirdiğinde ya da faturayı yeniden oluşturduğunda sistem eski PDF’yi arşivler. Yeniden hesaplama sonrası güncel belgenin yüklenmesi gerekir.
+
+## Peşin kullanım takvimi (2026-12-13)
+
+Aktivasyon ve öteleme ücretli kullanımın başlangıcını belirler. Yönetici ödeme tarihi seçtiğinde ilk kesim 10 gün önce yapılır. Ara günler ile sonraki ay aynı faturaya girer. Tahsil edilmiş günler tekrar yazılmaz. Eczacıya gösterilen plan ve yönetici önizlemesi aynı hizmet aralığını kullanır.
+
+## Sözleşme ve teslim akışı (2026-12-13)
+
+Mevcut yönetici hesabı → Yeni Sözleşme formu → sürümlü ana metin + doldurulmuş Ek-1/Ek-2 kopyaları → eczacı belge görüntüleme + Bölüm J kabulü → SMS kodu → tek kullanımlık doğrulama + değişmez onay kanıtı. Ek-2 PDF kurulumda ıslak imzalanır; yükleme ana sözleşmenin SMS onayını değiştirmez. Kullanım faturası Aktivasyon Tarihi + ötelemeden başlar. Kiosk/edge API ve şemaları değişmez. [Ayrıntı](../abonelik-sozlesme-v2-2026-12-13.md).
+
 ## İş takibi ek dosya akışı (2026-11-07)
 
 SuperAdmin → iş oluştur/düzenle + dosya seç → iş JSON kaydı → dosya başına multipart `/api/is-takip/gorevler/{id}/dosyalar/` → dosya doğrulama → RustFS `is-takip/` nesnesi → UoW GorevDosya metadata → işte dosya listesi. İndir/Önizle → aynı görev altındaki dosya GET endpoint'i → yetki kontrolü → RustFS stream veya DOCX metni → panelde yerel önizleme. Süreli URL ve otomatik dosya expiration yok; bucket lifecycle ayrıca `is-takip/` için expiration içermemelidir. Kiosk/edge/sync etkilenmez.
@@ -500,11 +512,14 @@ Eczacı (web_panels/QrScan.vue)
   → Modal: Session detayı + önerilen/katalogdan eklenen etken maddeler
   → Normalize detay `source`: kiosk snapshot'ında olan `RECOMMENDED`, yalnız completion seçimine eklenen `PHARMACIST_ADDED`
   → POST /api/analytics/sessions/{id}/mark-reviewed/ (yalnız eczacı, idempotent)
+  → POST /api/campaigns/v2/urun-kutulari/oturumlar/{id}/ → en fazla 5 "Sponsorlu" ürün kutusu
+     (eşleşen etken madde önce, sonra adil teslimat sırası; görünür gösterim/tıklama ayrı POST)
+     Kiosk ve QR fişine gitmez; admin görünümünde çağrılmaz.
 ```
 
 **5.3. Danışmanlık Sonuçlandırma (Eczacı)**
 ```
-BEKLIYOR → INCELENDI → SATIS_YAPILDI | SATIS_YAPILMADI
+BEKLIYOR → INCELENDI ("Okutuldu", QR okutulunca) → SATIS_YAPILDI | SATIS_YAPILMADI
 SATIS_YAPILMADI → SATIS_YAPILDI (kayıt tekrar açılarak; aynı eczane yetkisi ve satış doğrulamaları)
 Eczacı → POST /api/analytics/sessions/{id}/complete/
   → {sale_result, note, ingredient_ids}

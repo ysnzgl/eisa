@@ -90,7 +90,8 @@ const kpiCards = [
     icon: 'fa-display',
     subFn: () => dashData.value ? `${dashData.value.cevrimdisi_kiosk} Cihaz Çevrimdışı` : '',
     subClass: 'dash-kpi-sub--danger',
-    drillTo: '/admin/kiosk-activities',
+    drillTo: '/admin/devices',
+    drillQuery: { kiosk_tab: 'online' },
   },
   {
     id: 'ads',

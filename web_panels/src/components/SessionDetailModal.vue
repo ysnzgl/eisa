@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { http } from '../services/api';
 import QrSessionCard from './QrSessionCard.vue';
 import { markSessionReviewed } from '../services/analytics';
@@ -63,14 +63,11 @@ function onCompleted(updatedSession) {
 const isFinal = computed(() => [2, 3].includes(Number(fullSession.value?.status)));
 const canClose = computed(() => !props.mandatory || isFinal.value || !!loadError.value);
 function close() { if (canClose.value) emit('close'); }
-function onEscape(event) { if (event.key === 'Escape') close(); }
-onMounted(() => window.addEventListener('keydown', onEscape));
-onUnmounted(() => window.removeEventListener('keydown', onEscape));
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="session" class="eisa-modal-backdrop" @click.self="close">
+    <div v-if="session" class="eisa-modal-backdrop">
       <div class="sdm-modal eisa-modal" >
 
         <!-- Header -->
@@ -134,5 +131,5 @@ onUnmounted(() => window.removeEventListener('keydown', onEscape));
 </template>
 
 <style scoped>
-.sdm-modal { display:flex; flex-direction:column; max-width:760px; width:100%; max-height:90vh; background-color:#fff; border-radius:0.5rem; box-shadow:0 0 1rem rgba(0,0,0,0.2); }
+.sdm-modal { display:flex; flex-direction:column; max-width:1000px; width:100%; max-height:90vh; background-color:#fff; border-radius:0.5rem; box-shadow:0 0 1rem rgba(0,0,0,0.2); }
 </style>

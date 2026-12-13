@@ -263,6 +263,10 @@ class CampaignViewSet(viewsets.ModelViewSet):
         qs = super().get_queryset().annotate(
             _assigned_kiosk_count=Count("kiosk_sponsorships", distinct=True)
         )
+        # Ürün kutucuğu sponsorlukları kendi ekranında yönetilir; tahsilat ekranı ?kanal=TUMU ister.
+        kanal = self.request.query_params.get("kanal") or Campaign.Kanal.KIOSK_EKRAN
+        if kanal != "TUMU":
+            qs = qs.filter(kanal=kanal)
         search = self.request.query_params.get("search")
         if search:
             qs = qs.filter(Q(name__icontains=search) | Q(advertiser_name__icontains=search))

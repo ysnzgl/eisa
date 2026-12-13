@@ -22,8 +22,7 @@ def test_panel_acik_aktif_sozlesme(sozlesme, eczane):
 
 
 def test_panel_kisitli_odeme_gecikti(sozlesme, eczane):
-    # Haziran’da Temmuz faturası kesilir (vade 06-30). Gerçek tarih 2026-10-02 → kilitli.
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 3))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
     kisitli, neden = services.panel_kisitli(eczane.id)
     assert kisitli is True
     assert neden == "ODEME_GECIKTI"
@@ -149,14 +148,14 @@ def test_oteleme_doneminde_fatura_kesilmez(sozlesme):
 
 def test_oteleme_sonrasi_fatura_kesilir(sozlesme):
     # Haziran ayında prox=Temmuz; öteleme sona ermiş → Temmuz faturası kesilir
-    created = services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 3))
+    created = services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
     assert created == 1
     f = Fatura.objects.get()
     assert f.tip == Fatura.Tip.KULLANIM_BEDELI
     assert f.tutar == Decimal("3900.00")
     assert f.donem == "2026-07"
-    # Vade: sözleşme başlangıç günü (1) Temmuz ayında = 2026-07-01
-    assert f.vade_tarihi == dt.date(2026, 7, 1)
+    assert f.kesim_tarihi == dt.date(2026, 7, 1)
+    assert f.vade_tarihi == dt.date(2026, 7, 11)
 
 
 def test_oteleme_sifir_ise_ilk_fatura_baslangic_ayinda_olur(db, eczane):
@@ -189,13 +188,14 @@ def test_oteleme_sifir_ise_ilk_fatura_baslangic_ayinda_olur(db, eczane):
 
 
 def test_kullanim_bedeli_idempotent(sozlesme):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 3))
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 6))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 6))
     assert Fatura.objects.filter(tip=Fatura.Tip.KULLANIM_BEDELI, donem="2026-07").count() == 1
 
 
 def test_sozlesme_bitince_fatura_kesilmez(sozlesme):
-    # Bitiş 2028-07-01'den sonra
+    assert services.faturala_kullanim_bedeli(bugun=dt.date(2028, 6, 1)) == 24
+    # Bitiş 2028-07-01 sonrasında yeni dönem doğmaz.
     created = services.faturala_kullanim_bedeli(bugun=dt.date(2028, 8, 3))
     assert created == 0
 
@@ -292,7 +292,7 @@ def test_cihaz_ve_abonelik_kesisince_ayri_faturalar(cihaz_plani_otelemeli):
     assert all(f.kalemler.count() == 1 for f in july)
 
 
-def test_abonelik_faturasi_kesimden_yedi_is_gunu_sonra_vadeli(db, eczane):
+def test_abonelik_faturasi_kesimden_on_takvim_gunu_sonra_vadeli(db, eczane):
     s = Sozlesme.objects.create(
         eczane=eczane, sozlesme_tipi_ay=24,
         baslangic_tarihi=dt.date(2026, 11, 6), oteleme_ay=0,
@@ -301,7 +301,7 @@ def test_abonelik_faturasi_kesimden_yedi_is_gunu_sonra_vadeli(db, eczane):
     assert services.faturala_aylik_birlesik(bugun=dt.date(2026, 11, 6), sozlesme_id=s.id) == 1
     f = Fatura.objects.get(sozlesme=s, tip=Fatura.Tip.KULLANIM_BEDELI)
     assert f.kesim_tarihi == dt.date(2026, 11, 6)
-    assert f.vade_tarihi == dt.date(2026, 11, 17)
+    assert f.vade_tarihi == dt.date(2026, 11, 16)
     assert f.matrah == Decimal("1000.00")
     assert f.kdv_tutari == Decimal("200.00")
     assert f.tutar == Decimal("1200.00")
@@ -379,29 +379,27 @@ def test_cihaz_taksiti_dolunca_plan_tamamlanir(cihaz_plani):
 # ── Gecikme + erişim kilidi ─────────────────────────────────────────────────
 
 def test_gecikmis_fatura_isaretlenir(sozlesme):
-    # Haziran’da Temmuz faturası kesilir; vade Haziran 30.
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 3))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
     f = Fatura.objects.get()
-    # Grace 7 gün: vade(06-30) + 7 = 07-07; 07-20 > 07-07 → GECIKMIS
-    updated = services.guncelle_gecikmis_faturalar(bugun=dt.date(2026, 7, 20))
+    assert services.guncelle_gecikmis_faturalar(bugun=dt.date(2026, 7, 11)) == 0
+    updated = services.guncelle_gecikmis_faturalar(bugun=dt.date(2026, 7, 12))
     assert updated == 1
     f.refresh_from_db()
     assert f.durum == Fatura.Durum.GECIKTI
 
 
 def test_erisim_grace_icinde_acik(sozlesme, eczane):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 3))  # vade 06-30
-    # 07-06: sinir=06-29; 06-30 >= 06-29 → henuz kilitli degil
-    assert services.eczane_erisim_kapali(eczane.id, bugun=dt.date(2026, 7, 6)) is False
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
+    assert services.eczane_erisim_kapali(eczane.id, bugun=dt.date(2026, 7, 18)) is False
 
 
 def test_erisim_grace_sonrasi_kapali(sozlesme, eczane):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 3))  # vade 06-30, grace sonu 07-07
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
     assert services.eczane_erisim_kapali(eczane.id, bugun=dt.date(2026, 7, 20)) is True
 
 
 def test_odeme_erisimi_acar(sozlesme, eczane):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 3))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
     f = Fatura.objects.get()
     services.ode_fatura(f)
     f.refresh_from_db()
@@ -410,7 +408,7 @@ def test_odeme_erisimi_acar(sozlesme, eczane):
 
 
 def test_odenmis_fatura_tekrar_odenemez(sozlesme):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 3))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
     f = Fatura.objects.get()
     services.ode_fatura(f)
     with pytest.raises(ValueError):
@@ -645,6 +643,7 @@ def test_talep_yeni_onay_detayli_sozlesme(db, eczane):
         "pesin_fiyat": "40000.00",
         "vade_farki_orani": "20.00",
         "taksit_sayisi": 4,
+        "cihaz_planlari": [{"tip": "SATILIK", "cihaz_bilgisi": "15.6 inç FHD kiosk", "taksit_sayisi": 4}],
     })
     s = Sozlesme.objects.get(eczane=eczane, durum=Sozlesme.Durum.AKTIF)
     assert s.oteleme_ay == 3
@@ -655,7 +654,7 @@ def test_talep_yeni_onay_detayli_sozlesme(db, eczane):
 def test_talep_yeni_onay_tahsis_cihaz(db, eczane):
     t = SozlesmeTalebi.objects.create(
         eczane=eczane, talep_tipi=SozlesmeTalebi.Tip.YENI,
-        istenen_tur=Sozlesme.Tur.STANDART, istenen_tip_ay=12,
+        istenen_tur=Sozlesme.Tur.STANDART, istenen_tip_ay=24,
     )
     services.karar_ver_talep(t, onayla=True, detail_data={
         "cihaz_durumu": "TAHSIS",

@@ -297,7 +297,7 @@ onMounted(load);
     </section>
 
     <!-- Form Modal -->
-    <div v-if="showFormModal" class="eisa-modal-backdrop" @click.self="showFormModal = false">
+    <div v-if="showFormModal" class="eisa-modal-backdrop">
       <div class="eisa-modal" style="max-width: 540px;">
         <div class="eisa-modal-header">
           <h3 class="eisa-modal-title">{{ editing.id ? 'Kullanıcıyı Düzenle' : 'Yeni Kullanıcı' }}</h3>
@@ -359,7 +359,7 @@ onMounted(load);
     </div>
 
     <!-- Reset Password Modal -->
-    <div v-if="showResetModal" class="eisa-modal-backdrop" @click.self="showResetModal = false">
+    <div v-if="showResetModal" class="eisa-modal-backdrop">
       <div class="eisa-modal" style="max-width: 420px;">
         <div class="eisa-modal-header">
           <h3 class="eisa-modal-title">Parola Sıfırla</h3>

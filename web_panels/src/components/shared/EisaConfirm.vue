@@ -21,7 +21,6 @@ const VARIANT_ICON = {
       <div
         v-if="s.open"
         class="eisa-modal-backdrop"
-        @click.self="_doCancel"
       >
         <Transition name="modal" appear>
           <div

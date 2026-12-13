@@ -635,7 +635,7 @@ const metaHataMesaji = (alan) => hataMesajlari(metaHatalari.value?.[alan]);
 
     <!-- Blok ekle diyaloğu -->
     <Teleport to="body">
-      <div v-if="blokEkleAcik" class="eisa-modal-backdrop" @click.self="blokEkleAcik = false">
+      <div v-if="blokEkleAcik" class="eisa-modal-backdrop">
         <div class="eisa-modal eisa-modal--medium" role="dialog" aria-modal="true" aria-label="Blok ekle">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">Blok Ekle</h3>
@@ -662,7 +662,7 @@ const metaHataMesaji = (alan) => hataMesajlari(metaHatalari.value?.[alan]);
 
     <!-- Yayınla diyaloğu -->
     <Teleport to="body">
-      <div v-if="yayinlaAcik" class="eisa-modal-backdrop" @click.self="yayinlaAcik = false">
+      <div v-if="yayinlaAcik" class="eisa-modal-backdrop">
         <div class="eisa-modal" role="dialog" aria-modal="true" aria-label="Yayınla">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">Sayfayı Yayınla</h3>

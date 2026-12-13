@@ -2,8 +2,7 @@ import { defineStore } from 'pinia';
 import { login as apiLogin, logout as apiLogout } from '../services/api';
 
 // Panel kimlik durumu.
-// JWT tokenları localStorage'da tutulur; profil bilgileri (rol, pharmacyId, userId)
-// ayrıca saklanır.
+// JWT tokenları HttpOnly çerezlerde; localStorage yalnız UI profil ipuçlarını tutar.
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     role: localStorage.getItem('eisa_role') || '',
@@ -43,6 +42,9 @@ export const useAuthStore = defineStore('auth', {
     },
     async logout() {
       await apiLogout();
+      this.clearSession();
+    },
+    clearSession() {
       this.role = '';
       this.pharmacyId = null;
       this.userId = null;

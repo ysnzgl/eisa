@@ -76,6 +76,7 @@ const _fmtTip  = (r)   => r.oturum_tipi === 'SIKAYET' ? 'Şikayet' : 'Özel Dan�
 const _fmtSold = (r)   => {
   if (r.status === 2 || r.sold === true)  return 'Satış Yapıldı';
   if (r.status === 3 || r.sold === false) return 'Satış Yapılmadı';
+  if (r.status === 1) return 'Okutuldu';
   return '—';
 };
 

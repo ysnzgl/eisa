@@ -24,7 +24,8 @@ import {
   setKioskIdleAudios,
 } from '../../services/devices';
 import { toast } from 'vue-sonner';
-import { useRouter } from 'vue-router';
+import { contractDetails, CURRENT_CONTRACT_VERSION } from '../../services/contractForm';
+import { useRouter, useRoute } from 'vue-router';
 import { getIller, getIlceler } from '../../services/lookups';
 import EisaDeleteConfirm from '../../components/shared/EisaDeleteConfirm.vue';
 import EisaLookup from '../../components/shared/EisaLookup.vue';
@@ -35,6 +36,7 @@ import { useConfirm } from '../../composables/useConfirm.js';
 const { confirm } = useConfirm();
 
 const router = useRouter();
+const route = useRoute();
 
 // ─── Lookups ──────────────────────────────────────────────────────────────────
 const iller   = ref([]);
@@ -72,6 +74,7 @@ const saving    = ref(false);
 
 // Yeni eczane ile birlikte oluşturulacak sözleşme (sözleşmesiz eczane olmaz).
 const EMPTY_CONTRACT = () => ({
+  ...contractDetails(), sozlesme_surumu: CURRENT_CONTRACT_VERSION,
   tur: 'STANDART', sozlesme_tipi_ay: 24, demo_gun: 30,
   baslangic_tarihi: new Date().toISOString().slice(0, 10),
   oteleme_ay: 0, aylik_kullanim_bedeli: '3900.00', durum: 'AKTIF', notlar: '',
@@ -82,6 +85,8 @@ const contractForm = ref(EMPTY_CONTRACT());
 function buildSozlesmePayload() {
   const c = contractForm.value;
   const base = {
+    ...contractDetails(c),
+    cihaz_planlari: c.cihaz_planlari || [],
     tur: c.tur, baslangic_tarihi: c.baslangic_tarihi,
     durum: c.durum, notlar: c.notlar,
   };
@@ -92,6 +97,7 @@ function buildSozlesmePayload() {
     oteleme_ay: Number(c.oteleme_ay),
     aylik_kullanim_bedeli: c.aylik_kullanim_bedeli,
     kdv_orani: c.kdv_orani,
+    tevkifat_orani: c.tevkifat_orani || '',
     iptal_ceza_orani: c.iptal_ceza_orani,
   };
 }
@@ -260,7 +266,9 @@ const pendingDetailOpen   = ref(false);
 const pendingDetailTarget = ref(null);
 
 // ─── Kiosk Tab Filtering ──────────────────────────────────────────────────────
-const activeKioskTab = ref('all'); // 'all' | 'online' | 'offline' | 'pending'
+const KIOSK_TABS = ['all', 'online', 'offline', 'pending'];
+const activeKioskTab = ref(KIOSK_TABS.includes(route.query.kiosk_tab) ? route.query.kiosk_tab : 'all');
+const kioskPanelRef = ref(null);
 
 // ─── Pending Device Approval ──────────────────────────────────────────────────
 const approveModalOpen  = ref(false);
@@ -390,6 +398,11 @@ function handleProvisioningRefresh() {
 onMounted(async () => {
   const [ils] = await Promise.all([getIller(), loadPharmacies(), loadKiosks(), loadProvisioning()]);
   iller.value = ils;
+  // Dashboard'dan ?kiosk_tab= ile gelindiyse kiosk paneline kaydır
+  if (route.query.kiosk_tab) {
+    await nextTick();
+    kioskPanelRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   window.addEventListener('eisa-provisioning-refresh', handleProvisioningRefresh);
 });
 
@@ -1071,7 +1084,7 @@ async function copyAppKey() {
       </div>
     </div>
 
-  <div class="eisa-panel">
+  <div ref="kioskPanelRef" class="eisa-panel">
       <div class="eisa-panel-header">
         <div>
           <h2 class="eisa-panel-title">
@@ -1304,7 +1317,6 @@ async function copyAppKey() {
         v-if="modalOpen"
         id="pharmacy-modal-backdrop"
         class="eisa-modal-backdrop"
-        @click.self="closeModal"
       >
         <Transition name="modal" appear>
           <div
@@ -1446,7 +1458,6 @@ async function copyAppKey() {
         v-if="kioskModalOpen"
         id="kiosk-modal-backdrop"
         class="eisa-modal-backdrop"
-        @click.self="closeKioskModal"
       >
         <Transition name="modal" appear>
           <div v-if="kioskModalOpen" id="kiosk-modal" class="eisa-modal" style="max-width:420px;">
@@ -1520,7 +1531,6 @@ async function copyAppKey() {
         v-if="kioskEditModalOpen"
         id="kiosk-edit-modal-backdrop"
         class="eisa-modal-backdrop"
-        @click.self="closeEditKiosk"
       >
         <Transition name="modal" appear>
           <div v-if="kioskEditModalOpen" id="kiosk-edit-modal" class="eisa-modal" style="max-width:680px;">
@@ -1737,7 +1747,6 @@ async function copyAppKey() {
       <div
         v-if="kioskDetailOpen"
         class="eisa-modal-backdrop"
-        @click.self="closeKioskDetail"
       >
         <Transition name="modal" appear>
           <div v-if="kioskDetailOpen" class="eisa-modal" style="max-width:760px;">
@@ -1840,7 +1849,7 @@ async function copyAppKey() {
   </Teleport>
 
   <Teleport to="body">
-    <div v-if="transferOpen" class="eisa-modal-backdrop" @click.self="closeTransfer">
+    <div v-if="transferOpen" class="eisa-modal-backdrop">
       <div class="eisa-modal eisa-modal--transfer" role="dialog" aria-modal="true">
         <div class="eisa-modal-header"><h3 class="eisa-modal-title">Cihazı Başka Eczaneye Taşı</h3><button class="eisa-modal-close" title="Kapat" @click="closeTransfer"><i class="fa-solid fa-xmark"></i></button></div>
         <div class="eisa-modal-body">
@@ -1875,7 +1884,6 @@ async function copyAppKey() {
       <div
         v-if="pendingDetailOpen"
         class="eisa-modal-backdrop"
-        @click.self="closePendingDetail"
       >
         <Transition name="modal" appear>
           <div v-if="pendingDetailOpen" class="eisa-modal" style="max-width:760px;">
@@ -1956,7 +1964,6 @@ async function copyAppKey() {
       <div
         v-if="approveModalOpen"
         class="eisa-modal-backdrop"
-        @click.self="closeApprove"
       >
         <Transition name="modal" appear>
           <div v-if="approveModalOpen" class="eisa-modal" style="max-width:520px;">
@@ -2025,7 +2032,6 @@ async function copyAppKey() {
       <div
         v-if="rejectModalOpen"
         class="eisa-modal-backdrop"
-        @click.self="closeReject"
       >
         <Transition name="modal" appear>
           <div v-if="rejectModalOpen" class="eisa-modal" style="max-width:520px;">

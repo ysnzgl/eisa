@@ -372,12 +372,14 @@ class FizikselCihazViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
 class EczaneViewSet(viewsets.ModelViewSet):
     """Eczane CRUD. Listeleme/detay: tum auth; yazma: super admin (UoW)."""
 
-    queryset = Eczane.objects.select_related("il", "ilce").all()
+    queryset = Eczane.objects.select_related("il", "ilce", "vergi_dairesi").all()
     serializer_class = EczaneSerializer
     authentication_classes = [JWTAuthentication]
 
     def get_queryset(self):
         qs = super().get_queryset().annotate(kiosk_sayisi=Count("kiosklar"))
+        if getattr(self.request.user, "rol", None) != "superadmin":
+            qs = qs.filter(pk=getattr(self.request.user, "eczane_id", None))
         ilce_id = self.request.query_params.get("ilce")
         if ilce_id:
             qs = qs.filter(ilce_id=ilce_id)

@@ -16,12 +16,14 @@ from apps.core.services.storage_service import StorageService
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
-def validate_media_object_key(object_key: str) -> str:
+def validate_media_object_key(
+    object_key: str, *, allowed_prefixes=("ads/", "barkod-logo/", "website/")
+) -> str:
     """Proxy tarafinda kabul edilen canonical RustFS anahtarini dondurur."""
     key = (object_key or "").strip()
     if not key or key.startswith(("/", "\\")) or ".." in key or "\\" in key or "//" in key:
         raise ValueError("Gecersiz medya anahtari.")
-    if not key.startswith(("ads/", "barkod-logo/", "website/")):
+    if not key.startswith(allowed_prefixes):
         raise ValueError("Bu nesne medya proxy'sinden sunulamaz.")
     return key
 

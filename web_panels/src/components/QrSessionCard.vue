@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { toast } from 'vue-sonner';
 import EisaMultiLookup from './shared/EisaMultiLookup.vue';
+import SponsorUrunKutulari from './pharmacist/SponsorUrunKutulari.vue';
 import { completeSession } from '../services/analytics';
 import { http } from '../services/api';
 
@@ -290,6 +291,9 @@ async function handleComplete(saleResult) {
         placeholder="Etken madde ara…"
       />
     </div>
+
+    <!-- Sponsorlu ürün kutuları: yalnız eczacı görünümü (kiosk/fişte yok) -->
+    <SponsorUrunKutulari v-if="!readonly && session.id" :oturum-id="session.id" />
 
     <!-- Tamamlandı bilgisi -->
     <div v-if="session.danisma_tamamlandi" class="qr-result-section qsc-complete-info">

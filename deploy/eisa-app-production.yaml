@@ -22,6 +22,8 @@ data:
   CSRF_TRUSTED_ORIGINS: "https://portal.eisa.com.tr,https://api.eisa.com.tr"
   SECURE_PROXY_SSL_HEADER: "HTTP_X_FORWARDED_PROTO,https"
   USE_X_FORWARDED_HOST: "True"
+  # K3s pod ağı (Traefik). X-Forwarded-For sağdan sola bu ağlar atlanarak çözülür.
+  TRUSTED_PROXY_CIDRS: "10.42.0.0/16,127.0.0.1/32,::1/128"
 
   # Loglama — JSON stdout / stderr; node collector (Alloy) tarafindan toplanir.
   LOG_LEVEL: "INFO"
@@ -48,11 +50,11 @@ data:
   S3_SECURE: "true"
   S3_PRESIGNED_URL_TTL_MINUTES: "60"
 
-  JWT_AUTH_COOKIE: "eisa_access"
-  JWT_REFRESH_COOKIE: "eisa_refresh"
+  JWT_AUTH_COOKIE: "eisa_access_v2"
+  JWT_REFRESH_COOKIE: "eisa_refresh_v2"
   JWT_COOKIE_SAMESITE: "Strict"
   JWT_COOKIE_SECURE: "True"
-  JWT_COOKIE_DOMAIN: ".eisa.com.tr"
+  JWT_COOKIE_DOMAIN: ""
 
   THROTTLE_ANON: "100/hour"
   THROTTLE_USER: "2000/hour"

@@ -1,5 +1,7 @@
 # Abonelik ve sözleşme geçiş planı
 
+> 13 Aralık 2026: Aşağıdaki kararlar Kasım sürümünün tarihçesidir. Yeni sözleşmelerin SMS onayı, sabit Ek-1, sponsor fiyatlarının çıkarılması ve PDF teslim akışı için [v2 uygulama notu](abonelik-sozlesme-v2-2026-12-13.md) geçerlidir. Geçmiş sözleşmeler dönüştürülmez.
+
 Tarih: 8 Kasım 2026  
 Durum: İlk uygulama ve kullanıcı incelemesi düzeltmeleri yapıldı; tamamlanmamış yükümlülükler kod inceleme raporunda, ekip/hukuk kararları soru listesinde açık tutuluyor.
 

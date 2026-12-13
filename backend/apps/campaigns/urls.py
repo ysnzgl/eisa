@@ -24,6 +24,8 @@ from .views_v2 import (
     SponsorlukTarifesiViewSet,
 )
 
+from .views_urun import UrunKutusuOlayView, UrunKutusuOturumView, UrunSponsorlukViewSet
+
 # DOOH v2 router
 v2_router = DefaultRouter()
 v2_router.register(r"campaigns", CampaignViewSet, basename="dooh-campaign")
@@ -34,6 +36,7 @@ v2_router.register(r"katki-hakedisleri", KatkiHakedisViewSet, basename="katki-ha
 v2_router.register(r"creatives", CreativeViewSet, basename="dooh-creative")
 v2_router.register(r"idle-contents", IdleScreenContentViewSet, basename="dooh-idle-content")
 v2_router.register(r"pharmacy-campaigns", PharmacyCampaignViewSet, basename="pharmacy-campaign")
+v2_router.register(r"urun-sponsorluklari", UrunSponsorlukViewSet, basename="urun-sponsorluk")
 
 urlpatterns = [
     # Medya upload (creative icin)
@@ -56,6 +59,14 @@ urlpatterns = [
     path("v2/playlists/jobs/<uuid:job_id>/", GenerationJobView.as_view(), name="dooh-playlist-job-detail"),
     path("v2/playlists/day-stream/", KioskDayStreamView.as_view(), name="dooh-kiosk-day-stream"),
     path("v2/katki-hakedislerim/", KatkiHakedislerimView.as_view(), name="katki-hakedislerim"),
+
+    # Ürün kutucuğu — eczacı QR detayı (seçim / görünür gösterim / tıklama)
+    path("v2/urun-kutulari/oturumlar/<int:oturum_id>/",
+         UrunKutusuOturumView.as_view(), name="urun-kutusu-oturum"),
+    path("v2/urun-kutulari/oturumlar/<int:oturum_id>/gosterim/",
+         UrunKutusuOlayView.as_view(olay="gosterim"), name="urun-kutusu-gosterim"),
+    path("v2/urun-kutulari/oturumlar/<int:oturum_id>/tiklama/",
+         UrunKutusuOlayView.as_view(olay="tiklama"), name="urun-kutusu-tiklama"),
 
     path("v2/", include(v2_router.urls)),
 ]

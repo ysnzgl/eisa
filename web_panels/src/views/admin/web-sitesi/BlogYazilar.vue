@@ -259,7 +259,7 @@ const yaziSayisi = (k) => yazilar.value.filter((y) => y.kategori?.id === k.id).l
     </section>
 
     <Teleport to="body">
-      <div v-if="katAcik" class="eisa-modal-backdrop" @click.self="katAcik = false">
+      <div v-if="katAcik" class="eisa-modal-backdrop">
         <form class="eisa-modal" role="dialog" aria-modal="true" aria-label="Kategori" @submit.prevent="katKaydet">
           <div class="eisa-modal-header">
             <h3 class="eisa-modal-title">{{ katForm.id ? 'Kategoriyi Düzenle' : 'Yeni Kategori' }}</h3>

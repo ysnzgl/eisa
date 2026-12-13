@@ -45,7 +45,10 @@ def test_new_session_waiting_and_review_is_idempotent(context):
     row = make_session()
     assert row.status == OturumLogu.SatisDurumu.BEKLIYOR
     url = f"/api/analytics/sessions/{row.id}/mark-reviewed/"
-    assert client(users[0]).post(url).status_code == 200
+    response = client(users[0]).post(url)
+    assert response.status_code == 200
+    assert response.data["status"] == OturumLogu.SatisDurumu.INCELENDI
+    assert response.data["status_label"] == "Okutuldu"
     assert client(users[0]).post(url).status_code == 200
     row.refresh_from_db()
     assert row.status == OturumLogu.SatisDurumu.INCELENDI

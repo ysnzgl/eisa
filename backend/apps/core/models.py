@@ -14,6 +14,17 @@ from django.conf import settings
 from django.db import models
 
 
+class SharedCacheEntry(models.Model):
+    """Django DatabaseCache schema; shared by API workers and replicas."""
+
+    cache_key = models.CharField(max_length=255, primary_key=True)
+    value = models.TextField()
+    expires = models.DateTimeField(db_index=True)
+
+    class Meta:
+        db_table = "eisa_shared_cache"
+
+
 class BaseModel(models.Model):
     """
     Tum is-mantigi tablolarinin uzerine kurulacagi soyut base.

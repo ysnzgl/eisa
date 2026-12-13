@@ -241,7 +241,7 @@ onMounted(loadData);
     </section>
 
     <Teleport to="body">
-      <div v-if="modalOpen" class="eisa-modal-backdrop" @click.self="closeModal">
+      <div v-if="modalOpen" class="eisa-modal-backdrop">
         <div class="eisa-modal gorev-modal" role="dialog" aria-modal="true">
           <div class="eisa-modal-header">
             <div>

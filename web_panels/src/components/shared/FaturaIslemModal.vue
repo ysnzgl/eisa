@@ -50,7 +50,7 @@ async function save() {
 
 <template>
   <Teleport to="body">
-    <div class="eisa-modal-backdrop" @click.self="!saving && emit('close')" @keydown.esc="!saving && emit('close')">
+    <div class="eisa-modal-backdrop">
       <div class="eisa-modal eisa-modal--medium" role="dialog" aria-modal="true" aria-labelledby="fatura-islem-title">
         <div class="eisa-modal-header">
           <h3 id="fatura-islem-title" class="eisa-modal-title">{{ title }}</h3>
@@ -64,6 +64,7 @@ async function save() {
             <p v-else-if="action === 'odemeyi-geri-al'">Hatalı tahsilat kaydı geri alınır ve geçmişte işaretlenir. İptal edilmemiş fatura yeniden borç olarak görünür. Bu işlem bankadan para iadesi yapmaz.</p>
             <template v-else-if="preview">
               <p>Mevcut kalemler güncel sözleşme ve cihaz bedelleriyle yeniden hesaplanır. Fatura numarası, dönem, vade ve taksit sırası korunur; yeni cihaz kalemi eklenmez.</p>
+              <p v-if="current?.orijinal_pdf">Mevcut PDF arşivlenecek. Eczanenin güncel faturayı indirebilmesi için yeni PDF yükleyin.</p>
               <dl class="fi-summary">
                 <div><dt>Eski tutar</dt><dd>{{ fmt(preview.eski_tutar) }}</dd></div>
                 <div><dt>Yeni tutar</dt><dd>{{ fmt(preview.yeni_tutar) }}</dd></div>

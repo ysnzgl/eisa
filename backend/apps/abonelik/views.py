@@ -10,6 +10,7 @@ import io
 import logging
 from decimal import Decimal
 
+from django.db.models import Prefetch
 from django.utils import timezone
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
@@ -19,15 +20,19 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.uow import UnitOfWork
+from apps.core.uow import ConcurrencyError, UnitOfWork
 from apps.pharmacies.permissions import IsEczaci, IsSuperAdmin, IsSuperAdminOrEczaci
 from core_api.cookie_jwt import JWTCookieAuthentication as JWTAuthentication
 
 from . import services
-from .models import CihazOdemePlani, Fatura, FiyatTanimi, Odeme, Sozlesme, SozlesmeTalebi
+from .contract_versions import SMS_VERSIONS, DOCUMENT_VERSIONS, save_document_snapshots
+from .invoice_pdf import InvoicePdfError, read_pdf, save_pdf
+from .models import CihazOdemePlani, Fatura, FaturaPdf, FiyatTanimi, Odeme, Sozlesme, SozlesmeTalebi
 from .serializers import (
     CihazOdemePlaniSerializer,
     FaturaSerializer,
+    FaturaPdfYukleSerializer,
+    FaturaPlaniSerializer,
     FaturaDuzeltSerializer,
     FiyatTanimiSerializer,
     OdemeSerializer,
@@ -44,28 +49,37 @@ logger = logging.getLogger(__name__)
 
 
 def _new_wet_contract_notice(sozlesme, kind="EK1"):
-    if sozlesme.sozlesme_surumu == "2026-EK1":
+    if sozlesme.sozlesme_surumu in DOCUMENT_VERSIONS:
         from .contract_docx import ContractTemplateError, contract_preview_html
         from rest_framework.exceptions import ValidationError
         try:
             rendered, missing = contract_preview_html(sozlesme, kind)
         except ContractTemplateError as exc:
             raise ValidationError({"detail": str(exc)})
-        return {"html": rendered, "dondurulmus": False, "belge_seti": "EK1_EK2",
-                "belge_turu": kind, "eksik_alanlar": missing}
+        return {"html": rendered, "dondurulmus": bool(sozlesme.eczaci_onay_tarihi), "belge_seti": "EK1_EK2",
+                "belge_turu": kind, "eksik_alanlar": missing, "belge_hash": sozlesme.belge_hash,
+                "sozlesme_surumu": sozlesme.sozlesme_surumu, "metin_tarihi": sozlesme.metin_tarihi,
+                "sms_onay": sozlesme.sozlesme_surumu in SMS_VERSIONS}
     return None
 
 
-def _generated_contract_response(sozlesme, kind):
+def _generated_contract_response(sozlesme, kind, output_format="docx"):
     from .contract_docx import ContractTemplateError, generate_contract_docx
+    if output_format not in ("docx", "pdf"):
+        return Response({"detail": "format docx veya pdf olmalıdır."}, status=400)
     try:
-        content, fields = generate_contract_docx(sozlesme, kind)
+        if output_format == "pdf":
+            from .contract_pdf import generate_contract_pdf
+            content, fields = generate_contract_pdf(sozlesme, kind)
+        else:
+            content, fields = generate_contract_docx(sozlesme, kind)
     except ContractTemplateError as exc:
         return Response({"detail": str(exc)}, status=400)
     response = FileResponse(io.BytesIO(content), as_attachment=True,
-        filename=f"sozlesme-{sozlesme.pk}-{kind.lower()}.docx",
-        content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        filename=f"sozlesme-{sozlesme.pk}-{kind.lower()}.{output_format}",
+        content_type="application/pdf" if output_format == "pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
     response["X-Eisa-Missing-Field-Count"] = str(len(fields))
+    response["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -93,10 +107,15 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
-        with UnitOfWork(user=self.request.user) as uow:
-            instance = Sozlesme(**serializer.validated_data)
-            uow.add(instance)
-        serializer.instance = instance
+        serializer.instance = services.sozlesme_olustur(serializer.validated_data, user=self.request.user)
+
+    @action(detail=False, methods=["post"], url_path="fatura-onizleme")
+    def fatura_onizleme(self, request):
+        pk = request.data.get("id")
+        instance = get_object_or_404(self.get_queryset(), pk=pk) if pk else None
+        serializer = FaturaPlaniSerializer(instance, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response({"fatura": services.fatura_plani(serializer.contract)})
 
     def create(self, request, *args, **kwargs):
         """Sözleşmeyi ve (varsa) cihaz planlarını tek atomik işlemde kaydeder.
@@ -113,6 +132,15 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         )
         headers = self.get_success_headers(serializer.data)
         return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+
+    def destroy(self, request, *args, **kwargs):
+        from django.db import transaction
+        with transaction.atomic():
+            instance = get_object_or_404(self.get_queryset().select_for_update(), pk=kwargs["pk"])
+            if instance.eczaci_onay_tarihi:
+                return Response({"detail": "Onaylanmış sözleşme silinemez; iptal işlemini kullanın."}, status=400)
+            self.perform_destroy(instance)
+        return Response(status=204)
 
     def _kaydet_cihaz_planlari(self, sozlesme, planlar):
         services.kaydet_cihaz_planlari(sozlesme, planlar, user=self.request.user)
@@ -134,10 +162,14 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
             instance = get_object_or_404(self.get_queryset().select_for_update(), pk=kwargs["pk"])
             serializer = self.get_serializer(instance, data=data, partial=kwargs.get("partial", False))
             serializer.is_valid(raise_exception=True)
+            old_due = instance.ilk_fatura_odeme_tarihi
             self.perform_update(serializer)
             if planlar is not None:
                 self._kaydet_cihaz_planlari(instance, planlar)
             instance._prefetched_objects_cache = {}
+            save_document_snapshots(instance)
+            if old_due != instance.ilk_fatura_odeme_tarihi:
+                services.faturala_ayri(bugun=timezone.localdate(), sozlesme_id=instance.pk, sadece_kullanim=True)
         return Response(serializer.data)
 
     @action(detail=True, methods=["put"], url_path="cihaz-planlari")
@@ -155,6 +187,8 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
 
         with transaction.atomic():
             self._kaydet_cihaz_planlari(sozlesme, request.data)
+            sozlesme._prefetched_objects_cache = {}
+            save_document_snapshots(sozlesme)
 
         sozlesme._prefetched_objects_cache = {}
 
@@ -174,8 +208,10 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         from .contract_template import onay_blogu_html, render_sozlesme_html
 
         sozlesme = self.get_object()
-        if sozlesme.onayli_sozlesme_metni:
-            return Response({"html": sozlesme.onayli_sozlesme_metni, "dondurulmus": True})
+        if sozlesme.onayli_sozlesme_metni and (request.query_params.get("belge_turu") or "EK1").upper() == "EK1":
+            return Response({"html": sozlesme.onayli_sozlesme_metni, "dondurulmus": True,
+                             "belge_seti": "EK1_EK2" if sozlesme.sozlesme_surumu in DOCUMENT_VERSIONS else None,
+                             "sozlesme_surumu": sozlesme.sozlesme_surumu, "metin_tarihi": sozlesme.metin_tarihi})
         notice = _new_wet_contract_notice(sozlesme, (request.query_params.get("belge_turu") or "EK1").upper())
         if notice:
             return Response(notice)
@@ -188,12 +224,12 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         from .contract_docx import missing_fields
 
         sozlesme = self.get_object()
-        if sozlesme.sozlesme_surumu != "2026-EK1":
+        if sozlesme.sozlesme_surumu not in DOCUMENT_VERSIONS:
             return Response({"detail": "Eski sözleşme yeni belge şablonuyla oluşturulamaz."}, status=400)
         kind = (request.query_params.get("belge_turu") or "EK1").upper()
         if kind not in ("EK1", "EK2"):
             return Response({"detail": "belge_turu EK1 veya EK2 olmalıdır."}, status=400)
-        fields = missing_fields(sozlesme, kind)
+        fields = sozlesme.belge_eksikleri.get(kind, []) if sozlesme.sozlesme_surumu in SMS_VERSIONS else missing_fields(sozlesme, kind)
         return Response({"belge_turu": kind, "eksik_alanlar": fields, "hazir": not fields})
 
     @action(detail=True, methods=["get"], url_path="belge-olustur")
@@ -201,7 +237,7 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         """Onaylı Word şablonundan doldurulmuş Ek-1 veya Ek-2 üretir."""
         sozlesme = self.get_object()
         kind = (request.query_params.get("belge_turu") or "EK1").upper()
-        return _generated_contract_response(sozlesme, kind)
+        return _generated_contract_response(sozlesme, kind, request.query_params.get("dosya_tipi", "docx"))
 
     @action(detail=True, methods=["post"], url_path="islak-imza-yukle",
             parser_classes=[parsers.MultiPartParser, parsers.FormParser])
@@ -212,6 +248,8 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         belge_turu = (request.data.get("belge_turu") or "SOZLESME_EK1").upper()
         if belge_turu not in ("SOZLESME_EK1", "EK2"):
             return Response({"detail": "belge_turu SOZLESME_EK1 veya EK2 olmalıdır."}, status=status.HTTP_400_BAD_REQUEST)
+        if sozlesme.sozlesme_surumu in SMS_VERSIONS and belge_turu != "EK2":
+            return Response({"detail": "Yeni sözleşme ve Ek-1 eczacı tarafından SMS ile onaylanır."}, status=400)
         if not belge:
             return Response({"detail": "Dosya gerekli (alan adı: belge)."}, status=status.HTTP_400_BAD_REQUEST)
         try:
@@ -221,13 +259,13 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         except Exception as exc:
             logger.exception("Islak imza yükleme hatası")
             return Response({"detail": f"Depolama hatası: {exc}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        sozlesme.imza_tipi = Sozlesme.ImzaTipi.ISLAK
         now = timezone.now()
         if belge_turu == "EK2":
             sozlesme.ek2_islak_imza_url = object_key
             sozlesme.ek2_islak_yukleme_tarihi = now
-            fields = ["ek2_islak_imza_url", "ek2_islak_yukleme_tarihi", "imza_tipi"]
+            fields = ["ek2_islak_imza_url", "ek2_islak_yukleme_tarihi"]
         else:
+            sozlesme.imza_tipi = Sozlesme.ImzaTipi.ISLAK
             sozlesme.islak_imza_url = object_key
             sozlesme.islak_yukleme_tarihi = now
             fields = ["islak_imza_url", "islak_yukleme_tarihi", "imza_tipi"]
@@ -284,6 +322,29 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
 
 # ── Admin: Fatura yönetimi ──────────────────────────────────────────────────
 
+def _faturalar():
+    return Fatura.objects.select_related("eczane").prefetch_related(
+        "kalemler", "odemeler", "islemler__olusturan",
+        Prefetch("pdfler", queryset=FaturaPdf.objects.filter(aktif=True)),
+    )
+
+
+def _fatura_pdf_response(pdf):
+    if pdf is None:
+        return Response({"detail": "Fatura PDF'si bulunamadı."}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        content = read_pdf(pdf)
+    except InvoicePdfError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    response = FileResponse(
+        io.BytesIO(content), as_attachment=True, filename=f"fatura-{pdf.fatura_id}.pdf",
+        content_type="application/pdf",
+    )
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 class FaturaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     """SuperAdmin tüm faturaları görür; manuel tahsilat işaretleyebilir."""
 
@@ -292,7 +353,7 @@ class FaturaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     serializer_class = FaturaSerializer
 
     def get_queryset(self):
-        qs = Fatura.objects.select_related("eczane").prefetch_related("kalemler", "odemeler", "islemler__olusturan").all()
+        qs = _faturalar()
         eczane_id = self.request.query_params.get("eczane")
         if eczane_id:
             qs = qs.filter(eczane_id=eczane_id)
@@ -308,6 +369,25 @@ class FaturaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         if tarih_bitis:
             qs = qs.filter(vade_tarihi__lte=tarih_bitis)
         return qs
+
+    @action(detail=True, methods=["get", "post"], url_path="orijinal-pdf",
+            parser_classes=[parsers.MultiPartParser])
+    def orijinal_pdf(self, request, pk=None):
+        fatura = self.get_object()
+        if request.method in ("GET", "HEAD"):
+            return _fatura_pdf_response(fatura.orijinal_pdf)
+        if len(request.FILES.getlist("belge")) != 1:
+            return Response({"detail": "Bir fatura PDF'si seçin."}, status=status.HTTP_400_BAD_REQUEST)
+        body = FaturaPdfYukleSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            save_pdf(fatura, user=request.user, **body.validated_data)
+        except ConcurrencyError:
+            return Response({"detail": "Fatura değişti. Kaydı yeniden açıp tekrar deneyin."},
+                            status=status.HTTP_409_CONFLICT)
+        except InvoicePdfError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response(self.get_serializer(self.get_object()).data)
 
     @action(detail=True, methods=["post"], url_path="ode")
     def ode(self, request, pk=None):
@@ -424,6 +504,7 @@ class HesabimView(APIView):
             "panel_kisitli": kisitli,
             "kisit_nedeni": kisit_nedeni,
             "sozlesme": SozlesmeSerializer(sozlesme).data if sozlesme else None,
+            "sonraki_fatura": services.fatura_plani(sozlesme) if sozlesme else None,
             "acik_fatura_sayisi": acik_faturalar.count(),
             "toplam_borc": str(toplam_borc),
             "erisim_kapali": erisim_kapali,
@@ -444,15 +525,26 @@ class FaturalarimView(APIView):
         eczane_id = getattr(request.user, "eczane_id", None)
         if not eczane_id:
             return Response([], status=status.HTTP_200_OK)
-        qs = Fatura.objects.filter(eczane_id=eczane_id).select_related("eczane")
+        qs = _faturalar().filter(eczane_id=eczane_id)
         durum = request.query_params.get("durum")
         if durum:
             qs = qs.filter(durum=durum)
         return Response(FaturaSerializer(qs, many=True).data)
 
 
+class FaturaPdfIndirView(APIView):
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsEczaci]
+
+    def get(self, request, pk):
+        pdf = FaturaPdf.objects.filter(
+            fatura_id=pk, fatura__eczane_id=request.user.eczane_id, aktif=True,
+        ).first()
+        return _fatura_pdf_response(pdf)
+
+
 class FaturaOdeView(APIView):
-    """POST /api/abonelik/faturalarim/{id}/ode/ — eczacı kendi faturasını öder (mock)."""
+    """Sağlayıcı doğrulaması eklenene kadar istemci tahsilat oluşturamaz."""
 
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsEczaci]
@@ -463,17 +555,13 @@ class FaturaOdeView(APIView):
         if fatura is None:
             return Response({"detail": "Fatura bulunamadı."},
                             status=status.HTTP_404_NOT_FOUND)
-        body = OdemeYapSerializer(data=request.data)
-        body.is_valid(raise_exception=True)
-        try:
-            odeme = services.ode_fatura(
-                fatura, yontem=body.validated_data["yontem"],
-                aciklama=body.validated_data.get("aciklama", ""),
-                user=request.user
-            )
-        except ValueError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(OdemeSerializer(odeme).data, status=status.HTTP_201_CREATED)
+        return Response(
+            {
+                "detail": "Online ödeme henüz kullanılamıyor. EFT / havale ödemeniz doğrulandıktan sonra hesabınıza işlenir.",
+                "code": "online_payment_unavailable",
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
 
 
 class OdemelerimView(APIView):
@@ -545,15 +633,31 @@ class SozlesmeOnaylaView(APIView):
         sozlesme = Sozlesme.objects.filter(pk=pk, eczane_id=eczane_id).first()
         if sozlesme is None:
             return Response({"detail": "Sözleşme bulunamadı."}, status=status.HTTP_404_NOT_FOUND)
+        from apps.core.client_ip import get_client_ip
+        ip = get_client_ip(request)
+        if sozlesme.sozlesme_surumu in SMS_VERSIONS:
+            from .contract_approval import approve
+            approved = approve(pk, user=request.user, data=request.data, ip=ip,
+                               user_agent=request.META.get("HTTP_USER_AGENT", ""))
+            return Response(SozlesmeSerializer(approved).data)
         if not sozlesme.onay_gerekli:
             return Response(SozlesmeSerializer(sozlesme).data)  # idempotent
-        ip = request.META.get("REMOTE_ADDR", "")
         try:
             services.sozlesme_onayla(sozlesme, ip_address=ip, user=request.user)
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=400)
         sozlesme.refresh_from_db()
         return Response(SozlesmeSerializer(sozlesme).data)
+
+
+class SozlesmeOnayKoduView(APIView):
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsEczaci]
+
+    def post(self, request, pk):
+        get_object_or_404(Sozlesme, pk=pk, eczane_id=request.user.eczane_id)
+        from .contract_approval import request_code
+        return Response(request_code(pk, user=request.user, data=request.data))
 
 
 class SozlesmeMetniView(APIView):
@@ -569,8 +673,10 @@ class SozlesmeMetniView(APIView):
         sozlesme = Sozlesme.objects.filter(pk=pk, eczane_id=eczane_id).first()
         if sozlesme is None:
             return Response({"detail": "Sözleşme bulunamadı."}, status=status.HTTP_404_NOT_FOUND)
-        if sozlesme.onayli_sozlesme_metni:
-            return Response({"html": sozlesme.onayli_sozlesme_metni, "dondurulmus": True})
+        if sozlesme.onayli_sozlesme_metni and (request.query_params.get("belge_turu") or "EK1").upper() == "EK1":
+            return Response({"html": sozlesme.onayli_sozlesme_metni, "dondurulmus": True,
+                             "belge_seti": "EK1_EK2" if sozlesme.sozlesme_surumu in DOCUMENT_VERSIONS else None,
+                             "sozlesme_surumu": sozlesme.sozlesme_surumu, "metin_tarihi": sozlesme.metin_tarihi})
         notice = _new_wet_contract_notice(sozlesme, (request.query_params.get("belge_turu") or "EK1").upper())
         if notice:
             return Response(notice)
@@ -584,7 +690,7 @@ class SozlesmeBelgeOlusturView(APIView):
 
     def get(self, request, pk):
         sozlesme = get_object_or_404(Sozlesme, pk=pk, eczane_id=request.user.eczane_id)
-        return _generated_contract_response(sozlesme, (request.query_params.get("belge_turu") or "EK1").upper())
+        return _generated_contract_response(sozlesme, (request.query_params.get("belge_turu") or "EK1").upper(), request.query_params.get("dosya_tipi", "docx"))
 
 
 class SozlesmeIslakImzaIndir(APIView):
@@ -657,24 +763,7 @@ class SozlesmeTalebiViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, vi
                 talep, onayla=body.validated_data["onayla"],
                 red_nedeni=body.validated_data.get("red_nedeni", ""),
                 user=request.user,
-                detail_data={
-                    "istenen_tur": body.validated_data.get("istenen_tur"),
-                    "istenen_tip_ay": body.validated_data.get("istenen_tip_ay"),
-                    "istenen_demo_gun": body.validated_data.get("istenen_demo_gun"),
-                    "ek_ay": body.validated_data.get("ek_ay"),
-                    "ek_gun": body.validated_data.get("ek_gun"),
-                    "aciklama": body.validated_data.get("aciklama", ""),
-                    "baslangic_tarihi": body.validated_data.get("baslangic_tarihi"),
-                    "oteleme_ay": body.validated_data.get("oteleme_ay"),
-                    "aylik_kullanim_bedeli": body.validated_data.get("aylik_kullanim_bedeli"),
-                    "cihaz_durumu": body.validated_data.get("cihaz_durumu"),
-                    "cihaz_kira_bedeli": body.validated_data.get("cihaz_kira_bedeli"),
-                    "pesin_fiyat": body.validated_data.get("pesin_fiyat"),
-                    "vade_farki_orani": body.validated_data.get("vade_farki_orani"),
-                    "taksit_sayisi": body.validated_data.get("taksit_sayisi"),
-                    "cihaz_baslangic_tarihi": body.validated_data.get("cihaz_baslangic_tarihi"),
-                    "notlar": body.validated_data.get("notlar", ""),
-                },
+                detail_data=body.validated_data,
             )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)

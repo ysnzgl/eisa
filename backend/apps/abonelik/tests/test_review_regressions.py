@@ -33,7 +33,7 @@ def test_gecmis_donemde_gercek_kesim_ve_vade_bugunden_hesaplanir(eczane):
     invoices = Fatura.objects.filter(sozlesme=contract)
     assert invoices.count() == 3
     assert set(invoices.values_list("kesim_tarihi", flat=True)) == {dt.date(2026, 3, 10)}
-    assert set(invoices.values_list("vade_tarihi", flat=True)) == {dt.date(2026, 3, 19)}
+    assert set(invoices.values_list("vade_tarihi", flat=True)) == {dt.date(2026, 3, 20)}
 
 
 def test_yeniden_hesaplamada_vergi_ve_tevkifat_kaybolmaz(eczane):
@@ -79,7 +79,7 @@ def test_tum_olusturma_yollarinda_tahsis_snapshot_ve_ilk_fatura(admin_client, ec
         services.karar_ver_talep(request, onayla=True, detail_data=payload)
         contract = Sozlesme.objects.get(eczane=eczane)
     assert contract.bolge_snapshot["id"] == region.pk
-    assert contract.sponsorluk_tarifeleri_snapshot[0]["kod"] == "TR"
+    assert contract.sponsorluk_tarifeleri_snapshot == []  # V2 sözleşmesine sponsor fiyatı taşınmaz.
     assert contract.cihaz_planlari.get().tip == "TAHSIS"
     assert contract.faturalar.get().tip == Fatura.Tip.KULLANIM_BEDELI
 
@@ -98,8 +98,9 @@ def test_yeni_dijital_onay_eski_metinle_yapilamaz(admin_client, eczane):
     r = admin_client.post("/api/abonelik/sozlesmeler/", {"eczane": eczane.pk,
         "sozlesme_tipi_ay": 24, "baslangic_tarihi": str(timezone.localdate()),
         "imza_tipi": "DIJITAL", "sozlesme_surumu": "LEGACY"}, format="json")
-    assert r.status_code == 400
-    assert "imza_tipi" in r.data
+    assert r.status_code == 201
+    assert r.data["sozlesme_surumu"] == "2026-12-13-v2.1"  # İstemci LEGACY seçerek SMS'i atlayamaz.
+    assert r.data["onay_gerekli"] is True
 
 
 def test_eski_sozlesmede_ceza_katsayisi_korunur(eczane, monkeypatch):
@@ -110,11 +111,14 @@ def test_eski_sozlesmede_ceza_katsayisi_korunur(eczane, monkeypatch):
     assert contract.iptal_ceza_tutari == Decimal("2433.33")
 
 
-@pytest.mark.parametrize("taksit", [0, 6])
-def test_pesin_ve_alti_taksit_api_destegi(admin_client, eczane, taksit):
+@pytest.mark.parametrize("taksit", [0, 2, 4, 6])
+def test_pesin_iki_dort_taksit_ve_alti_taksit_reddi(admin_client, eczane, taksit):
     r = admin_client.post("/api/abonelik/sozlesmeler/", {"eczane": eczane.pk,
         "sozlesme_tipi_ay": 24, "baslangic_tarihi": str(timezone.localdate()),
-        "cihaz_planlari": [{"tip": "SATILIK", "pesin_fiyat": "1000", "taksit_sayisi": taksit}]}, format="json")
+        "cihaz_planlari": [{"tip": "SATILIK", "cihaz_bilgisi": "15.6 inç FHD kiosk", "taksit_sayisi": taksit}]}, format="json")
+    if taksit == 6:
+        assert r.status_code == 400 and "taksit_sayisi" in r.data
+        return
     assert r.status_code == 201, r.content
     assert r.data["cihaz_planlari"][0]["taksit_sayisi"] == (taksit or 1)
 

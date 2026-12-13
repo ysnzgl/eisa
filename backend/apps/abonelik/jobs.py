@@ -20,7 +20,7 @@ def gunluk_faturalandirma() -> None:
     1) Aktif sözleşmeler için içinde bulunulan dönemin kullanım bedelini üret
        (öteleme dönemi ve sözleşme bitişi dikkate alınır).
     2) Ayın ilk haftasında cihaz taksitlerini üret.
-    3) Vadesi + grace süresi geçmiş faturaları GECIKTI yap.
+    3) Vadesi geçmiş faturaları GECIKTI yap.
     """
     from apps.abonelik.services import (
         faturala_ayri,

@@ -16,9 +16,36 @@ export const http = axios.create({
   withCredentials: true,
 });
 
+let csrfToken = '';
+let csrfPromise = null;
+
+async function ensureCsrfToken() {
+  if (csrfToken) return csrfToken;
+  if (!csrfPromise) {
+    csrfPromise = http.get('/api/auth/csrf/', { __silent: true })
+      .then(({ data }) => {
+        if (!data?.csrfToken) throw new Error('Güvenlik doğrulaması alınamadı.');
+        csrfToken = data.csrfToken;
+        return csrfToken;
+      })
+      .finally(() => { csrfPromise = null; });
+  }
+  return csrfPromise;
+}
+
+http.interceptors.request.use(async (config) => {
+  if (!['get', 'head', 'options'].includes((config.method || 'get').toLowerCase())) {
+    config.headers = config.headers || {};
+    config.headers['X-CSRFToken'] = await ensureCsrfToken();
+  }
+  return config;
+});
+
 // Response'daki X-Correlation-ID degerini yakalayalim; frontend logger'i bu
 // degeri hata bildirimine ekliyor ve backend log akisiyla ayni ID kullanilir.
 http.interceptors.response.use((response) => {
+  // Login rotates the CSRF secret; subsequent writes must use the new token.
+  if (response.data?.csrfToken) csrfToken = response.data.csrfToken;
   const cid = response.headers?.['x-correlation-id'] || response.headers?.['X-Correlation-ID'];
   if (cid && typeof window !== 'undefined') {
     window.__EISA_LAST_CORRELATION_ID__ = String(cid).slice(0, 64);
@@ -99,13 +126,26 @@ http.interceptors.response.use(
     const isAuthEndpoint =
       url.includes('/api/auth/token/') || url.includes('/api/auth/logout/');
 
-    if (status === 401 && !original.__retry && !isAuthEndpoint) {
-      original.__retry = true;
-      try {
-        await _refreshAccess();
-        return http(original);
-      } catch {
-        // Refresh de başarısızsa: kullanıcıyı login'e yönlendirmek üst katmanın işi.
+    // Another tab may have rotated the CSRF cookie. A CSRF rejection occurs
+    // before the operation, so one retry with a fresh token is safe.
+    if (status === 403 && error.response?.data?.code === 'csrf_failed' && !original.__csrfRetry) {
+      original.__csrfRetry = true;
+      csrfToken = '';
+      await ensureCsrfToken();
+      return http(original);
+    }
+
+    if (status === 401 && !isAuthEndpoint) {
+      if (!original.__retry) {
+        original.__retry = true;
+        try {
+          await _refreshAccess();
+          return http(original);
+        } catch (refreshError) {
+          if (refreshError.response?.status === 401) notifySessionExpired();
+        }
+      } else {
+        notifySessionExpired();
       }
     }
 
@@ -115,6 +155,10 @@ http.interceptors.response.use(
     return Promise.reject(error);
   },
 );
+
+function notifySessionExpired() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('eisa-session-expired'));
+}
 
 export async function login(username, password) {
   // Backend httpOnly cookie set eder; body'de { id, username, rol, eczane } döner.
