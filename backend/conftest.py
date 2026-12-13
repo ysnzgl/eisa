@@ -61,6 +61,23 @@ def eczane_b(db, il_ist, ilce_kad):
 
 
 @pytest.fixture
+def vergi_dairesi(db, il_ist):
+    from apps.lookups.models import VergiDairesi
+    vd, _ = VergiDairesi.objects.get_or_create(kod="034999", defaults={"il": il_ist, "ad": "Test Vergi Dairesi"})
+    return vd
+
+
+@pytest.fixture
+def eczane_kimlik(vergi_dairesi):
+    """Eczane oluşturma/güncelleme API'sinde zorunlu kimlik ve iletişim alanları."""
+    return {
+        "adres": "Test Mah. No:1", "sahip_adi": "Test Eczacı", "tc_no": "10000000146",
+        "vergi_dairesi": vergi_dairesi.pk, "vergi_no": "1234567890",
+        "telefon": "0532 123 45 67", "eposta": "eczane@example.com",
+    }
+
+
+@pytest.fixture
 def superadmin(db):
     return Kullanici.objects.create_user(
         username="superadmin",

@@ -1,0 +1,72 @@
+"""Eczane kimlik/iletişim alanlarının zorunluluk ve doğrulama testleri."""
+import pytest
+
+from apps.abonelik.contract_template import render_sozlesme_html
+from apps.abonelik.models import Sozlesme
+from apps.pharmacies.models import Eczane
+from apps.pharmacies.serializers import tc_kimlik_gecerli
+
+pytestmark = pytest.mark.django_db
+
+ZORUNLU = ("adres", "sahip_adi", "tc_no", "vergi_dairesi", "vergi_no", "telefon", "eposta")
+
+
+@pytest.fixture
+def payload(il_ist, ilce_kad, eczane_kimlik):
+    return {**eczane_kimlik, "ad": "Kimlik Eczanesi", "il": il_ist.pk, "ilce": ilce_kad.pk}
+
+
+def test_tum_alanlar_dolu_eczane_olusur_ve_normalize_edilir(admin_client, payload, vergi_dairesi):
+    r = admin_client.post("/api/pharmacies/", {**payload, "eposta": " Eczane@Example.COM "}, format="json")
+    assert r.status_code == 201, r.content
+    eczane = Eczane.objects.get(pk=r.data["id"])
+    assert eczane.vergi_dairesi == vergi_dairesi
+    assert (eczane.telefon, eczane.eposta) == ("05321234567", "eczane@example.com")
+    assert r.data["vergi_dairesi_adi"] == vergi_dairesi.ad
+
+
+@pytest.mark.parametrize("alan", ZORUNLU)
+def test_eksik_alan_reddedilir(admin_client, payload, alan):
+    payload.pop(alan)
+    r = admin_client.post("/api/pharmacies/", payload, format="json")
+    assert r.status_code == 400
+    assert alan in r.data
+
+
+@pytest.mark.parametrize("alan", [a for a in ZORUNLU if a != "vergi_dairesi"])
+def test_bos_alan_guncellemede_de_reddedilir(admin_client, eczane, alan):
+    r = admin_client.patch(f"/api/pharmacies/{eczane.pk}/", {alan: "  "}, format="json")
+    assert r.status_code == 400
+    assert alan in r.data
+
+
+@pytest.mark.parametrize("alan,deger", [
+    ("tc_no", "12345678901"),
+    ("tc_no", "01234567890"),
+    ("vergi_no", "123456789"),
+    ("telefon", "12345"),
+    ("eposta", "gecersiz"),
+])
+def test_gecersiz_deger_reddedilir(admin_client, payload, alan, deger):
+    r = admin_client.post("/api/pharmacies/", {**payload, alan: deger}, format="json")
+    assert r.status_code == 400
+    assert alan in r.data
+
+
+def test_tc_kimlik_algoritmasi():
+    assert tc_kimlik_gecerli("10000000146")
+    assert not tc_kimlik_gecerli("10000000147")
+
+
+def test_sozlesmede_vergi_dairesi_ve_no_birlikte_gorunur(eczane, vergi_dairesi):
+    eczane.vergi_dairesi, eczane.vergi_no = vergi_dairesi, "1234567890"
+    eczane.save()
+    sozlesme = Sozlesme(eczane=eczane, sozlesme_tipi_ay=24)
+    assert f"Vergi Dairesi / No: {vergi_dairesi.ad} / 1234567890" in render_sozlesme_html(sozlesme)
+
+
+def test_vergi_daireleri_ile_gore_filtrelenir(admin_client, vergi_dairesi):
+    r = admin_client.get("/api/lookups/vergi-daireleri/", {"il": vergi_dairesi.il_id})
+    assert r.status_code == 200
+    assert [row["id"] for row in r.json()] == [vergi_dairesi.pk]
+    assert admin_client.get("/api/lookups/vergi-daireleri/", {"il": 999}).json() == []

@@ -55,7 +55,7 @@ def test_yeniden_hesaplamada_vergi_ve_tevkifat_kaybolmaz(eczane):
 
 
 @pytest.mark.parametrize("entry", ["direct", "nested", "request"])
-def test_tum_olusturma_yollarinda_tahsis_snapshot_ve_ilk_fatura(admin_client, eczane, entry):
+def test_tum_olusturma_yollarinda_tahsis_snapshot_ve_ilk_fatura(admin_client, eczane, eczane_kimlik, entry):
     today = timezone.localdate()
     region = Bolge.objects.create(kod="TR", ad="Test", gecerlilik_baslangic=today)
     BolgeKapsam.objects.create(bolge=region, il=eczane.il)
@@ -70,7 +70,7 @@ def test_tum_olusturma_yollarinda_tahsis_snapshot_ve_ilk_fatura(admin_client, ec
         assert r.status_code == 201, r.content
         contract = Sozlesme.objects.get(pk=r.data["id"])
     elif entry == "nested":
-        r = admin_client.post("/api/pharmacies/", {"ad": "Yeni", "il": eczane.il_id,
+        r = admin_client.post("/api/pharmacies/", {**eczane_kimlik, "ad": "Yeni", "il": eczane.il_id,
             "ilce": eczane.ilce_id, "sozlesme": payload}, format="json")
         assert r.status_code == 201, r.content
         contract = Sozlesme.objects.get(eczane_id=r.data["id"])

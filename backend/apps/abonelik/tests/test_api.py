@@ -15,10 +15,10 @@ def il_ilce(db):
     return il, ilce
 
 
-def test_eczane_nested_sozlesme_ile_olusur(admin_client, il_ilce):
+def test_eczane_nested_sozlesme_ile_olusur(admin_client, il_ilce, eczane_kimlik):
     il, ilce = il_ilce
     payload = {
-        "ad": "Nested Eczane", "il": il.id, "ilce": ilce.id, "sahip_adi": "X",
+        **eczane_kimlik, "ad": "Nested Eczane", "il": il.id, "ilce": ilce.id, "sahip_adi": "X",
         "sozlesme": {
             "tur": "STANDART", "sozlesme_tipi_ay": 24,
             "baslangic_tarihi": "2026-01-01", "durum": "AKTIF",
@@ -30,10 +30,10 @@ def test_eczane_nested_sozlesme_ile_olusur(admin_client, il_ilce):
     assert eczane.sozlesmeler.filter(durum="AKTIF").count() == 1
 
 
-def test_eczane_demo_nested_sozlesme(admin_client, il_ilce):
+def test_eczane_demo_nested_sozlesme(admin_client, il_ilce, eczane_kimlik):
     il, ilce = il_ilce
     payload = {
-        "ad": "Demo Eczane", "il": il.id, "ilce": ilce.id, "sahip_adi": "Y",
+        **eczane_kimlik, "ad": "Demo Eczane", "il": il.id, "ilce": ilce.id, "sahip_adi": "Y",
         "sozlesme": {"tur": "DEMO", "demo_gun": 30, "baslangic_tarihi": "2026-01-01"},
     }
     r = admin_client.post("/api/pharmacies/", payload, format="json")
@@ -42,10 +42,10 @@ def test_eczane_demo_nested_sozlesme(admin_client, il_ilce):
     assert s.tur == "DEMO" and s.demo_gun == 30
 
 
-def test_eczane_demo_31_gun_reddedilir(admin_client, il_ilce):
+def test_eczane_demo_31_gun_reddedilir(admin_client, il_ilce, eczane_kimlik):
     il, ilce = il_ilce
     payload = {
-        "ad": "Bad Demo", "il": il.id, "ilce": ilce.id, "sahip_adi": "Z",
+        **eczane_kimlik, "ad": "Bad Demo", "il": il.id, "ilce": ilce.id, "sahip_adi": "Z",
         "sozlesme": {"tur": "DEMO", "demo_gun": 31, "baslangic_tarihi": "2026-01-01"},
     }
     r = admin_client.post("/api/pharmacies/", payload, format="json")
