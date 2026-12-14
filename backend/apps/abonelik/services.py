@@ -354,6 +354,7 @@ def faturala_cihaz_kira(*, bugun: _dt.date | None = None) -> int:
         durum=CihazOdemePlani.Durum.AKTIF,
         tip=CihazOdemePlani.Tip.KIRALIK,
         sozlesme__durum=Sozlesme.Durum.AKTIF,
+        sozlesme__silinme_tarihi__isnull=True,
     ).select_related("sozlesme")
     for plan in kiralik_planlar:
         if not plan.aylik_kira_bedeli or plan.aylik_kira_bedeli <= 0:
@@ -405,7 +406,7 @@ def faturala_cihaz_taksit(*, bugun: _dt.date | None = None) -> int:
     olusturulan = 0
 
     planlar = CihazOdemePlani.objects.filter(
-        durum=CihazOdemePlani.Durum.AKTIF
+        durum=CihazOdemePlani.Durum.AKTIF, sozlesme__silinme_tarihi__isnull=True
     ).select_related("sozlesme")
     for plan in planlar:
         if bugun < plan.baslangic_tarihi:
@@ -599,22 +600,38 @@ def kullanim_matrahi(aylik, tam_ay, ek_gun, baz_gun):
     return (aylik * tam_ay + fark).quantize(Decimal("0.01"))
 
 
-def faturalanan_bitis(sozlesme):
-    """İptal edilen borç da otomatik yeniden doğmaz. Eski birleşik kayıtları kapsar."""
+def _kullanim_kapsami(sozlesme):
+    """İptal ve silme otomatik kesimi tekrarlatmaz. İleri tarihli manuel kayıtta ara aylar atlanmaz."""
     if not sozlesme.pk:
-        return None
+        return None, []
     from .models import FaturaKalemi
-    rows = Fatura.objects.filter(sozlesme=sozlesme).filter(
+    invoices = Fatura.objects.filter(sozlesme=sozlesme).filter(
         models.Q(tip=Fatura.Tip.KULLANIM_BEDELI) |
         models.Q(tip=Fatura.Tip.BIRLESIK, kalemler__tip=FaturaKalemi.KalemTip.ABONELIK)
-    ).aggregate(last=models.Max("hizmet_bitis"),
-                legacy=models.Max("donem", filter=models.Q(hizmet_bitis__isnull=True)))
+    )
+    rows = invoices.aggregate(
+        last=models.Max("hizmet_bitis", filter=models.Q(manuel=False)),
+        legacy=models.Max("donem", filter=models.Q(hizmet_bitis__isnull=True)),
+    )
     end = rows["last"]
     if rows["legacy"]:
         month = _dt.date.fromisoformat(rows["legacy"] + "-01")
         legacy_end = add_months(sozlesme.baslangic_tarihi, _ay_farki(sozlesme.baslangic_tarihi, month) + 1)
         end = max(end or legacy_end, legacy_end)
-    return end
+    future = []
+    for start, stop in invoices.filter(manuel=True).order_by("hizmet_baslangic").values_list(
+        "hizmet_baslangic", "hizmet_bitis"
+    ):
+        if start and stop:
+            if start <= (end or sozlesme.kullanim_bedeli_baslangic):
+                end = max(end or stop, stop)
+            else:
+                future.append((start, stop))
+    return end, future
+
+
+def faturalanan_bitis(sozlesme):
+    return _kullanim_kapsami(sozlesme)[0]
 
 
 def _ay_ve_gun(start, end):
@@ -626,7 +643,7 @@ def _ay_ve_gun(start, end):
     return months, days, (add_months(start, months + 1) - base).days if days else 0
 
 
-def kullanim_donemi(sozlesme, onceki_bitis=None):
+def kullanim_donemi(sozlesme, onceki_bitis=None, *, sinir=None):
     """Peşin dönem [başlangıç, bitiş). Ödeme günü kısa aydan sonra aslına döner."""
     from .models import FaturaKalemi
     if sozlesme.is_demo or sozlesme.durum != Sozlesme.Durum.AKTIF:
@@ -646,7 +663,7 @@ def kullanim_donemi(sozlesme, onceki_bitis=None):
     while cut(i + 1) <= covered:
         i += 1
     issue, following = cut(i), cut(i + 1)
-    end = min(following, sozlesme.bitis_tarihi)
+    end = min(following, sozlesme.bitis_tarihi, sinir or following)
     if covered <= issue and end == following:
         # Geçiş günleri ve ileriye dönük tam ay aynı faturada.
         months, days, base = _ay_ve_gun(covered, issue)
@@ -669,33 +686,54 @@ def kullanim_donemi(sozlesme, onceki_bitis=None):
                 tam_ay=months, ek_gun=days, baz_gun=base)
 
 
+def kalan_kullanim_donemleri(sozlesme, kapsam=None):
+    """Kesim planı ve otomatik üretim aynı manuel hizmet aralıklarını atlar."""
+    last, future = kapsam or _kullanim_kapsami(sozlesme)
+    for start, stop in future:
+        while (last or sozlesme.kullanim_bedeli_baslangic) < start:
+            cycle = kullanim_donemi(sozlesme, last, sinir=start)
+            if not cycle:
+                return
+            yield cycle
+            last = cycle["hizmet_bitis"]
+        last = max(last or stop, stop)
+    while cycle := kullanim_donemi(sozlesme, last):
+        yield cycle
+        last = cycle["hizmet_bitis"]
+
+
 def fatura_plani(sozlesme):
     if sozlesme.is_demo or sozlesme.durum != Sozlesme.Durum.AKTIF:
         return None
-    last = faturalanan_bitis(sozlesme)
-    cycle = kullanim_donemi(sozlesme, last)
+    last, future = _kullanim_kapsami(sozlesme)
+    cycles = kalan_kullanim_donemleri(sozlesme, (last, future))
+    cycle = next(cycles, None)
     if not cycle:
         return None
-    issue = max(cycle["kesim_tarihi"], timezone.localdate())
+    today = timezone.localdate()
+    issue = max(cycle["kesim_tarihi"], today)
+    count, total = 1, cycle["kalem"]["tutar"]
+    if cycle["kesim_tarihi"] <= today:
+        for following in cycles:
+            if following["kesim_tarihi"] > today:
+                break
+            count += 1
+            total += following["kalem"]["tutar"]
     return dict(kesim_tarihi=issue, vade_tarihi=issue + PAYMENT_TERM, onceki_bitis=last,
+                planlanan_kesim=cycle["kesim_tarihi"], fatura_sayisi=count, toplam_tutar=str(total),
                 aciklama=cycle["kalem"]["aciklama"], tutar=str(cycle["kalem"]["tutar"]),
                 matrah=str(cycle["kalem"]["matrah"]))
 
 
-@transaction.atomic
-def _faturala_kullanim(pk, bugun):
-    # Takvim güncellemesiyle aynı satırı kilitle, beklerken değişen tarihi yeniden oku.
-    contract = Sozlesme.objects.select_for_update().get(pk=pk)
-    end = faturalanan_bitis(contract)
+def _faturala_kullanim(contract, bugun):
     count = 0
-    while cycle := kullanim_donemi(contract, end):
+    for cycle in kalan_kullanim_donemleri(contract):
         if cycle["kesim_tarihi"] > bugun:
             break
         cycle["kesim_tarihi"] = bugun
         if not _ayri_fatura_olustur(contract, fatura_tipi=Fatura.Tip.KULLANIM_BEDELI, **cycle):
             break
         count += 1
-        end = cycle["hizmet_bitis"]
     return count
 
 
@@ -707,22 +745,28 @@ def faturala_ayri(*, bugun: _dt.date | None = None,
     her faturanın vadesi kendi kesim tarihinden 10 takvim günü sonradır.
     Eski birleşik faturada aynı kalem varsa ikinci kez borç doğurmaz.
     """
-    from .models import CihazOdemePlani, FaturaKalemi
-
     bugun = bugun or timezone.localdate()
-    olusturulan = 0
-    sozlesmeler = (
-        Sozlesme.objects.filter(durum=Sozlesme.Durum.AKTIF, tur=Sozlesme.Tur.STANDART)
-        .prefetch_related("cihaz_planlari")
-    )
+    sozlesmeler = Sozlesme.objects.filter(durum=Sozlesme.Durum.AKTIF, tur=Sozlesme.Tur.STANDART)
     if sozlesme_id is not None:
         sozlesmeler = sozlesmeler.filter(pk=sozlesme_id)
+    olusturulan = sum(_faturala_sozlesme(pk, bugun, sadece_kullanim)
+                      for pk in sozlesmeler.values_list("pk", flat=True))
+    if olusturulan:
+        logger.info("faturala_ayri: %d fatura üretildi", olusturulan)
+    return olusturulan
 
-    for sozlesme in sozlesmeler:
-        olusturulan += _faturala_kullanim(sozlesme.pk, bugun)
-        if sadece_kullanim:
-            continue
 
+@transaction.atomic
+def _faturala_sozlesme(pk, bugun, sadece_kullanim):
+    from .models import FaturaKalemi
+
+    # Silme ile eşzamanlı çalışırsa kilidi aldıktan sonra durumu yeniden kontrol et.
+    sozlesme = Sozlesme.objects.select_for_update().filter(
+        pk=pk, durum=Sozlesme.Durum.AKTIF, tur=Sozlesme.Tur.STANDART).first()
+    if not sozlesme:
+        return 0
+    olusturulan = _faturala_kullanim(sozlesme, bugun)
+    if not sadece_kullanim:
         for plan in sozlesme.cihaz_planlari.all():
             if plan.durum != CihazOdemePlani.Durum.AKTIF:
                 continue
@@ -795,8 +839,6 @@ def faturala_ayri(*, bugun: _dt.date | None = None,
                 if tum_taksitler_faturalandi:
                     _tamamla_plan(plan)
 
-    if olusturulan:
-        logger.info("faturala_ayri: %d fatura üretildi", olusturulan)
     return olusturulan
 
 
@@ -1052,6 +1094,8 @@ def karar_ver_talep(talep, *, onayla: bool, red_nedeni: str = "", user=None, det
 
     with UnitOfWork(user=user) as uow:
         olusan = None
+        if talep.hedef_sozlesme_id and not Sozlesme.objects.select_for_update().filter(pk=talep.hedef_sozlesme_id).exists():
+            raise ValueError("Silinen sözleşme için işlem yapılamaz.")
         if talep.talep_tipi == SozlesmeTalebi.Tip.YENI:
             olusan = _talepten_sozlesme_olustur(uow, talep, user, data)
         elif talep.talep_tipi == SozlesmeTalebi.Tip.UZATMA:
@@ -1113,6 +1157,12 @@ def _talepten_sozlesme_olustur(uow, talep, user, data=None):
     serializer.is_valid(raise_exception=True)
     return sozlesme_olustur(serializer.validated_data, planlar=planlar, user=user)
 
+def eczaci_faturalari(eczane_id):
+    return Fatura.objects.filter(eczane_id=eczane_id, silinme_tarihi__isnull=True).exclude(
+        durum=Fatura.Durum.IPTAL
+    )
+
+
 def sozlesme_hareketleri(eczane_id: int) -> list[dict]:
     """Eczanenin sözleşme hareketleri: sözleşmeler, uzatmalar, talepler, ödemeler (tarih sıralı)."""
     from .models import Fatura, FaturaIslem, Odeme, Sozlesme, SozlesmeTalebi, SozlesmeUzatma
@@ -1125,7 +1175,7 @@ def sozlesme_hareketleri(eczane_id: int) -> list[dict]:
             "baslik": f"{etiket} oluşturuldu",
             "detay": f"Bitiş: {s.bitis_tarihi}",
         })
-    for u in SozlesmeUzatma.objects.filter(sozlesme__eczane_id=eczane_id):
+    for u in SozlesmeUzatma.objects.filter(sozlesme__eczane_id=eczane_id, sozlesme__silinme_tarihi__isnull=True):
         birim = f"{u.ek_gun} gün" if u.ek_gun else f"{u.ek_ay} ay"
         olaylar.append({
             "tip": "UZATMA", "tarih": u.olusturulma_tarihi,
@@ -1137,13 +1187,14 @@ def sozlesme_hareketleri(eczane_id: int) -> list[dict]:
             "baslik": f"{t.get_talep_tipi_display()} talebi — {t.get_durum_display()}",
             "detay": t.red_nedeni or t.aciklama or "",
         })
-    for o in Odeme.objects.filter(fatura__eczane_id=eczane_id).select_related("fatura"):
+    faturalar = eczaci_faturalari(eczane_id)
+    for o in Odeme.objects.filter(fatura__in=faturalar).select_related("fatura"):
         olaylar.append({
             "tip": "ODEME", "tarih": o.odeme_tarihi,
             "baslik": f"Ödeme alındı ({o.get_yontem_display()})",
             "detay": f"{o.tutar} TL — {o.fatura.donem}",
         })
-    for islem in FaturaIslem.objects.filter(fatura__eczane_id=eczane_id):
+    for islem in FaturaIslem.objects.filter(fatura__in=faturalar):
         olaylar.append({
             "tip": "FATURA", "tarih": islem.olusturulma_tarihi,
             "baslik": f"Fatura #{islem.fatura_id}: {islem.get_islem_display()}",

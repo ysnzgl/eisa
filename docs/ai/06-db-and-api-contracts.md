@@ -1,5 +1,17 @@
 # DB and API Contracts
 
+## Ürün kutusu, manuel fatura ve vergi daireleri (2026-12-14)
+
+Ücretli ürün kutusu şemasını kullanmış ortamlarda `campaigns.0039` önce eski kayıtları kontrol eder. Kayıt varsa şema değişikliğini durdurur. [Geçiş koşulları](08-dooh-advertising.md).
+
+`abonelik.0031` ile yönetici `POST /api/abonelik/faturalar/` üzerinden sözleşmeye bağlı abonelik, cihaz veya birleşik fatura oluşturabilir. Aynı dönemde mükerrer kalem kontrol edilir. `POST /api/abonelik/faturalar/{id}/sil/` mantıksal silme uygular.
+
+`lookups.0004` vergi dairelerini mevcut illere göre yükler. İller sonradan eklenirse `python manage.py seed_vergi_daireleri` komutu listeyi kod üzerinden günceller.
+
+## Sözleşme arşivi (2026-12-13)
+
+`abonelik.0030` ile salt okunur `silinme_tarihi` ve `silen` eklenir. Yönetici `DELETE /api/abonelik/sozlesmeler/{id}/` ile arşivler. Liste varsayılan olarak arşivi dışlar. `?silinen=1` yalnız silinenleri, `?silinen=tumu` bütün kayıtları döndürür. `POST /api/abonelik/sozlesmeler/{id}/geri-al/` geri yükler, çakışmada 409 döner. Fatura önizlemesi `planlanan_kesim`, `fatura_sayisi` ve `toplam_tutar` içerir.
+
 ## Orijinal fatura PDF’si (2026-12-13)
 
 `abonelik.0029` ile `abonelik_fatura_pdfleri` tablosu eklenir. Fatura yanıtlarında `orijinal_pdf` alanı boşsa `null`, doluysa `{olusturulma_tarihi, boyut}` döner. Boyut bayt cinsindendir.
@@ -763,24 +775,24 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 - Response: `{ "assigned": [1], "skipped_already_assigned": [2], "rejected": [{kiosk_id, kiosk_name, conflicts}], "dry_run": false }`
 - Kapasite aşarsa (dry_run=false) 400 `capacity_exceeded` — hiçbir şey kaydedilmez
 
-- `GET campaigns/` varsayılan yalnız `kanal=KIOSK_EKRAN` döner; `?kanal=URUN_KUTUSU` veya `?kanal=TUMU` (tahsilat ekranı). Response `kanal` alanını taşır. *(2026-12-13)*
+### Eczane Paneli Sponsorluk Endpoints *(2026-12-13 — kiosk sponsorluğundan ayrı; tarife/gösterim sözü yok)*
 
-### Ürün Kutucuğu Endpoints *(2026-12-13)*
+**POST /api/campaigns/v2/pharmacy-campaigns/gosterim/** (JWT Eczacı)
+- Request: `{ "kayitlar": [{ "campaign": "uuid", "yer": "SERIT|BEKLEME", "sayi": 3 }] }` → `{ "kaydedilen": n }`
+- Yalnız eczaneyi hedefleyen yayındaki kampanyalar sayılır; geçersiz kayıt yok sayılır; tek kayıtta en fazla 60. Admin listesi (`GET pharmacy-campaigns/`) `gosterim: { toplam, serit, bekleme, son_7_gun }` döner.
 
-**GET/POST/PATCH/DELETE /api/campaigns/v2/urun-sponsorluklari/** (JWT SuperAdmin)
-- Request: `{ name, advertiser_name, status, start_date, end_date, sponsorluk_tarifesi (tur=URUN_KUTUSU), bolge|null, hedef_gosterim, hedef_tipi: "TUMU|BOLGE|IL_ILCE|ECZANE", hedef_iller: [id], hedef_ilceler: [id], hedef_eczaneler: [id], urunler: [{ id?, ad, gorsel_url, object_key?, etken_maddeler: [id], aktif }] }`
-- Doğrulama: tarife türü kanalla uyumlu; BOLGE→bolge, IL_ILCE→en az bir il/ilçe, ECZANE→en az bir eczane; en az 1 aktif, en fazla 10 ürün. `urunler` gönderilirse liste tam değiştirilir; listede olmayan ve gösterimi olan ürün silinmez, pasife alınır.
-- Response ek alanlar: `tarife_snapshot`, `effective_state`, `hedef_ilce_detaylari`, `sayac { hedef_gosterim, gosterim, bonus_gosterim, secilme, tiklama, beklenen_gosterim, teslimat_hizi, ilerleme, tiklama_orani }`, `tutar { bin_gosterim_bedeli, net, kdv_orani, kdv, toplam }` (bedel KDV dahil).
-- DELETE: gösterimi veya tahsilatı olan kayıtta 400 (duraklatılabilir).
-- `GET {id}/rapor/` → `{ ozet, gunluk: [{gun, gosterim, bonus, tiklama}], urunler: [{urun_id, ad, secilme, gosterim, bonus, eslesme, tiklama}], kirilim: {ESLESME, NORMAL, BONUS}, eczaneler: [ilk 10] }`
-- `POST envanter/` `{ hedef_tipi, bolge, hedef_iller, hedef_ilceler, hedef_eczaneler, start_date, end_date, haric? }` → `{ eczane_sayisi, son_30_gun_qr, gunluk_ortalama_qr, gorunurluk_orani, tahmini_kapasite, diger_taahhut, satilabilir }` (tahmin; kayıt engellemez).
+**GET/POST/PATCH/DELETE /api/campaigns/v2/urun-kutusu-kampanyalari/** (JWT SuperAdmin)
+- Request: `{ name, sponsor_adi, start_at, end_at, is_active, target_pharmacies: [id], target_iller: [id], target_ilceler: [id], urunler: [{ id?, ad, gorsel_url, object_key?, etken_maddeler: [id], aktif }] }`
+- Doğrulama: en az bir hedef (Eczacı Ekran Sponsorluk ile aynı), en az 1 aktif ve en fazla 10 ürün, bitiş > başlangıç. `urunler` gönderilirse liste tam değiştirilir; gösterim kaydı olan ürün silinmez, pasife alınır.
+- Response ek alanlar: `hedef_ilce_detaylari`, `sayac { uygun_oturum, secilme, gosterim, tiklama, kutu_payi, tiklama_orani }`.
+- DELETE: gösterim kaydı varsa 400 (pasife alınabilir).
+- `GET {id}/rapor/` → `{ ozet, gunluk: [{gun, gosterim, tiklama}], urunler: [{urun_id, ad, secilme, gosterim, eslesme, tiklama}], kirilim: {ESLESME, DAGITIM}, eczaneler: [ilk 10] }`
 
 **POST /api/campaigns/v2/urun-kutulari/oturumlar/{oturum_id}/** (JWT Eczacı, yalnız kendi eczanesinin oturumu; aksi 404)
-- İlk çağrıda seçer, sonra aynı seçimi döner: `{ "urunler": [{ "id": "uuid", "ad": "...", "gorsel_url": "...", "sira": 1 }] }` (en fazla 5). Sponsor firma/kampanya/sayaç bilgisi dönmez.
+- İlk çağrıda seçer, sonra aynı seçimi döner: `{ "urunler": [{ "id": "uuid", "ad": "...", "gorsel_url": "...", "sira": 1 }] }` (en fazla 5). Sponsor/kampanya/sayaç bilgisi dönmez.
 - `.../gosterim/` ve `.../tiklama/` `{ "urun": "uuid" }` → `{ "kaydedildi": true|false }` (tekrarlar `false`); seçilmemiş ürün 404.
 
 ---
-
 ### Kiosk Sponsorship Endpoints *(2026-10-16)*
 
 **GET /api/campaigns/v2/sponsorship-kiosks/?search=&unassigned=1**

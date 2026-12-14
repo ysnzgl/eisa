@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
 from rest_framework import serializers
 from .contract_versions import CURRENT_VERSION, SMS_VERSIONS, FORM_FIELDS
@@ -185,13 +186,20 @@ def _validate_payment_plan(instance, attrs):
         if due:
             raise serializers.ValidationError({"ilk_fatura_odeme_tarihi": "Demo için fatura tarihi seçilemez."})
         return contract
-    if not due or not contract.baslangic_tarihi:
+    if not contract.baslangic_tarihi:
+        return contract
+    if not instance and not due:
+        due = contract.kullanim_bedeli_baslangic + services.PAYMENT_TERM
+        contract.ilk_fatura_odeme_tarihi = attrs["ilk_fatura_odeme_tarihi"] = due
+    if not due:
         return contract
     if instance and not changed and all(getattr(instance, key) == getattr(contract, key)
                                        for key in ("baslangic_tarihi", "oteleme_ay", "sozlesme_tipi_ay")):
         return contract
     earliest = contract.kullanim_bedeli_baslangic + services.PAYMENT_TERM
-    if changed:
+    # Geçmiş başlangıçlı yeni sözleşmede vade, planın tarihsel dayanağıdır.
+    # Fatura kesilirken müşteriye yine gerçek kesimden itibaren 10 gün verilir.
+    if instance and changed:
         earliest = max(earliest, timezone.localdate() + services.PAYMENT_TERM)
     if due < earliest:
         raise serializers.ValidationError({"ilk_fatura_odeme_tarihi":
@@ -242,6 +250,7 @@ class SozlesmeSerializer(serializers.ModelSerializer):
         model = Sozlesme
         fields = (
             "id", "eczane", "eczane_ad", "tur", "tur_display",
+            "silinme_tarihi", "silen",
             "sozlesme_tipi_ay", "tip_display", "demo_gun",
             "baslangic_tarihi", "oteleme_ay", "aylik_kullanim_bedeli",
             "kdv_orani", "tevkifat_orani", "iptal_ceza_orani",
@@ -260,6 +269,7 @@ class SozlesmeSerializer(serializers.ModelSerializer):
             "kdv_tutari", "kdv_dahil_aylik", "tevkifat_tutari", "net_odeme", "iptal_ceza_tutari",
         ) + FORM_FIELDS
         read_only_fields = ("ek_ay_toplam", "ek_gun_toplam", "eczaci_onay_tarihi",
+                            "silinme_tarihi", "silen",
                             "metin_tarihi", "belge_hash", "eczaci_onay_ip", "eczaci_onay_cihaz",
                             "eczaci_onay_surumu", "onay_kayit_no", "onemli_hukumler_onay_tarihi",
                             "islak_yukleme_tarihi", "ek2_islak_yukleme_tarihi",
@@ -406,6 +416,34 @@ class FaturaIslemSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class ManuelKalemSerializer(serializers.Serializer):
+    matrah = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    kdv_orani = serializers.ChoiceField(choices=Sozlesme.KdvOrani.choices, required=False)
+    tevkifat_orani = serializers.ChoiceField(choices=Sozlesme.TEVKIFAT_SECENEKLER, required=False)
+
+
+class ManuelFaturaSerializer(serializers.Serializer):
+    sozlesme = serializers.IntegerField(min_value=1)
+    kaynak_fatura = serializers.IntegerField(min_value=1, required=False)
+    donem = serializers.RegexField(r"^[1-9]\d{3}-(0[1-9]|1[0-2])$",
+                                   error_messages={"invalid": "Dönemi YYYY-AA biçiminde girin."})
+    kesim_tarihi = serializers.DateField()
+    vade_tarihi = serializers.DateField()
+    aciklama = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    abonelik = ManuelKalemSerializer(required=False)
+    cihaz = ManuelKalemSerializer(required=False)
+    cihaz_plani = serializers.IntegerField(min_value=1, required=False)
+
+    def validate(self, attrs):
+        if "abonelik" not in attrs and "cihaz" not in attrs:
+            raise serializers.ValidationError("Abonelik veya cihaz bedeli girin.")
+        if "cihaz_plani" in attrs and "cihaz" not in attrs:
+            raise serializers.ValidationError("Cihaz planı için cihaz bedeli girin.")
+        if attrs["vade_tarihi"] < attrs["kesim_tarihi"]:
+            raise serializers.ValidationError("Son ödeme tarihi kesim tarihinden önce olamaz.")
+        return attrs
+
+
 class FaturaDuzeltSerializer(serializers.Serializer):
     neden = serializers.CharField(max_length=500, allow_blank=False, trim_whitespace=True)
     surum = serializers.IntegerField(min_value=1)
@@ -459,7 +497,7 @@ class FaturaSerializer(serializers.ModelSerializer):
             "kullanim_tam_ay", "kullanim_ek_gun", "kullanim_baz_gun",
             "matrah", "kdv_tutari", "tevkifat_tutari", "vade_tarihi",
             "durum", "durum_display", "odenme_tarihi", "aciklama",
-            "orijinal_pdf",
+            "orijinal_pdf", "manuel", "silinme_tarihi",
             "kalemler", "surum", "iptal_nedeni", "iptal_tarihi", "islemler", "aktif_tahsilat_var",
         )
         read_only_fields = fields

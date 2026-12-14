@@ -12,8 +12,6 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core.media_proxy import media_proxy_url
-from apps.lookups.models import Il, Ilce
-from apps.pharmacies.models import Eczane
 from apps.products.models import EtkenMadde
 
 from .models import (
@@ -32,7 +30,7 @@ from .models import (
     SponsorTahsilat,
     SponsorUrun,
     SponsorlukTarifesi,
-    UrunSponsorluk,
+    UrunKutusuKampanyasi,
 )
 from .services.sponsorship_engine import hhmm_to_minute
 
@@ -117,8 +115,7 @@ class CreativeSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         # Standart: sponsorluk başına tek medya kaydı (tam ekran media_url + yarım ekran active_media_url).
         campaign = attrs.get("campaign")
-        if campaign is not None and campaign.kanal == Campaign.Kanal.URUN_KUTUSU:
-            raise serializers.ValidationError({"campaign": "Ürün kutucuğu sponsorluğuna kiosk medyası eklenemez."})
+
         if self.instance is None and campaign is not None and campaign.creatives.exists():
             raise serializers.ValidationError({
                 "campaign": "Sponsorluğun zaten medyası var. Bir sponsorluk en fazla bir tam ekran ve bir yarım ekran medyası alabilir."
@@ -230,9 +227,7 @@ class SponsorlukTarifesiSerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
     def validate(self, attrs):
-        if attrs.get("tur", getattr(self.instance, "tur", None)) == SponsorlukTarifesi.Tur.URUN_KUTUSU:
-            # Bedel 1.000 gösterim başınadır; cihaz aralığı anlamsızdır.
-            attrs["min_cihaz"], attrs["max_cihaz"] = 1, None
+
         min_cihaz = attrs.get("min_cihaz", getattr(self.instance, "min_cihaz", 1))
         max_cihaz = attrs.get("max_cihaz", getattr(self.instance, "max_cihaz", None))
         start = attrs.get("gecerlilik_baslangic", getattr(self.instance, "gecerlilik_baslangic", None))
@@ -269,13 +264,13 @@ class CampaignSerializer(serializers.ModelSerializer):
     class Meta:
         model = Campaign
         fields = [
-            "id", "kanal", "advertiser_name", "name", "start_date", "end_date",
+            "id", "advertiser_name", "name", "start_date", "end_date",
             "status", "sponsorluk_tarifesi", "tarife_snapshot", "bolge",
             "effective_state", "creatives", "assigned_kiosk_count",
             "olusturulma_tarihi", "guncellenme_tarihi", "surum",
         ]
         read_only_fields = (
-            "id", "kanal", "tarife_snapshot", "effective_state", "creatives", "assigned_kiosk_count",
+            "id", "tarife_snapshot", "effective_state", "creatives", "assigned_kiosk_count",
             "olusturulma_tarihi", "guncellenme_tarihi", "surum",
         )
 
@@ -292,10 +287,10 @@ class CampaignSerializer(serializers.ModelSerializer):
         end = attrs.get("end_date", getattr(self.instance, "end_date", None))
         if start and end and start >= end:
             raise serializers.ValidationError({"end_date": "end_date, start_date'ten sonra olmalidir."})
-        return tarife_dogrula(attrs, self.instance, urun_kutusu=False)
+        return tarife_dogrula(attrs, self.instance)
 
 
-def tarife_dogrula(attrs, instance, *, urun_kutusu: bool):
+def tarife_dogrula(attrs, instance):
     """Tarife seçimini doğrular ve değiştiyse kampanyaya fiyat snapshot'ı yazar."""
     start = attrs.get("start_date", getattr(instance, "start_date", None))
     tarife = attrs.get("sponsorluk_tarifesi", getattr(instance, "sponsorluk_tarifesi", None))
@@ -307,11 +302,7 @@ def tarife_dogrula(attrs, instance, *, urun_kutusu: bool):
     snapshot = instance.tarife_snapshot if instance and not changed else {}
     if changed and not tarife.aktif:
         raise serializers.ValidationError({"sponsorluk_tarifesi": "Pasif tarife yeni kampanyaya seçilemez."})
-    if changed and (tarife.tur == SponsorlukTarifesi.Tur.URUN_KUTUSU) != urun_kutusu:
-        raise serializers.ValidationError({"sponsorluk_tarifesi": (
-            "Ürün kutucuğu sponsorluğu için Ürün Kutucuğu tarifesi seçin." if urun_kutusu
-            else "Ürün Kutucuğu tarifesi yalnız ürün kutucuğu sponsorluğunda kullanılır."
-        )})
+
     if changed or "start_date" in attrs:
         ref_date = timezone.localtime(start).date()
         validity_start = str(snapshot.get("gecerlilik_baslangic") or tarife.gecerlilik_baslangic)
@@ -333,16 +324,15 @@ def tarife_dogrula(attrs, instance, *, urun_kutusu: bool):
 
 class SponsorTahsilatSerializer(serializers.ModelSerializer):
     campaign_ad = serializers.CharField(source="campaign.name", read_only=True)
-    campaign_kanal = serializers.CharField(source="campaign.kanal", read_only=True)
+
     hakedis_sayisi = serializers.IntegerField(source="hakedisler.count", read_only=True)
 
     class Meta:
         model = SponsorTahsilat
-        fields = ("id", "campaign", "campaign_ad", "campaign_kanal", "brut_tutar", "tahsilat_tarihi",
+        fields = ("id", "campaign", "campaign_ad", "brut_tutar", "tahsilat_tarihi",
                   "donem_baslangic", "donem_bitis", "yontem", "referans", "aciklama",
                   "hakedis_sayisi", "hesaplanma_tarihi", "hesap_ozeti", "olusturulma_tarihi")
-        read_only_fields = ("id", "campaign_ad", "campaign_kanal", "hakedis_sayisi", "hesaplanma_tarihi",
-                            "hesap_ozeti", "olusturulma_tarihi")
+        read_only_fields = ("id", "campaign_ad", "hakedis_sayisi", "hesaplanma_tarihi", "hesap_ozeti", "olusturulma_tarihi")
 
     def validate(self, attrs):
         if self.instance and (self.instance.hesaplanma_tarihi or self.instance.hakedisler.exists()):
@@ -464,10 +454,6 @@ class KioskSponsorshipItemSerializer(serializers.Serializer, _WindowItemMixin):
     def validate_active_weekdays(self, value):
         return _validate_weekdays(value)
 
-    def validate_campaign_id(self, value):
-        if Campaign.objects.filter(pk=value, kanal=Campaign.Kanal.URUN_KUTUSU).exists():
-            raise serializers.ValidationError("Ürün kutucuğu sponsorluğu kiosklara atanamaz.")
-        return value
 
     def validate(self, attrs):
         s, e = self._parse_window(attrs["window_start"], attrs["window_end"])
@@ -752,6 +738,7 @@ class PharmacyCampaignSerializer(serializers.ModelSerializer):
 
     _ALLOWED_DURATIONS = frozenset({15, 30, 60})
     media_url = serializers.CharField(max_length=2048)
+    gosterim = serializers.SerializerMethodField()
 
     class Meta:
         model = PharmacyCampaign
@@ -760,9 +747,17 @@ class PharmacyCampaignSerializer(serializers.ModelSerializer):
             "start_at", "end_at", "duration_seconds",
             "is_active",
             "target_pharmacies", "target_iller", "target_ilceler",
-            "olusturulma_tarihi", "guncellenme_tarihi",
+            "gosterim", "olusturulma_tarihi", "guncellenme_tarihi",
         ]
-        read_only_fields = ("id", "olusturulma_tarihi", "guncellenme_tarihi")
+        read_only_fields = ("id", "gosterim", "olusturulma_tarihi", "guncellenme_tarihi")
+
+    def get_gosterim(self, obj):
+        """Takip: toplam / şerit / bekleme ekranı / son 7 gün gösterim sayısı (söz verilmez)."""
+        ozet = self.context.get("gosterim_ozeti")
+        if ozet is None:
+            from .services.panel_gosterim import gosterim_ozeti
+            ozet = gosterim_ozeti([obj.pk])
+        return ozet.get(str(obj.pk), {"toplam": 0, "serit": 0, "bekleme": 0, "son_7_gun": 0})
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -819,7 +814,7 @@ class PharmacyCampaignFeedSerializer(serializers.ModelSerializer):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Ürün Kutucuğu Sponsorluğu (admin)
+# Ürün Kutucuğu Sponsorluğu — eczane paneli (admin)
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -858,101 +853,42 @@ class SponsorUrunSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class UrunSponsorlukSerializer(serializers.ModelSerializer):
-    """``kanal=URUN_KUTUSU`` kampanyası + paket/hedefleme + ürünler tek DTO.
-
-    Paket/hedefleme alanları ``UrunSponsorluk`` üzerindedir (``source``); yazmada
-    ``validated_data["urun_sponsorluk"]`` olarak gelir.
-    """
+class UrunKutusuKampanyasiSerializer(serializers.ModelSerializer):
+    """Ürün kutusu kampanyası + ürünler. Hedefleme kuralı Eczacı Ekran Sponsorluk ile aynıdır."""
 
     MAX_URUN = 10
 
-    hedef_gosterim = serializers.IntegerField(
-        source="urun_sponsorluk.hedef_gosterim", min_value=1, max_value=100_000_000,
-    )
-    hedef_tipi = serializers.ChoiceField(
-        source="urun_sponsorluk.hedef_tipi", choices=UrunSponsorluk.HedefTipi.choices,
-    )
-    hedef_iller = serializers.PrimaryKeyRelatedField(
-        source="urun_sponsorluk.hedef_iller", many=True, required=False, queryset=Il.objects.all(),
-    )
-    hedef_ilceler = serializers.PrimaryKeyRelatedField(
-        source="urun_sponsorluk.hedef_ilceler", many=True, required=False, queryset=Ilce.objects.all(),
-    )
-    hedef_eczaneler = serializers.PrimaryKeyRelatedField(
-        source="urun_sponsorluk.hedef_eczaneler", many=True, required=False, queryset=Eczane.objects.all(),
-    )
-    urunler = SponsorUrunSerializer(source="sponsor_urunleri", many=True, required=False)
+    urunler = SponsorUrunSerializer(many=True, required=False)
     hedef_ilce_detaylari = serializers.SerializerMethodField()
-    effective_state = serializers.SerializerMethodField()
     sayac = serializers.SerializerMethodField()
-    tutar = serializers.SerializerMethodField()
 
     class Meta:
-        model = Campaign
+        model = UrunKutusuKampanyasi
         fields = [
-            "id", "advertiser_name", "name", "start_date", "end_date", "status",
-            "sponsorluk_tarifesi", "tarife_snapshot", "bolge", "effective_state",
-            "hedef_gosterim", "hedef_tipi", "hedef_iller", "hedef_ilceler", "hedef_eczaneler",
-            "hedef_ilce_detaylari", "urunler", "sayac", "tutar",
-            "olusturulma_tarihi", "guncellenme_tarihi", "surum",
+            "id", "name", "sponsor_adi", "start_at", "end_at", "is_active",
+            "target_pharmacies", "target_iller", "target_ilceler", "hedef_ilce_detaylari",
+            "urunler", "sayac", "olusturulma_tarihi", "guncellenme_tarihi",
         ]
-        read_only_fields = ("id", "tarife_snapshot", "effective_state", "sayac", "tutar",
-                            "olusturulma_tarihi", "guncellenme_tarihi", "surum")
+        read_only_fields = ("id", "sayac", "olusturulma_tarihi", "guncellenme_tarihi")
 
     def get_hedef_ilce_detaylari(self, obj):
-        return [{"id": x.pk, "ad": x.ad, "il_id": x.il_id, "il_adi": x.il.ad}
-                for x in obj.urun_sponsorluk.hedef_ilceler.all()]
-
-    def get_effective_state(self, obj):
-        return obj.effective_state
+        return [{"id": x.pk, "ad": x.ad, "il_id": x.il_id, "il_adi": x.il.ad} for x in obj.target_ilceler.all()]
 
     def get_sayac(self, obj):
         from .services.urun_kutusu import ozet
-        return ozet(obj.urun_sponsorluk)
-
-    def get_tutar(self, obj):
-        from decimal import ROUND_HALF_UP, Decimal
-        birim = (obj.tarife_snapshot or {}).get("brut_bedel")
-        if birim is None:
-            return None
-        # Tarife bedeli KDV dahildir (brüt); KDV içinden ayrılır.
-        toplam = (Decimal(birim) * obj.urun_sponsorluk.hedef_gosterim / 1000).quantize(Decimal("0.01"), ROUND_HALF_UP)
-        kdv_orani = int((obj.tarife_snapshot or {}).get("kdv_orani") or 0)
-        kdv = (toplam * kdv_orani / (100 + kdv_orani)).quantize(Decimal("0.01"), ROUND_HALF_UP)
-        return {"bin_gosterim_bedeli": str(Decimal(birim)), "net": str(toplam - kdv), "kdv_orani": kdv_orani,
-                "kdv": str(kdv), "toplam": str(toplam)}
-
-    def _ayar(self, attrs, name, default=None):
-        data = attrs.get("urun_sponsorluk") or {}
-        if name in data:
-            return data[name]
-        ayar = getattr(self.instance, "urun_sponsorluk", None) if self.instance else None
-        if ayar is None:
-            return default
-        value = getattr(ayar, name)
-        return list(value.all()) if hasattr(value, "all") else value
+        return ozet(obj)
 
     def validate(self, attrs):
-        start = attrs.get("start_date", getattr(self.instance, "start_date", None))
-        end = attrs.get("end_date", getattr(self.instance, "end_date", None))
-        if not start or not end:
-            raise serializers.ValidationError({"end_date": "Başlangıç ve bitiş tarihi zorunludur."})
-        if start >= end:
-            raise serializers.ValidationError({"end_date": "Bitiş, başlangıçtan sonra olmalıdır."})
-        tarife_dogrula(attrs, self.instance, urun_kutusu=True)
-
-        tip = self._ayar(attrs, "hedef_tipi")
-        if tip == UrunSponsorluk.HedefTipi.BOLGE and not attrs.get("bolge", getattr(self.instance, "bolge", None)):
-            raise serializers.ValidationError({"bolge": "Bölge hedeflemesinde bölge seçimi zorunludur."})
-        if tip == UrunSponsorluk.HedefTipi.IL_ILCE and not (
-            self._ayar(attrs, "hedef_iller", []) or self._ayar(attrs, "hedef_ilceler", [])
-        ):
-            raise serializers.ValidationError({"hedef_iller": "En az bir il veya ilçe seçin."})
-        if tip == UrunSponsorluk.HedefTipi.ECZANE and not self._ayar(attrs, "hedef_eczaneler", []):
-            raise serializers.ValidationError({"hedef_eczaneler": "En az bir eczane seçin."})
-
-        urunler = attrs.get("sponsor_urunleri")
+        start = attrs.get("start_at", getattr(self.instance, "start_at", None))
+        end = attrs.get("end_at", getattr(self.instance, "end_at", None))
+        if start and end and start >= end:
+            raise serializers.ValidationError({"end_at": "Bitiş, başlangıçtan sonra olmalıdır."})
+        hedef = lambda name: attrs[name] if name in attrs else (
+            list(getattr(self.instance, name).all()) if self.instance else []
+        )
+        if not (hedef("target_pharmacies") or hedef("target_iller") or hedef("target_ilceler")):
+            raise serializers.ValidationError("En az bir hedef secilmelidir: eczane, il veya ilce.")
+        urunler = attrs.get("urunler")
         if self.instance is None and not urunler:
             raise serializers.ValidationError({"urunler": "En az bir ürün ekleyin."})
         if urunler is not None:
@@ -960,32 +896,16 @@ class UrunSponsorlukSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"urunler": "En az bir aktif ürün olmalıdır."})
             if len(urunler) > self.MAX_URUN:
                 raise serializers.ValidationError({"urunler": f"En fazla {self.MAX_URUN} ürün eklenebilir."})
-            mevcut = set(self.instance.sponsor_urunleri.values_list("pk", flat=True)) if self.instance else set()
+            mevcut = set(self.instance.urunler.values_list("pk", flat=True)) if self.instance else set()
             if any(u.get("id") and u["id"] not in mevcut for u in urunler):
-                raise serializers.ValidationError({"urunler": "Ürün bu sponsorluğa ait değil."})
+                raise serializers.ValidationError({"urunler": "Ürün bu kampanyaya ait değil."})
         return attrs
 
     @staticmethod
-    def _ayari_kaydet(campaign, data, uow, ayar=None):
-        m2m = {k: data.pop(k) for k in ("hedef_iller", "hedef_ilceler", "hedef_eczaneler") if k in data}
-        if ayar is None:
-            ayar = UrunSponsorluk(campaign=campaign, **data)
-            uow.add(ayar)
-        elif data:
-            for k, v in data.items():
-                setattr(ayar, k, v)
-            # Sayaçlar F() ile güncellendiği için yalnız tanım alanları yazılır.
-            uow.update(ayar, update_fields=list(data))
-        for k, v in m2m.items():
-            getattr(ayar, k).set(v)
-        ayar.__dict__.pop("_prefetched_objects_cache", None)
-        return ayar
-
-    @staticmethod
-    def _urunleri_kaydet(campaign, urunler, uow):
+    def _urunleri_kaydet(kampanya, urunler, uow):
         if urunler is None:
             return
-        mevcut = {u.pk: u for u in SponsorUrun.objects.filter(campaign=campaign)}
+        mevcut = {u.pk: u for u in SponsorUrun.objects.filter(kampanya=kampanya)}
         korunan = set()
         for sira, data in enumerate(urunler):
             data = dict(data)
@@ -993,11 +913,12 @@ class UrunSponsorlukSerializer(serializers.ModelSerializer):
             data["sira"] = sira
             urun = mevcut.get(data.pop("id", None))
             if urun is None:
-                urun = SponsorUrun(campaign=campaign, **data)
+                urun = SponsorUrun(kampanya=kampanya, **data)
                 uow.add(urun)
             else:
                 for k, v in data.items():
                     setattr(urun, k, v)
+                # secilme_sayisi F() ile güncellendiği için yalnız tanım alanları yazılır.
                 uow.update(urun, update_fields=list(data))
             korunan.add(urun.pk)
             if etken is not None:
@@ -1005,7 +926,7 @@ class UrunSponsorlukSerializer(serializers.ModelSerializer):
         for pk, urun in mevcut.items():
             if pk in korunan:
                 continue
-            # Gösterim kanıtı olan ürün silinmez, pasife alınır.
+            # Gösterim kaydı olan ürün silinmez, pasife alınır.
             if urun.oturum_secimleri.exists():
                 if urun.aktif:
                     urun.aktif = False
@@ -1013,27 +934,34 @@ class UrunSponsorlukSerializer(serializers.ModelSerializer):
             else:
                 uow.delete(urun)
 
+    _TANIM_ALANLARI = ("name", "sponsor_adi", "start_at", "end_at", "is_active")
+    _HEDEFLER = ("target_pharmacies", "target_iller", "target_ilceler")
+
     @transaction.atomic
     def create(self, validated_data):
         from apps.core.uow import UnitOfWork
-        ayar_data = validated_data.pop("urun_sponsorluk")
-        urunler = validated_data.pop("sponsor_urunleri", [])
+        urunler = validated_data.pop("urunler", [])
+        hedefler = {k: validated_data.pop(k) for k in self._HEDEFLER if k in validated_data}
         with UnitOfWork(user=self.context["request"].user) as uow:
-            campaign = Campaign(kanal=Campaign.Kanal.URUN_KUTUSU, **validated_data)
-            uow.add(campaign)
-            self._ayari_kaydet(campaign, ayar_data, uow)
-            self._urunleri_kaydet(campaign, urunler, uow)
-        return Campaign.objects.get(pk=campaign.pk)
+            kampanya = UrunKutusuKampanyasi(**validated_data)
+            uow.add(kampanya)
+            for k, v in hedefler.items():
+                getattr(kampanya, k).set(v)
+            self._urunleri_kaydet(kampanya, urunler, uow)
+        return UrunKutusuKampanyasi.objects.get(pk=kampanya.pk)
 
     @transaction.atomic
     def update(self, instance, validated_data):
         from apps.core.uow import UnitOfWork
-        ayar_data = validated_data.pop("urun_sponsorluk", {})
-        urunler = validated_data.pop("sponsor_urunleri", None)
+        urunler = validated_data.pop("urunler", None)
+        hedefler = {k: validated_data.pop(k) for k in self._HEDEFLER if k in validated_data}
         with UnitOfWork(user=self.context["request"].user) as uow:
             for k, v in validated_data.items():
                 setattr(instance, k, v)
-            uow.update(instance)
-            self._ayari_kaydet(instance, ayar_data, uow, ayar=instance.urun_sponsorluk)
+            if validated_data:
+                # Takip sayaçları F() ile güncellendiği için yalnız tanım alanları yazılır.
+                uow.update(instance, update_fields=list(validated_data))
+            for k, v in hedefler.items():
+                getattr(instance, k).set(v)
             self._urunleri_kaydet(instance, urunler, uow)
-        return Campaign.objects.get(pk=instance.pk)
+        return UrunKutusuKampanyasi.objects.get(pk=instance.pk)

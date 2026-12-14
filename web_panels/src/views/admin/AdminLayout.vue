@@ -132,16 +132,19 @@ const adminNavGroups = [
     { to: '/admin/danisma',            icon: 'fa-comments', label: 'Danışma Kategorileri' },
     { to: '/admin/content-management', icon: 'fa-images',   label: 'İçerik Yönetimi' },
   ] },
-  { key: 'sponsorluk', title: 'Sponsorluk & Yayın', icon: 'fa-bullhorn', items: [
+  { key: 'sponsorluk', title: 'Kiosk Sponsorluk & Yayın', icon: 'fa-bullhorn', items: [
     { to: '/admin/dooh/control-center', icon: 'fa-gauge-high', label: 'Kontrol Merkezi' },
     { to: '/admin/kiosk-sponsorships',  icon: 'fa-display',    label: 'Kiosk Sponsorluk' },
     { to: '/admin/campaigns',           icon: 'fa-bullhorn',   label: 'Sponsorluk Tanımları' },
     { to: '/admin/regions', icon: 'fa-map-location-dot', label: 'Bölge Tanımları' },
     { to: '/admin/sponsorship-tariffs', icon: 'fa-tags', label: 'Sponsorluk Tarifeleri' },
     { to: '/admin/sponsor-payments', icon: 'fa-building-columns', label: 'Sponsor Tahsilatları' },
-    { to: '/admin/pharmacy-campaigns',  icon: 'fa-prescription-bottle-medical', label: 'Eczacı Ekran Sponsorluk' },
-    { to: '/admin/urun-sponsorluklari', icon: 'fa-box-open',   label: 'Ürün Kutucuğu Sponsorluk' },
     { to: '/admin/barkod-logolar',      icon: 'fa-barcode',    label: 'Barkod Logo Sponsorluk' },
+  ] },
+  // Eczane paneli sponsorlukları kiosk sponsorluğundan ayrıdır: tarife/gösterim sözü yok, yalnız takip.
+  { key: 'eczane-paneli', title: 'Eczane Paneli Sponsorluk', icon: 'fa-prescription-bottle-medical', items: [
+    { to: '/admin/pharmacy-campaigns',  icon: 'fa-tv',         label: 'Eczacı Ekran Sponsorluk' },
+    { to: '/admin/urun-sponsorluklari', icon: 'fa-box-open',   label: 'Ürün Kutucuğu Sponsorluk' },
   ] },
   { key: 'web-sitesi', title: 'Web Sitesi', icon: 'fa-globe', web: true },
   { key: 'iletisim', title: 'Destek & İletişim', icon: 'fa-headset', items: [

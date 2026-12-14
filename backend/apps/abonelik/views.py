@@ -10,6 +10,7 @@ import io
 import logging
 from decimal import Decimal
 
+from django.db import IntegrityError
 from django.db.models import Prefetch
 from django.utils import timezone
 from django.http import FileResponse
@@ -34,6 +35,7 @@ from .serializers import (
     FaturaPdfYukleSerializer,
     FaturaPlaniSerializer,
     FaturaDuzeltSerializer,
+    ManuelFaturaSerializer,
     FiyatTanimiSerializer,
     OdemeSerializer,
     OdemeYapSerializer,
@@ -93,11 +95,19 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
     serializer_class = SozlesmeSerializer
 
     def get_queryset(self):
+        manager = Sozlesme.objects
+        if self.action == "list" and self.request.query_params.get("silinen") in ("1", "tumu"):
+            manager = Sozlesme.tum_kayitlar
+        elif self.action in ("metin", "belge_olustur", "belge_veri_kontrol"):
+            # Arşiv belgeleri yalnız yöneticiye, salt okunur olarak açılır.
+            manager = Sozlesme.tum_kayitlar
         qs = (
-            Sozlesme.objects.select_related("eczane")
+            manager.select_related("eczane")
             .prefetch_related("cihaz_planlari")
             .all()
         )
+        if self.action == "list" and self.request.query_params.get("silinen") == "1":
+            qs = qs.filter(silinme_tarihi__isnull=False)
         eczane_id = self.request.query_params.get("eczane")
         if eczane_id:
             qs = qs.filter(eczane_id=eczane_id)
@@ -137,10 +147,36 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         from django.db import transaction
         with transaction.atomic():
             instance = get_object_or_404(self.get_queryset().select_for_update(), pk=kwargs["pk"])
-            if instance.eczaci_onay_tarihi:
-                return Response({"detail": "Onaylanmış sözleşme silinemez; iptal işlemini kullanın."}, status=400)
-            self.perform_destroy(instance)
+            instance.silinme_tarihi = timezone.now()
+            instance.silen = request.user
+            with UnitOfWork(user=request.user) as uow:
+                uow.update(instance, update_fields=["silinme_tarihi", "silen"])
+            # Geri alınırsa silinmeden önce gönderilmiş bir kod kullanılamasın.
+            from .models import SozlesmeSMSDogrulama
+            SozlesmeSMSDogrulama.objects.filter(sozlesme=instance, kullanildi__isnull=True).update(
+                son_gecerlilik=instance.silinme_tarihi)
         return Response(status=204)
+
+    @action(detail=True, methods=["post"], url_path="geri-al")
+    def geri_al(self, request, pk=None):
+        from django.db import transaction
+        with transaction.atomic():
+            instance = get_object_or_404(Sozlesme.tum_kayitlar.select_for_update(),
+                                         pk=pk, silinme_tarihi__isnull=False)
+            if instance.durum == Sozlesme.Durum.AKTIF:
+                conflict = services.cakisan_aktif_sozlesme(
+                    eczane_id=instance.eczane_id, tur=instance.tur,
+                    baslangic_tarihi=instance.baslangic_tarihi, sozlesme_tipi_ay=instance.sozlesme_tipi_ay,
+                    demo_gun=instance.demo_gun, oteleme_ay=instance.oteleme_ay,
+                    ek_ay_toplam=instance.ek_ay_toplam, ek_gun_toplam=instance.ek_gun_toplam)
+                if conflict:
+                    return Response({"detail": f"#{conflict.pk} numaralı sözleşmeyle tarihler çakışıyor."}, status=409)
+            instance.silinme_tarihi = instance.silen = None
+            instance.guncelleyen = request.user
+            instance.surum += 1
+            instance.guncellenme_tarihi = timezone.now()
+            instance.save(update_fields=["silinme_tarihi", "silen", "guncelleyen", "guncellenme_tarihi", "surum"])
+        return Response(self.get_serializer(instance).data)
 
     def _kaydet_cihaz_planlari(self, sozlesme, planlar):
         services.kaydet_cihaz_planlari(sozlesme, planlar, user=self.request.user)
@@ -322,8 +358,8 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
 
 # ── Admin: Fatura yönetimi ──────────────────────────────────────────────────
 
-def _faturalar():
-    return Fatura.objects.select_related("eczane").prefetch_related(
+def _faturalar(qs):
+    return qs.select_related("eczane").prefetch_related(
         "kalemler", "odemeler", "islemler__olusturan",
         Prefetch("pdfler", queryset=FaturaPdf.objects.filter(aktif=True)),
     )
@@ -346,14 +382,16 @@ def _fatura_pdf_response(pdf):
 
 
 class FaturaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    """SuperAdmin tüm faturaları görür; manuel tahsilat işaretleyebilir."""
+    """SuperAdmin fatura yönetimi ve manuel kesim."""
 
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsSuperAdmin]
     serializer_class = FaturaSerializer
 
     def get_queryset(self):
-        qs = _faturalar()
+        qs = _faturalar(Fatura.objects.all())
+        if self.action != "retrieve":
+            qs = qs.filter(silinme_tarihi__isnull=True)
         eczane_id = self.request.query_params.get("eczane")
         if eczane_id:
             qs = qs.filter(eczane_id=eczane_id)
@@ -370,12 +408,27 @@ class FaturaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
             qs = qs.filter(vade_tarihi__lte=tarih_bitis)
         return qs
 
+    def create(self, request):
+        from .manual_invoices import create_manual_invoice
+        body = ManuelFaturaSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        try:
+            invoice = create_manual_invoice(user=request.user, **body.validated_data)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except IntegrityError:
+            return Response({"detail": "Bu dönemin faturası zaten var. Listeyi yenileyin."},
+                            status=status.HTTP_409_CONFLICT)
+        return Response(self.get_serializer(invoice).data, status=status.HTTP_201_CREATED)
+
     @action(detail=True, methods=["get", "post"], url_path="orijinal-pdf",
             parser_classes=[parsers.MultiPartParser])
     def orijinal_pdf(self, request, pk=None):
         fatura = self.get_object()
         if request.method in ("GET", "HEAD"):
             return _fatura_pdf_response(fatura.orijinal_pdf)
+        if fatura.durum == Fatura.Durum.IPTAL:
+            return Response({"detail": "İptal edilmiş faturaya belge yüklenemez."}, status=400)
         if len(request.FILES.getlist("belge")) != 1:
             return Response({"detail": "Bir fatura PDF'si seçin."}, status=status.HTTP_400_BAD_REQUEST)
         body = FaturaPdfYukleSerializer(data=request.data)
@@ -438,6 +491,10 @@ class FaturaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
     @action(detail=True, methods=["post"], url_path="iptal")
     def iptal(self, request, pk=None):
         return self._duzelt(request, "IPTAL")
+
+    @action(detail=True, methods=["post"], url_path="sil")
+    def sil(self, request, pk=None):
+        return self._duzelt(request, "SIL")
 
     @action(detail=True, methods=["post"], url_path="yeniden-olustur")
     def yeniden_olustur(self, request, pk=None):
@@ -525,7 +582,7 @@ class FaturalarimView(APIView):
         eczane_id = getattr(request.user, "eczane_id", None)
         if not eczane_id:
             return Response([], status=status.HTTP_200_OK)
-        qs = _faturalar().filter(eczane_id=eczane_id)
+        qs = _faturalar(services.eczaci_faturalari(eczane_id))
         durum = request.query_params.get("durum")
         if durum:
             qs = qs.filter(durum=durum)
@@ -538,7 +595,7 @@ class FaturaPdfIndirView(APIView):
 
     def get(self, request, pk):
         pdf = FaturaPdf.objects.filter(
-            fatura_id=pk, fatura__eczane_id=request.user.eczane_id, aktif=True,
+            fatura_id=pk, fatura__in=services.eczaci_faturalari(request.user.eczane_id), aktif=True,
         ).first()
         return _fatura_pdf_response(pdf)
 
@@ -551,7 +608,7 @@ class FaturaOdeView(APIView):
 
     def post(self, request, pk):
         eczane_id = getattr(request.user, "eczane_id", None)
-        fatura = Fatura.objects.filter(pk=pk, eczane_id=eczane_id).first()
+        fatura = services.eczaci_faturalari(eczane_id).filter(pk=pk).first()
         if fatura is None:
             return Response({"detail": "Fatura bulunamadı."},
                             status=status.HTTP_404_NOT_FOUND)
@@ -574,7 +631,9 @@ class OdemelerimView(APIView):
         eczane_id = getattr(request.user, "eczane_id", None)
         if not eczane_id:
             return Response([], status=status.HTTP_200_OK)
-        qs = Odeme.objects.filter(fatura__eczane_id=eczane_id).select_related("fatura", "fatura__eczane")
+        qs = Odeme.objects.filter(fatura__in=services.eczaci_faturalari(eczane_id)).select_related(
+            "fatura", "fatura__eczane"
+        )
         return Response(OdemeSerializer(qs, many=True).data)
 
 
@@ -703,9 +762,9 @@ class SozlesmeIslakImzaIndir(APIView):
         from django.http import StreamingHttpResponse
         import mimetypes
 
-        qs = Sozlesme.objects.filter(pk=pk)
+        qs = Sozlesme.tum_kayitlar.filter(pk=pk)
         if request.user.rol == "pharmacist":
-            qs = qs.filter(eczane_id=request.user.eczane_id)
+            qs = qs.filter(eczane_id=request.user.eczane_id, silinme_tarihi__isnull=True)
         sozlesme = qs.first()
         if sozlesme is None:
             return Response({"detail": "Sözleşme bulunamadı."}, status=status.HTTP_404_NOT_FOUND)

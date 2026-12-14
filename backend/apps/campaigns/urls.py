@@ -24,7 +24,7 @@ from .views_v2 import (
     SponsorlukTarifesiViewSet,
 )
 
-from .views_urun import UrunKutusuOlayView, UrunKutusuOturumView, UrunSponsorlukViewSet
+from .views_urun import UrunKutusuKampanyasiViewSet, UrunKutusuOlayView, UrunKutusuOturumView
 
 # DOOH v2 router
 v2_router = DefaultRouter()
@@ -36,7 +36,7 @@ v2_router.register(r"katki-hakedisleri", KatkiHakedisViewSet, basename="katki-ha
 v2_router.register(r"creatives", CreativeViewSet, basename="dooh-creative")
 v2_router.register(r"idle-contents", IdleScreenContentViewSet, basename="dooh-idle-content")
 v2_router.register(r"pharmacy-campaigns", PharmacyCampaignViewSet, basename="pharmacy-campaign")
-v2_router.register(r"urun-sponsorluklari", UrunSponsorlukViewSet, basename="urun-sponsorluk")
+v2_router.register(r"urun-kutusu-kampanyalari", UrunKutusuKampanyasiViewSet, basename="urun-kutusu-kampanyasi")
 
 urlpatterns = [
     # Medya upload (creative icin)

@@ -546,7 +546,6 @@ class AdminDashboardView(APIView):
             son_goruldu__gte=now - timedelta(minutes=15)
         ).count()
         aktif_reklam_qs = Campaign.objects.filter(
-            kanal=Campaign.Kanal.KIOSK_EKRAN,
             status=Campaign.Status.ACTIVE,
             start_date__lte=now,
             end_date__gte=now,

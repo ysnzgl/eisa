@@ -80,7 +80,7 @@ describe('AdminLayout Web Sitesi menüsü', () => {
     expect(layoutSrc).toMatch(/if \(isEditor\.value\) \{\s*return \[\{ key: 'web-sitesi',[^\]]*sabit: true, items: websiteNavItems \}\];/);
   });
   it('superadmin menüsü mantıksal gruplara ayrılmış ve Web Sitesi altında yardım var', () => {
-    for (const baslik of ['Eczane & Kiosk', 'Kiosk İçeriği', 'Sponsorluk & Yayın', 'Destek & İletişim', 'Yönetim']) {
+    for (const baslik of ['Eczane & Kiosk', 'Kiosk İçeriği', 'Kiosk Sponsorluk & Yayın', 'Eczane Paneli Sponsorluk', 'Destek & İletişim', 'Yönetim']) {
       expect(layoutSrc).toContain(`title: '${baslik}'`);
     }
     expect(layoutSrc).toContain("'/admin/web-sitesi/yardim'");

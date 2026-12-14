@@ -70,3 +70,14 @@ def test_vergi_daireleri_ile_gore_filtrelenir(admin_client, vergi_dairesi):
     assert r.status_code == 200
     assert [row["id"] for row in r.json()] == [vergi_dairesi.pk]
     assert admin_client.get("/api/lookups/vergi-daireleri/", {"il": 999}).json() == []
+
+
+def test_gib_vergi_dairesi_listesi_idempotent_yuklenir():
+    from apps.lookups.models import Il, VergiDairesi
+    from apps.lookups.seed import seed_vergi_daireleri
+
+    Il.objects.create(id=38, ad="Kayseri")
+    ilk = seed_vergi_daireleri()
+    assert ilk["eklenen"] == 14 and ilk["atlanan"] == 846
+    assert VergiDairesi.objects.get(kod="038251").ad == "Mimar Sinan Vergi Dairesi Müdürlüğü"
+    assert seed_vergi_daireleri()["eklenen"] == 0

@@ -263,10 +263,7 @@ class CampaignViewSet(viewsets.ModelViewSet):
         qs = super().get_queryset().annotate(
             _assigned_kiosk_count=Count("kiosk_sponsorships", distinct=True)
         )
-        # Ürün kutucuğu sponsorlukları kendi ekranında yönetilir; tahsilat ekranı ?kanal=TUMU ister.
-        kanal = self.request.query_params.get("kanal") or Campaign.Kanal.KIOSK_EKRAN
-        if kanal != "TUMU":
-            qs = qs.filter(kanal=kanal)
+
         search = self.request.query_params.get("search")
         if search:
             qs = qs.filter(Q(name__icontains=search) | Q(advertiser_name__icontains=search))
@@ -1193,6 +1190,27 @@ class PharmacyCampaignViewSet(viewsets.ModelViewSet):
     permission_classes = [IsSuperAdmin]
     serializer_class = PharmacyCampaignSerializer
     queryset = PharmacyCampaign.objects.prefetch_related("target_pharmacies").order_by("-olusturulma_tarihi")
+
+    def list(self, request, *args, **kwargs):
+        from .services.panel_gosterim import gosterim_ozeti
+        ids = list(self.filter_queryset(self.get_queryset()).values_list("pk", flat=True))
+        self._gosterim_ozeti = gosterim_ozeti(ids)
+        return super().list(request, *args, **kwargs)
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if hasattr(self, "_gosterim_ozeti"):
+            context["gosterim_ozeti"] = self._gosterim_ozeti
+        return context
+
+    @action(detail=False, methods=["post"], permission_classes=[IsEczaci], url_path="gosterim")
+    def gosterim(self, request):
+        """Eczacı paneli gösterim bildirimi: ``{kayitlar: [{campaign, yer: SERIT|BEKLEME, sayi}]}``."""
+        from .services.panel_gosterim import gosterim_bildir
+        eczane = getattr(request.user, "eczane", None)
+        if eczane is None:
+            return Response({"detail": "Eczane bağlantısı gerekli."}, status=status.HTTP_403_FORBIDDEN)
+        return Response({"kaydedilen": gosterim_bildir(eczane=eczane, kayitlar=request.data.get("kayitlar"))})
 
     @action(detail=False, methods=["get"], permission_classes=[IsEczaci], url_path="feed")
     def feed(self, request):

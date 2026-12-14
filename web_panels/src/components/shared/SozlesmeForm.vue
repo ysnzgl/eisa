@@ -4,7 +4,7 @@ import EisaMultiLookup from './EisaMultiLookup.vue';
 import { listPhysicalDevices } from '../../services/inventory';
 import { http } from '../../services/api';
 import { getOdemeBilgileri } from '../../services/sirket';
-import { isSmsContract, devicePrices } from '../../services/contractForm';
+import { isSmsContract, devicePrices, defaultPaymentDate } from '../../services/contractForm';
 
 const props = defineProps({
   form: { type: Object, required: true },
@@ -24,6 +24,14 @@ const TEVKIFAT_SECENEKLER = [
 const isDemo = computed(() => props.form.tur === 'DEMO');
 const isV2 = computed(() => !props.form.sozlesme_surumu || isSmsContract(props.form.sozlesme_surumu));
 const defaultsError = ref('');
+const automaticDue = computed(() => defaultPaymentDate(props.form.baslangic_tarihi, props.form.oteleme_ay));
+watch([automaticDue, isDemo], ([due, demo], previous) => {
+  const f = props.form;
+  if (f.id || demo) return;
+  if (!f.ilk_fatura_odeme_tarihi || f.ilk_fatura_odeme_tarihi === previous?.[0]) {
+    f.ilk_fatura_odeme_tarihi = due || null;
+  }
+}, { immediate: true });
 const quote = ref(null);
 const quoteError = ref('');
 const quoting = ref(false);
@@ -387,12 +395,22 @@ function fmtTL(v) {
         <span class="eisa-field-label">{{ form.id ? 'Ödeme takviminin başlangıç vadesi' : 'İlk faturanın son ödeme tarihi' }}</span>
         <input v-model="form.ilk_fatura_odeme_tarihi" type="date" class="eisa-field" />
       </label>
-      <p class="eisa-form-note">Fatura son ödeme tarihinden 10 gün önce kesilir. Tarih boşsa ilk kesim, varsa öteleme bittikten sonra kullanımın başladığı gün yapılır.</p>
+      <p class="eisa-form-note">İlk vade, aktivasyon ve varsa öteleme süresinin bitiminden 10 gün sonradır. Farklı bir ödeme günü seçebilirsiniz.</p>
+      <button v-if="!form.id && automaticDue && automaticDue !== form.ilk_fatura_odeme_tarihi"
+              class="eisa-btn eisa-btn-ghost eisa-btn--sm" type="button" @click="form.ilk_fatura_odeme_tarihi = automaticDue">
+        Önerilen tarihe dön ({{ trDate(automaticDue) }})
+      </button>
       <p v-if="form.id" class="eisa-form-note">Yeni tarih yalnızca henüz faturalanmamış günlere uygulanır. Kesilmiş faturalar ve onaylı belgeler korunur.</p>
       <div aria-live="polite">
         <p v-if="quoting" class="eisa-form-note">Hesaplanıyor…</p>
         <p v-else-if="quoteError" class="eisa-error-banner">{{ quoteError }}</p>
         <template v-else-if="quote">
+          <p v-if="quote.planlanan_kesim && quote.planlanan_kesim < quote.kesim_tarihi" class="eisa-form-note">
+            İlk planlanan kesim {{ trDate(quote.planlanan_kesim) }}. Geçmiş dönemler bugün kesilir ve ödeme için 10 gün verilir.
+          </p>
+          <p v-if="quote.fatura_sayisi > 1" class="eisa-form-note">
+            Bugün {{ quote.fatura_sayisi }} kullanım faturası kesilecek. Toplam {{ fmtTL(quote.toplam_tutar) }}. İlk faturanın ayrıntıları aşağıda.
+          </p>
           <div class="sf-tutar-grid">
             <div class="sf-tutar-kalem"><span>Kesim</span><strong>{{ trDate(quote.kesim_tarihi) }}</strong></div>
             <div class="sf-tutar-kalem"><span>Son ödeme</span><strong>{{ trDate(quote.vade_tarihi) }}</strong></div>

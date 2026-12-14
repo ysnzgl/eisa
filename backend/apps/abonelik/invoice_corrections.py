@@ -23,6 +23,7 @@ def snapshot(fatura):
         "hizmet_bitis": str(fatura.hizmet_bitis) if fatura.hizmet_bitis else None,
         "vade_tarihi": str(fatura.vade_tarihi), "iptal_nedeni": fatura.iptal_nedeni,
         "aciklama": fatura.aciklama,
+        "silinme_tarihi": fatura.silinme_tarihi.isoformat() if fatura.silinme_tarihi else None,
         "odenme_tarihi": fatura.odenme_tarihi.isoformat() if fatura.odenme_tarihi else None,
         "kalemler": [dict(id=k.id, tip=k.tip, cihaz_plani=k.cihaz_plani_id,
                           taksit_no=k.taksit_no, tutar=str(k.tutar), aciklama=k.aciklama,
@@ -37,6 +38,8 @@ def snapshot(fatura):
 
 def preview(fatura):
     """Mevcut kalemlerin bedellerini günceller; dönem/taksit dağılımını korur."""
+    if fatura.silinme_tarihi or fatura.manuel:
+        raise ValueError("Silinmiş veya manuel faturalar otomatik olarak yeniden hesaplanamaz.")
     kalemler = list(fatura.kalemler.select_related("cihaz_plani"))
     # Eski tek kalemli faturalar da aynı düzeltme akışına girer.
     if not kalemler:
@@ -94,6 +97,9 @@ def preview(fatura):
     toplam = sum((Decimal(k["tutar"]) for k in sonuc), Decimal("0.00"))
     if toplam <= 0:
         raise ValueError("Yeni tutar sıfır veya negatif; faturayı iptal edin.")
+    if fatura.durum == Fatura.Durum.IPTAL:
+        from .manual_invoices import check_conflicts
+        check_conflicts(fatura, sonuc)
     odeme = fatura.odemeler.filter(geri_alinma_tarihi__isnull=True).aggregate(t=Sum("tutar"))["t"] or Decimal("0.00")
     engel = ""
     if odeme and odeme != toplam:
@@ -111,6 +117,8 @@ def preview(fatura):
 @transaction.atomic
 def correct(fatura_id, *, islem, neden, surum, user, onizleme_anahtari=""):
     fatura = Fatura.objects.select_for_update().get(pk=fatura_id)
+    if fatura.silinme_tarihi:
+        raise ValueError("Silinmiş faturada işlem yapılamaz.")
     if not isinstance(neden, str) or not neden.strip() or len(neden.strip()) > 500:
         raise ValueError("İşlem nedeni zorunludur (en fazla 500 karakter).")
     if fatura.surum != surum:
@@ -123,6 +131,10 @@ def correct(fatura_id, *, islem, neden, surum, user, onizleme_anahtari=""):
             fatura.durum = Fatura.Durum.IPTAL
             fatura.iptal_nedeni = neden.strip()
             fatura.iptal_tarihi = timezone.now()
+        elif islem == "SIL":
+            if fatura.durum != Fatura.Durum.IPTAL:
+                raise ValueError("Silmeden önce faturayı iptal edin.")
+            fatura.silinme_tarihi = timezone.now()
         elif islem == "ODEME_GERI_AL":
             odemeler = list(fatura.odemeler.filter(geri_alinma_tarihi__isnull=True))
             if not odemeler:
@@ -135,6 +147,9 @@ def correct(fatura_id, *, islem, neden, surum, user, onizleme_anahtari=""):
             if fatura.durum != Fatura.Durum.IPTAL:
                 fatura.durum = _unpaid_status(fatura)
         elif islem == "YENIDEN_OLUSTUR":
+            if fatura.sozlesme_id:
+                from .models import Sozlesme
+                Sozlesme.tum_kayitlar.select_for_update().get(pk=fatura.sozlesme_id)
             data = preview(fatura)
             if not onizleme_anahtari or data["onizleme_anahtari"] != onizleme_anahtari:
                 raise ValueError("Hesaplama değişmiş. Önizlemeyi yenileyip tekrar onaylayın.")
@@ -159,7 +174,7 @@ def correct(fatura_id, *, islem, neden, surum, user, onizleme_anahtari=""):
         else:
             raise ValueError("Geçersiz fatura işlemi.")
         uow.update(fatura, update_fields=["durum", "tutar", "matrah", "kdv_tutari", "tevkifat_tutari",
-                                         "odenme_tarihi", "iptal_nedeni", "iptal_tarihi", "aciklama"])
+                                         "odenme_tarihi", "iptal_nedeni", "iptal_tarihi", "silinme_tarihi", "aciklama"])
         uow.add(FaturaIslem(fatura=fatura, islem=islem, neden=neden.strip(), onceki=onceki, sonraki=snapshot(fatura)))
     return fatura
 

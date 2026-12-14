@@ -1,14 +1,16 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { get, post, patch, error } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), error: vi.fn() }));
-vi.mock('../../../services/api', () => ({ http: { get, post, patch } }));
+const { get, post, patch, remove, error } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), remove: vi.fn(), error: vi.fn() }));
+vi.mock('../../../services/api', () => ({ http: { get, post, patch, delete: remove } }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }));
 vi.mock('vue-sonner', () => ({ toast: { error, success: vi.fn() } }));
 
 import AbonelikYonetimi from '../AbonelikYonetimi.vue';
 import EisaLookup from '../../../components/shared/EisaLookup.vue';
 import SozlesmeForm from '../../../components/shared/SozlesmeForm.vue';
+import { reactive } from 'vue';
+import { useConfirm } from '../../../composables/useConfirm';
 
 const pharmacies = [
   { id: 7, ad: 'Merkez Eczanesi', il_adi: 'İstanbul', ilce_adi: 'Kadıköy' },
@@ -44,6 +46,54 @@ afterEach(() => {
 });
 
 describe('Yeni Sözleşme eczane seçimi', () => {
+  it('yeni eczanede ay sonunu ve ötelemeyi izler, el ile seçilen vadeyi korur', async () => {
+    const form = reactive({ tur: 'STANDART', sozlesme_tipi_ay: 24, baslangic_tarihi: '2024-01-31',
+      oteleme_ay: 1, cihaz_planlari: [], ilk_fatura_odeme_tarihi: null });
+    wrapper = mount(SozlesmeForm, { props: { form } });
+    const due = wrapper.get('.sf-billing input[type="date"]');
+    expect(due.element.value).toBe('2024-03-10');
+    form.oteleme_ay = 0;
+    await flushPromises();
+    expect(due.element.value).toBe('2024-02-10');
+    form.baslangic_tarihi = '2024-02-01';
+    await flushPromises();
+    expect(due.element.value).toBe('2024-02-11');
+    await due.setValue('2024-02-24');
+    form.baslangic_tarihi = '2024-02-02';
+    await flushPromises();
+    expect(due.element.value).toBe('2024-02-24');
+    await wrapper.get('.sf-billing button').trigger('click');
+    expect(due.element.value).toBe('2024-02-12');
+  });
+
+  it('silme ve geri alma sonrasında kaydı doğru listede gösterir', async () => {
+    let archived = false;
+    get.mockImplementation(url => Promise.resolve({ data: url === '/api/abonelik/sozlesmeler/' ? [{
+      id: 87, eczane_ad: 'Deneme 87', durum: 'AKTIF', tur: 'STANDART', cihaz_planlari: [],
+      silinme_tarihi: archived ? '2026-12-13T09:00:00Z' : null,
+    }] : [] }));
+    remove.mockImplementation(async () => { archived = true; });
+    post.mockImplementation(async () => { archived = false; });
+    mountPage();
+    await flushPromises();
+    await wrapper.get('[aria-label="Sözleşmeyi sil"]').trigger('click');
+    expect(archived).toBe(false);
+    useConfirm()._doConfirm();
+    await flushPromises();
+    expect(remove).toHaveBeenCalledWith('/api/abonelik/sozlesmeler/87/');
+    expect(wrapper.get('tbody').text()).not.toContain('Deneme 87');
+    await wrapper.get('input[aria-label="Silinenler"]').setValue(true);
+    expect(wrapper.get('tbody').text()).toContain('Silindi');
+    expect(wrapper.find('[aria-label="Düzenle"]').exists()).toBe(false);
+    await wrapper.get('[aria-label="Sözleşmeyi geri al"]').trigger('click');
+    useConfirm()._doConfirm();
+    await flushPromises();
+    expect(post).toHaveBeenCalledWith('/api/abonelik/sozlesmeler/87/geri-al/');
+    expect(wrapper.get('tbody').text()).toContain('Silinmiş sözleşme yok');
+    await wrapper.get('input[aria-label="Silinenler"]').setValue(false);
+    expect(wrapper.get('tbody').text()).toContain('Deneme 87');
+  });
+
   it('onaylı sözleşmede yalnızca ödeme takvimini değiştirir ve gün farkını gösterir', async () => {
     vi.useFakeTimers();
     const contract = { id: 12, eczane: 7, tur: 'STANDART', sozlesme_surumu: '2026-12-13-v2.1',

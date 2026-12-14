@@ -1,12 +1,12 @@
-"""Ürün Kutucuğu Sponsorluğu API'si.
+"""Ürün Kutucuğu Sponsorluğu API'si (eczane paneli sponsorluğu).
 
 Admin (JWT SuperAdmin):
-- ``v2/urun-sponsorluklari/`` CRUD, ``{id}/rapor/``, ``envanter/`` (tahmini kapasite)
+- ``v2/urun-kutusu-kampanyalari/`` CRUD, ``{id}/rapor/`` (takip raporu)
 Eczacı (JWT, yalnız kendi eczanesinin oturumu):
 - ``v2/urun-kutulari/oturumlar/{oturum_id}/``          POST → kutuları seçer/döndürür
 - ``v2/urun-kutulari/oturumlar/{oturum_id}/gosterim/`` POST {urun} → görünür gösterim
 - ``v2/urun-kutulari/oturumlar/{oturum_id}/tiklama/``  POST {urun} → tıklama
-Eczacı yanıtları sponsor firma, kampanya ve sayaç bilgisi içermez.
+Eczacı yanıtları sponsor, kampanya ve sayaç bilgisi içermez.
 """
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import uuid
 
 from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
-from django.utils.dateparse import parse_datetime
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -27,72 +26,37 @@ from apps.core.uow import UnitOfWork
 from apps.pharmacies.permissions import IsEczaci, IsSuperAdmin
 from core_api.cookie_jwt import JWTCookieAuthentication as JWTAuthentication
 
-from .models import Bolge, Campaign, OturumSponsorUrun, SponsorUrun, UrunSponsorluk
-from .serializers import UrunSponsorlukSerializer
+from .models import OturumSponsorUrun, SponsorUrun, UrunKutusuKampanyasi
+from .serializers import UrunKutusuKampanyasiSerializer
 from .services import urun_kutusu
 
 
-class UrunSponsorlukViewSet(viewsets.ModelViewSet):
-    serializer_class = UrunSponsorlukSerializer
+class UrunKutusuKampanyasiViewSet(viewsets.ModelViewSet):
+    serializer_class = UrunKutusuKampanyasiSerializer
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsSuperAdmin]
 
     def get_queryset(self):
-        qs = (
-            Campaign.objects.filter(kanal=Campaign.Kanal.URUN_KUTUSU)
-            .select_related("urun_sponsorluk")
-            .prefetch_related(
-                "urun_sponsorluk__hedef_iller", "urun_sponsorluk__hedef_ilceler__il",
-                "urun_sponsorluk__hedef_eczaneler",
-                Prefetch("sponsor_urunleri", queryset=SponsorUrun.objects.prefetch_related("etken_maddeler")),
-            )
+        qs = UrunKutusuKampanyasi.objects.prefetch_related(
+            "target_pharmacies", "target_iller", "target_ilceler__il",
+            Prefetch("urunler", queryset=SponsorUrun.objects.prefetch_related("etken_maddeler")),
         )
         search = self.request.query_params.get("search")
         if search:
-            qs = qs.filter(Q(name__icontains=search) | Q(advertiser_name__icontains=search))
-        status_q = self.request.query_params.get("status")
-        if status_q:
-            qs = qs.filter(status=status_q)
+            qs = qs.filter(Q(name__icontains=search) | Q(sponsor_adi__icontains=search))
         return qs.order_by("-olusturulma_tarihi")
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        if instance.tahsilatlar.exists() or instance.urun_kutusu_secimleri.exists():
-            raise ValidationError({"detail": "Gösterimi veya tahsilatı bulunan sponsorluk silinemez; duraklatılabilir."})
+        if instance.oturum_secimleri.exists():
+            raise ValidationError({"detail": "Gösterim kaydı olan kampanya silinemez; pasife alınabilir."})
         with UnitOfWork(user=request.user) as uow:
             uow.delete(instance)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["get"])
     def rapor(self, request, pk=None):
-        return Response(urun_kutusu.kampanya_raporu(self.get_object().urun_sponsorluk))
-
-    @action(detail=False, methods=["post"])
-    def envanter(self, request):
-        data = request.data
-        start = parse_datetime(str(data.get("start_date") or ""))
-        end = parse_datetime(str(data.get("end_date") or ""))
-        if not start or not end or start >= end:
-            raise ValidationError({"detail": "Geçerli başlangıç ve bitiş tarihi gerekli."})
-        tip = data.get("hedef_tipi") or UrunSponsorluk.HedefTipi.TUMU
-        if tip not in UrunSponsorluk.HedefTipi.values:
-            raise ValidationError({"hedef_tipi": "Geçersiz hedefleme."})
-        bolge = Bolge.objects.prefetch_related("kapsamlar").filter(pk=data.get("bolge")).first() \
-            if data.get("bolge") else None
-
-        def ids(key):
-            try:
-                return [int(x) for x in data.get(key) or []]
-            except (TypeError, ValueError):
-                raise ValidationError({key: "Geçersiz kimlik listesi."})
-
-        eczaneler = urun_kutusu.hedef_eczane_idleri(
-            hedef_tipi=tip, bolge=bolge, il_ids=ids("hedef_iller"),
-            ilce_ids=ids("hedef_ilceler"), eczane_ids=ids("hedef_eczaneler"),
-        )
-        return Response(urun_kutusu.envanter_tahmini(
-            eczane_ids=eczaneler, start=start, end=end, haric_campaign_id=data.get("haric") or None,
-        ))
+        return Response(urun_kutusu.kampanya_raporu(self.get_object()))
 
 
 def _eczaci_oturumu(request, oturum_id) -> OturumLogu:

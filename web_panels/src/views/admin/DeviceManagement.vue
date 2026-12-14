@@ -26,7 +26,7 @@ import {
 import { toast } from 'vue-sonner';
 import { contractDetails, CURRENT_CONTRACT_VERSION } from '../../services/contractForm';
 import { useRouter, useRoute } from 'vue-router';
-import { getIller, getIlceler } from '../../services/lookups';
+import { getIller, getIlceler, getVergiDaireleri } from '../../services/lookups';
 import EisaDeleteConfirm from '../../components/shared/EisaDeleteConfirm.vue';
 import EisaLookup from '../../components/shared/EisaLookup.vue';
 import SozlesmeForm from '../../components/shared/SozlesmeForm.vue';
@@ -50,6 +50,16 @@ async function loadIlceler(ilId) {
   finally { ilcelerYukleniyor.value = false; }
 }
 
+const vergiDaireleri = ref([]);
+const vergiDaireleriYukleniyor = ref(false);
+
+async function loadVergiDaireleri(ilId) {
+  if (!ilId) { vergiDaireleri.value = []; return; }
+  vergiDaireleriYukleniyor.value = true;
+  try   { vergiDaireleri.value = (await getVergiDaireleri(ilId)).map((vd) => ({ id: vd.id, label: vd.ad })); }
+  finally { vergiDaireleriYukleniyor.value = false; }
+}
+
 // ─── Veri ────────────────────────────────────────────────────────────────────
 const pharmacies    = ref([]);
 const kiosks        = ref([]);
@@ -58,6 +68,7 @@ const loadingPharm  = ref(true);
 const loadingKiosk  = ref(true);
 const loadingProvisioning = ref(true);
 const pharmacySearch = ref('');
+const pharmacyStatus = ref('active');
 
 // ─── Eczane Modal ─────────────────────────────────────────────────────────────
 const modalOpen    = ref(false);
@@ -65,8 +76,8 @@ const modalMode    = ref('add');        // 'add' | 'edit'
 const modalTarget  = ref(null);
 
 const EMPTY_FORM = () => ({
-  name: '', il: '', ilce: '', adres: '', owner: '',
-  vergiNo: '', telefon: '', eczaneKodu: '', isActive: true,
+  name: '', il: '', ilce: '', adres: '', owner: '', tcNo: '',
+  vergiDairesi: null, vergiNo: '', telefon: '', eposta: '', eczaneKodu: '', isActive: true,
 });
 const form      = ref(EMPTY_FORM());
 const formError = ref('');
@@ -76,7 +87,7 @@ const saving    = ref(false);
 const EMPTY_CONTRACT = () => ({
   ...contractDetails(), sozlesme_surumu: CURRENT_CONTRACT_VERSION,
   tur: 'STANDART', sozlesme_tipi_ay: 24, demo_gun: 30,
-  baslangic_tarihi: new Date().toISOString().slice(0, 10),
+  baslangic_tarihi: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }),
   oteleme_ay: 0, aylik_kullanim_bedeli: '3900.00', durum: 'AKTIF', notlar: '',
   kdv_orani: 0, cihaz_kdv_orani: 0, iptal_ceza_orani: '2.00',
 });
@@ -136,7 +147,9 @@ function openSozlesmeler(ph) {
 // İl değişince ilçeleri yeniden yükle
 watch(() => form.value.il, (ilId) => {
   form.value.ilce = '';
+  form.value.vergiDairesi = null;
   loadIlceler(ilId);
+  loadVergiDaireleri(ilId);
 });
 
 // ─── Kiosk Ekleme Modal ───────────────────────────────────────────────────────
@@ -301,15 +314,25 @@ const deleteTarget      = ref(null);
 const deleting          = ref(false);
 
 // ─── Computed ─────────────────────────────────────────────────────────────────
+function matchesPharmacyStatus(pharmacy) {
+  const daysLeft = pharmacy.aktifSozlesme?.kalan_gun;
+  switch (pharmacyStatus.value) {
+    case 'active': return pharmacy.isActive && daysLeft != null && daysLeft >= 0;
+    case 'inactive': return !pharmacy.isActive;
+    case 'no-contract': return !pharmacy.aktifSozlesme;
+    case 'expired': return daysLeft < 0;
+    case 'all': return true;
+  }
+}
+
 const filteredPharmacies = computed(() => {
   const q = pharmacySearch.value.trim().toLowerCase();
-  if (!q) return pharmacies.value;
-  return pharmacies.value.filter((p) =>
-    p.name.toLowerCase().includes(q)      ||
-    p.ilAdi.toLowerCase().includes(q)     ||
-    p.ilceAdi.toLowerCase().includes(q)   ||
+  return pharmacies.value.filter((p) => matchesPharmacyStatus(p) && (
+    !q || p.name.toLowerCase().includes(q) ||
+    p.ilAdi.toLowerCase().includes(q) ||
+    p.ilceAdi.toLowerCase().includes(q) ||
     p.owner.toLowerCase().includes(q)
-  );
+  ));
 });
 
 const onlineKiosks  = computed(() => kiosks.value.filter(isOnline));
@@ -431,6 +454,7 @@ async function openAdd() {
   modalMode.value   = 'add';
   modalTarget.value = null;
   ilceler.value     = [];
+  vergiDaireleri.value = [];
   modalOpen.value   = true;
 }
 
@@ -441,8 +465,11 @@ async function openEdit(pharmacy) {
     ilce:       pharmacy.ilce,
     adres:      pharmacy.adres,
     owner:      pharmacy.owner,
+    tcNo:       pharmacy.tcNo,
+    vergiDairesi: pharmacy.vergiDairesi,
     vergiNo:    pharmacy.vergiNo,
     telefon:    pharmacy.telefon,
+    eposta:     pharmacy.eposta,
     eczaneKodu: pharmacy.eczaneKodu,
     isActive:   pharmacy.isActive,
   };
@@ -450,18 +477,47 @@ async function openEdit(pharmacy) {
   modalMode.value   = 'edit';
   modalTarget.value = pharmacy;
   loadIlceler(pharmacy.il);
+  loadVergiDaireleri(pharmacy.il);
   modalOpen.value   = true;
-  // watch fires on il change and resets ilce; restore it on next tick
+  // watch fires on il change and resets ilce / vergi dairesi; restore them on next tick
   await nextTick();
   form.value.ilce = pharmacy.ilce;
+  form.value.vergiDairesi = pharmacy.vergiDairesi;
 }
 
 function closeModal() { modalOpen.value = false; }
 
+const PHARMACY_REQUIRED = [
+  ['name', 'Eczane adı'], ['il', 'İl'], ['ilce', 'İlçe'], ['adres', 'Adres'],
+  ['owner', 'Eczacı'], ['tcNo', 'T.C. kimlik no'], ['vergiDairesi', 'Vergi dairesi'],
+  ['vergiNo', 'Vergi no'], ['telefon', 'Telefon'], ['eposta', 'E-posta'],
+];
+
+function validatePharmacyForm(f) {
+  const missing = PHARMACY_REQUIRED
+    .filter(([key]) => !String(f[key] ?? '').trim())
+    .map(([, label]) => label);
+  if (missing.length) return `Zorunlu alanlar boş: ${missing.join(', ')}.`;
+  if (!/^[1-9]\d{10}$/.test(f.tcNo.replace(/\s/g, ''))) return 'T.C. kimlik numarası 11 haneli olmalıdır.';
+  if (!/^\d{10}$/.test(f.vergiNo.replace(/\s/g, ''))) return 'Vergi numarası 10 haneli olmalıdır.';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.eposta.trim())) return 'Geçerli bir e-posta adresi girin.';
+  return '';
+}
+
+// Backend alan hatalarından ({ tc_no: ['…'] }) ilk mesajı döndürür.
+function firstApiError(data) {
+  if (!data || typeof data !== 'object') return '';
+  if (data.detail) return data.detail;
+  const first = Object.values(data)[0];
+  if (typeof first === 'string') return first;
+  if (Array.isArray(first)) return typeof first[0] === 'string' ? first[0] : firstApiError(first[0]);
+  return firstApiError(first);
+}
+
 async function saveForm() {
-  const { name, il, ilce, owner } = form.value;
-  if (!name.trim() || !il || !ilce || !owner.trim()) {
-    formError.value = 'Eczane adı, il, ilçe ve eczacı zorunludur.';
+  const validationError = validatePharmacyForm(form.value);
+  if (validationError) {
+    formError.value = validationError;
     return;
   }
   saving.value    = true;
@@ -480,8 +536,7 @@ async function saveForm() {
     await loadPharmacies();
     closeModal();
   } catch (e) {
-    formError.value = e?.response?.data?.detail
-      || e?.response?.data?.sozlesme
+    formError.value = firstApiError(e?.response?.data)
       || 'İşlem sırasında hata oluştu.';
   } finally {
     saving.value = false;
@@ -831,6 +886,7 @@ function formatProvisioningDate(iso) {
 }
 
 function refreshAllDeviceViews() {
+  loadPharmacies();
   refreshDeviceData();
 }
 
@@ -980,6 +1036,13 @@ async function copyAppKey() {
           </p>
         </div>
         <div class="eisa-header-actions">
+          <select v-model="pharmacyStatus" class="eisa-field eisa-filter" aria-label="Eczane durumu">
+            <option value="active">Aktif ve sözleşmeli</option>
+            <option value="inactive">Pasif</option>
+            <option value="no-contract">Sözleşmesiz</option>
+            <option value="expired">Sözleşmesi bitenler</option>
+            <option value="all">Tüm eczaneler</option>
+          </select>
           <div class="eisa-search-wrap" style="min-width:200px;">
             <i class="fa-solid fa-magnifying-glass eisa-search-icon"></i>
             <input
@@ -1027,7 +1090,10 @@ async function copyAppKey() {
                 </td>
               </tr>
               <tr v-else v-for="ph in filteredPharmacies" :key="ph.id">
-                <td style="font-weight:600;">{{ ph.name }}</td>
+                <td style="font-weight:600;">
+                  {{ ph.name }}
+                  <span v-if="!ph.isActive" class="eisa-pill eisa-pill-muted">Pasif</span>
+                </td>
                 <td class="cell-muted">{{ ph.ilAdi }}</td>
                 <td class="cell-muted">{{ ph.ilceAdi }}</td>
                 <td class="cell-muted">{{ ph.owner }}</td>
@@ -1381,7 +1447,7 @@ async function copyAppKey() {
 
                 <!-- Adres -->
                 <div class="eisa-form-row eisa-form-row-full">
-                  <label for="ph-adres" class="eisa-field-label">Adres</label>
+                  <label for="ph-adres" class="eisa-field-label">Adres <span style="color:#EF4444;">*</span></label>
                   <textarea
                     id="ph-adres"
                     name="adres"
@@ -1399,16 +1465,39 @@ async function copyAppKey() {
                   <input id="ph-owner" name="owner" v-model="form.owner" type="text" placeholder="Ad Soyad" class="eisa-field" />
                 </div>
 
-                <!-- Vergi Dairesi / No -->
+                <!-- T.C. Kimlik No -->
                 <div class="eisa-form-row">
-                  <label for="ph-vergino" class="eisa-field-label">Vergi Dairesi / No</label>
-                  <input id="ph-vergino" name="vergiNo" v-model="form.vergiNo" type="text" placeholder="Örn: Kayseri VD / 1234567890" class="eisa-field" />
+                  <label for="ph-tcno" class="eisa-field-label">T.C. Kimlik No <span style="color:#EF4444;">*</span></label>
+                  <input id="ph-tcno" name="tcNo" v-model.trim="form.tcNo" type="text" inputmode="numeric" maxlength="11" placeholder="11 haneli" class="eisa-field" />
+                </div>
+
+                <!-- Vergi Dairesi -->
+                <div class="eisa-form-row">
+                  <label class="eisa-field-label">Vergi Dairesi <span style="color:#EF4444;">*</span></label>
+                  <EisaLookup
+                    v-model="form.vergiDairesi"
+                    :options="vergiDaireleri"
+                    :loading="vergiDaireleriYukleniyor"
+                    :placeholder="form.il ? 'Vergi dairesi ara…' : 'Önce il seçin'"
+                  />
+                </div>
+
+                <!-- Vergi No -->
+                <div class="eisa-form-row">
+                  <label for="ph-vergino" class="eisa-field-label">Vergi No <span style="color:#EF4444;">*</span></label>
+                  <input id="ph-vergino" name="vergiNo" v-model.trim="form.vergiNo" type="text" inputmode="numeric" maxlength="10" placeholder="10 haneli" class="eisa-field" />
                 </div>
 
                 <!-- Telefon -->
                 <div class="eisa-form-row">
-                  <label for="ph-telefon" class="eisa-field-label">Telefon</label>
+                  <label for="ph-telefon" class="eisa-field-label">Telefon <span style="color:#EF4444;">*</span></label>
                   <input id="ph-telefon" name="telefon" v-model="form.telefon" type="tel" placeholder="05xx xxx xx xx" class="eisa-field" />
+                </div>
+
+                <!-- E-posta -->
+                <div class="eisa-form-row">
+                  <label for="ph-eposta" class="eisa-field-label">E-posta <span style="color:#EF4444;">*</span></label>
+                  <input id="ph-eposta" name="eposta" v-model.trim="form.eposta" type="email" placeholder="eczane@ornek.com" class="eisa-field" />
                 </div>
 
                 <!-- Eczane Kodu -->

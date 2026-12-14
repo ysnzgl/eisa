@@ -133,9 +133,54 @@ def test_sms_approval_records_evidence_and_freezes_both_documents(v2, pharmacist
         assert ('CİHAZ TESLİM' in response.data['html']) == (kind == 'EK2')
     assert admin_client.patch(f'/api/abonelik/sozlesmeler/{v2.pk}/', {'aylik_kullanim_bedeli': '1'}, format='json').status_code == 400
     assert admin_client.put(f'/api/abonelik/sozlesmeler/{v2.pk}/cihaz-planlari/', [], format='json').status_code == 400
-    assert admin_client.delete(f'/api/abonelik/sozlesmeler/{v2.pk}/').status_code == 400
     # Başarılı isteğin ağ nedeniyle tekrarı kanıtı veya kodu değiştirmez.
     assert client.post(f'/api/abonelik/sozlesmelerim/{v2.pk}/onayla/', _payload(v2, kod=code), format='json').status_code == 200
+    url = f'/api/abonelik/sozlesmeler/{v2.pk}/'
+    assert admin_client.delete(url).status_code == 204
+    archived = Sozlesme.tum_kayitlar.get(pk=v2.pk)
+    assert archived.silinme_tarihi and archived.silen_id
+    assert archived.onay_kaniti == v2.onay_kaniti
+    assert (bytes(archived.ek1_docx_snapshot), bytes(archived.ek2_docx_snapshot)) == approved_bytes
+    assert admin_client.get(url + 'metin/').status_code == 200
+    assert client.get(f'/api/abonelik/sozlesmelerim/{v2.pk}/metin/').status_code == 404
+    assert admin_client.post(url + 'geri-al/').status_code == 200
+    assert client.get(f'/api/abonelik/sozlesmelerim/{v2.pk}/metin/').status_code == 200
+
+
+def test_deleted_contract_excluded_from_pharmacy_billing_and_updates(v2, pharmacist, admin_client, sms):
+    _, client = pharmacist
+    code = _send(v2, client, sms)
+    url = f'/api/abonelik/sozlesmeler/{v2.pk}/'
+    previous = list(v2.faturalar.values_list('pk', 'tutar', 'durum'))
+    assert previous
+    assert client.delete(url).status_code == 403
+    assert admin_client.delete(url).status_code == 204
+    assert not Sozlesme.objects.filter(pk=v2.pk).exists()
+    assert not v2.eczane.sozlesmeler.filter(pk=v2.pk).exists()
+    assert services.eczane_aktif_sozlesme(v2.eczane_id) is None
+    assert client.get('/api/abonelik/hesabim/').data['sozlesme'] is None
+    assert admin_client.patch(url + '?silinen=1', {'notlar': 'test'}, format='json').status_code == 404
+    assert services.faturala_ayri(sozlesme_id=v2.pk, bugun=v2.kullanim_bedeli_baslangic) == 0
+    assert list(v2.faturalar.values_list('pk', 'tutar', 'durum')) == previous
+    for filter_query, expected in [('', False), ('?silinen=1', True), ('?silinen=tumu', True)]:
+        rows = admin_client.get('/api/abonelik/sozlesmeler/' + filter_query).json()
+        rows = rows if isinstance(rows, list) else rows['results']
+        assert any(row['id'] == v2.pk for row in rows) == expected
+    assert client.post(url + 'geri-al/').status_code == 403
+    assert admin_client.post(url + 'geri-al/').status_code == 200
+    assert client.post(f'/api/abonelik/sozlesmelerim/{v2.pk}/onayla/', _payload(v2, kod=code), format='json').status_code == 400
+
+
+def test_restoring_contract_cannot_overlap_replacement(v2, admin_client):
+    url = f'/api/abonelik/sozlesmeler/{v2.pk}/'
+    assert admin_client.delete(url).status_code == 204
+    result = admin_client.post('/api/abonelik/sozlesmeler/', {
+        'eczane': v2.eczane_id, 'baslangic_tarihi': str(v2.baslangic_tarihi),
+        'sozlesme_tipi_ay': 24, 'oteleme_ay': 2,
+    }, format='json')
+    assert result.status_code == 201, result.data
+    assert admin_client.post(url + 'geri-al/').status_code == 409
+    assert Sozlesme.objects.get(eczane=v2.eczane).pk == result.data['id']
 
 
 def test_sms_ack_code_expiry_attempts_and_document_changes(v2, pharmacist, sms, admin_client):

@@ -1,15 +1,15 @@
 <script setup>
 /**
- * Ürün Kutucuğu Sponsorluk — eczacı QR detayındaki 5 "Sponsorlu" ürün kutusunun
- * tanım ve satış ekranı. Satış birimi gösterim paketidir (1.000 gösterim başı
- * tarife); paket tarih aralığına eşit yayılır, eczane katkı payına girmez.
+ * Ürün Kutucuğu Sponsorluk — eczane paneli sponsorluğu.
  *
- * Modal adımları:
- *   1) Bilgiler  : sponsor, tarife, gösterim paketi, tarih, canlı tutar
- *   2) Ürünler   : 3:4 görsel (≥360×480, ≤500 KB), ürün adı, etken maddeler
- *   3) Hedefleme : tüm / bölge / il-ilçe / seçili eczaneler + tahmini envanter
- *   4) Özet      : eczacının göreceği 5'li şerit önizlemesi
- * Rapor penceresi: teslimat özeti, günlük gösterim, ürün ve eczane kırılımı, Excel.
+ * Eczacının QR detayındaki 5 "Sponsorlu" ürün kutusunu tanımlar. Eczacı Ekran
+ * Sponsorluk ile aynı mantık: tarih, aktiflik ve eczane/il/ilçe hedefi. Kiosk
+ * sponsorluğundan ayrıdır; tarife, paket ve gösterim sözü yoktur — yalnız kaç kez
+ * gösterildiği ve tıklandığı takip edilir.
+ *
+ * Modal adımları: 1) Bilgiler 2) Ürünler (3:4 görsel, etken madde) 3) Hedefleme
+ * 4) Özet (eczacının göreceği şerit). Rapor: takip özeti, günlük gösterim, ürün ve
+ * eczane kırılımı, Excel.
  *
  * Route: /admin/urun-sponsorluklari (SuperAdmin)
  */
@@ -17,11 +17,11 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import * as XLSX from 'xlsx';
 import { http, humanError } from '../../services/api';
-import { listSponsorshipRegions, listSponsorshipTariffs, uploadMedia } from '../../services/dooh';
+import { uploadMedia } from '../../services/dooh';
 import { getIlceler, getIller } from '../../services/lookups';
 import {
-  createUrunSponsorlugu, deleteUrunSponsorlugu, getUrunKutusuEnvanteri, getUrunSponsorlukRaporu,
-  listUrunSponsorluklari, updateUrunSponsorlugu,
+  createUrunKutusuKampanyasi, deleteUrunKutusuKampanyasi, getUrunKutusuRaporu,
+  listUrunKutusuKampanyalari, updateUrunKutusuKampanyasi,
 } from '../../services/urunSponsorluk';
 import EisaMultiLookup from '../../components/shared/EisaMultiLookup.vue';
 import DateRangePicker from '../../components/shared/DateRangePicker.vue';
@@ -30,20 +30,14 @@ import { useConfirm } from '../../composables/useConfirm.js';
 const { confirm } = useConfirm();
 
 const DURUMLAR = {
-  ACTIVE:    { label: 'Aktif',        cls: 'eisa-pill-success' },
-  SCHEDULED: { label: 'Planlı',       cls: 'eisa-pill-info' },
-  PAUSED:    { label: 'Duraklatıldı', cls: 'eisa-pill-warning' },
-  COMPLETED: { label: 'Tamamlandı',   cls: 'eisa-pill-muted' },
+  YAYINDA: { label: 'Yayında',      cls: 'eisa-pill-success' },
+  PLANLI:  { label: 'Planlı',       cls: 'eisa-pill-info' },
+  BITTI:   { label: 'Süresi doldu', cls: 'eisa-pill-muted' },
+  PASIF:   { label: 'Pasif',        cls: 'eisa-pill-warning' },
 };
 const FILTRELER = [
-  { value: 'ALL', label: 'Tümü' }, { value: 'ACTIVE', label: 'Aktif' }, { value: 'SCHEDULED', label: 'Planlı' },
-  { value: 'PAUSED', label: 'Duraklatıldı' }, { value: 'COMPLETED', label: 'Tamamlandı' },
-];
-const HEDEF_TIPLERI = [
-  { value: 'TUMU', label: 'Tüm eczaneler', icon: 'fa-globe', hint: 'Sistemdeki tüm aktif eczaneler' },
-  { value: 'BOLGE', label: 'Bölge', icon: 'fa-map-location-dot', hint: 'Bölge Tanımları’ndaki il/ilçe kapsamı' },
-  { value: 'IL_ILCE', label: 'İl / ilçe', icon: 'fa-map', hint: 'Seçilen illerin tamamı ve seçilen ilçeler' },
-  { value: 'ECZANE', label: 'Seçili eczaneler', icon: 'fa-prescription-bottle-medical', hint: 'Tek tek seçilen eczaneler' },
+  { value: 'ALL', label: 'Tümü' }, { value: 'YAYINDA', label: 'Yayında' }, { value: 'PLANLI', label: 'Planlı' },
+  { value: 'PASIF', label: 'Pasif' }, { value: 'BITTI', label: 'Süresi doldu' },
 ];
 const ADIMLAR = ['Bilgiler', 'Ürünler', 'Hedefleme', 'Özet'];
 const ADIM_IKONLARI = ['fa-circle-info', 'fa-box-open', 'fa-bullseye', 'fa-eye'];
@@ -52,29 +46,31 @@ const MAX_URUN = 10;
 const GORSEL = { minW: 360, minH: 480, maxBytes: 500 * 1024, tipler: ['image/png', 'image/jpeg', 'image/webp'] };
 
 const sayi = (v) => Number(v || 0).toLocaleString('tr-TR');
-const para = (v) => `${Number(v || 0).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;
 const yuzde = (v) => `%${(Number(v || 0) * 100).toLocaleString('tr-TR', { maximumFractionDigits: 1 })}`;
 function tarih(v) {
   if (!v) return '—';
   const d = new Date(v);
   return isNaN(d) ? String(v).slice(0, 10) : d.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', year: 'numeric' });
 }
-const durum = (c) => DURUMLAR[c.effective_state] || DURUMLAR[c.status] || { label: c.status, cls: 'eisa-pill-muted' };
+function durumKodu(c) {
+  if (!c.is_active) return 'PASIF';
+  const simdi = Date.now();
+  if (new Date(c.start_at).getTime() > simdi) return 'PLANLI';
+  if (new Date(c.end_at).getTime() < simdi) return 'BITTI';
+  return 'YAYINDA';
+}
+const durum = (c) => DURUMLAR[durumKodu(c)];
 const ilkGorsel = (c) => (c.urunler || []).find((u) => u.aktif)?.gorsel_url || (c.urunler || [])[0]?.gorsel_url || '';
-
-/** Teslimat durumu: hız < 0,9 → geride (yeterli beklenen gösterim oluştuktan sonra). */
-function teslimat(c) {
-  const s = c.sayac || {};
-  if (s.hedef_gosterim && s.gosterim >= s.hedef_gosterim) return { label: 'Tamamlandı', cls: 'us-bar--done' };
-  if (c.effective_state === 'SCHEDULED') return { label: 'Başlamadı', cls: 'us-bar--idle' };
-  if (s.beklenen_gosterim >= 50 && s.teslimat_hizi < 0.9) return { label: 'Geride', cls: 'us-bar--behind' };
-  return { label: 'Planda', cls: 'us-bar--ok' };
+function hedeflemeMetni(c) {
+  return [
+    c.target_pharmacies?.length && `${c.target_pharmacies.length} eczane`,
+    c.target_iller?.length && `${c.target_iller.length} il`,
+    c.target_ilceler?.length && `${c.target_ilceler.length} ilçe`,
+  ].filter(Boolean).join(' · ') || '—';
 }
 
 // ─── Liste ────────────────────────────────────────────────────────────────────
 const kayitlar = ref([]);
-const tarifeler = ref([]);
-const bolgeler = ref([]);
 const loading = ref(false);
 const arama = ref('');
 const filtre = ref('ALL');
@@ -82,42 +78,28 @@ const filtre = ref('ALL');
 async function yenile() {
   loading.value = true;
   try {
-    const { data } = await listUrunSponsorluklari();
+    const { data } = await listUrunKutusuKampanyalari();
     kayitlar.value = Array.isArray(data) ? data : (data?.results ?? []);
   } catch { /* global toast */ } finally { loading.value = false; }
-}
-
-async function tanimlariYukle() {
-  try {
-    const [t, b] = await Promise.all([listSponsorshipTariffs({ aktif: 1 }), listSponsorshipRegions()]);
-    const rows = (r) => (Array.isArray(r.data) ? r.data : (r.data?.results ?? []));
-    tarifeler.value = rows(t).filter((x) => x.tur === 'URUN_KUTUSU');
-    bolgeler.value = rows(b).filter((x) => x.aktif !== false);
-  } catch { /* global toast */ }
 }
 
 const filtrelenmis = computed(() => {
   const q = arama.value.trim().toLocaleLowerCase('tr');
   return kayitlar.value.filter((c) => {
-    if (filtre.value !== 'ALL' && (c.effective_state || c.status) !== filtre.value) return false;
-    return !q || `${c.name} ${c.advertiser_name || ''} ${(c.urunler || []).map((u) => u.ad).join(' ')}`
+    if (filtre.value !== 'ALL' && durumKodu(c) !== filtre.value) return false;
+    return !q || `${c.name} ${c.sponsor_adi || ''} ${(c.urunler || []).map((u) => u.ad).join(' ')}`
       .toLocaleLowerCase('tr').includes(q);
   });
 });
 
-const ozet = computed(() => ({
-  aktif: kayitlar.value.filter((c) => c.effective_state === 'ACTIVE').length,
-  gosterim: kayitlar.value.reduce((t, c) => t + (c.sayac?.gosterim || 0) + (c.sayac?.bonus_gosterim || 0), 0),
-  geride: kayitlar.value.filter((c) => c.effective_state === 'ACTIVE' && teslimat(c).label === 'Geride').length,
-  tamamlanan: kayitlar.value.filter((c) => teslimat(c).label === 'Tamamlandı').length,
-}));
-
-function hedeflemeMetni(c) {
-  if (c.hedef_tipi === 'BOLGE') return bolgeler.value.find((b) => b.id === c.bolge)?.ad || 'Bölge';
-  if (c.hedef_tipi === 'IL_ILCE') return [c.hedef_iller?.length && `${c.hedef_iller.length} il`, c.hedef_ilceler?.length && `${c.hedef_ilceler.length} ilçe`].filter(Boolean).join(' · ');
-  if (c.hedef_tipi === 'ECZANE') return `${c.hedef_eczaneler?.length || 0} eczane`;
-  return 'Tüm eczaneler';
-}
+const ozet = computed(() => {
+  const gosterim = kayitlar.value.reduce((t, c) => t + (c.sayac?.gosterim || 0), 0);
+  const tiklama = kayitlar.value.reduce((t, c) => t + (c.sayac?.tiklama || 0), 0);
+  return {
+    yayinda: kayitlar.value.filter((c) => durumKodu(c) === 'YAYINDA').length,
+    gosterim, tiklama, oran: gosterim ? tiklama / gosterim : 0,
+  };
+});
 
 // ─── Lookup listeleri (hedefleme + etken madde) ───────────────────────────────
 const iller = ref([]);
@@ -165,10 +147,8 @@ const bosForm = () => {
   const bas = new Date();
   const bit = new Date(); bit.setMonth(bit.getMonth() + 1);
   return {
-    name: '', advertiser_name: '', status: 'ACTIVE', sponsorluk_tarifesi: '', hedef_gosterim: 10000,
-    start_date: yerelTarih(bas), end_date: yerelTarih(bit),
-    hedef_tipi: 'TUMU', bolge: '', hedef_iller: [], hedef_ilceler: [], hedef_eczaneler: [],
-    urunler: [yeniUrun()],
+    name: '', sponsor_adi: '', is_active: true, start_at: yerelTarih(bas), end_at: yerelTarih(bit),
+    target_pharmacies: [], target_iller: [], target_ilceler: [], urunler: [yeniUrun()],
   };
 };
 const form = reactive(bosForm());
@@ -176,43 +156,23 @@ const form = reactive(bosForm());
 function yeniAc() {
   duzenlenenId.value = null;
   Object.assign(form, bosForm());
-  adim.value = 1; adimHatasiMetni.value = ''; envanter.value = null; modalAcik.value = true;
+  adim.value = 1; adimHatasiMetni.value = ''; modalAcik.value = true;
   lookupYukle();
 }
 
 function duzenleAc(c) {
   duzenlenenId.value = c.id;
-  // Pasif tarifeye bağlı kayıt, kendi fiyat snapshot'ıyla seçili görünür.
-  const snap = c.tarife_snapshot || {};
-  if (c.sponsorluk_tarifesi && !tarifeler.value.some((t) => t.id === c.sponsorluk_tarifesi)) {
-    tarifeler.value = [...tarifeler.value, { id: c.sponsorluk_tarifesi, ad: `${snap.ad || 'Tarife'} (kayıtlı fiyat)`, brut_bedel: snap.brut_bedel, kdv_orani: snap.kdv_orani, tur: 'URUN_KUTUSU' }];
-  }
   for (const x of c.hedef_ilce_detaylari || []) ilceEtiketleri.set(x.id, { id: x.id, label: x.ad, sub: x.il_adi });
   Object.assign(form, bosForm(), {
-    name: c.name, advertiser_name: c.advertiser_name || '', status: c.status,
-    sponsorluk_tarifesi: c.sponsorluk_tarifesi || '', hedef_gosterim: c.hedef_gosterim,
-    start_date: c.start_date?.slice(0, 16) ?? '', end_date: c.end_date?.slice(0, 16) ?? '',
-    hedef_tipi: c.hedef_tipi, bolge: c.bolge || '',
-    hedef_iller: [...(c.hedef_iller || [])], hedef_ilceler: [...(c.hedef_ilceler || [])],
-    hedef_eczaneler: [...(c.hedef_eczaneler || [])],
+    name: c.name, sponsor_adi: c.sponsor_adi || '', is_active: c.is_active,
+    start_at: c.start_at?.slice(0, 16) ?? '', end_at: c.end_at?.slice(0, 16) ?? '',
+    target_pharmacies: [...(c.target_pharmacies || [])], target_iller: [...(c.target_iller || [])],
+    target_ilceler: [...(c.target_ilceler || [])],
     urunler: (c.urunler || []).map((u) => ({ ...yeniUrun(), id: u.id, ad: u.ad, gorsel_url: u.gorsel_url, object_key: u.object_key || '', etken_maddeler: [...(u.etken_maddeler || [])], aktif: u.aktif })),
   });
-  adim.value = 1; adimHatasiMetni.value = ''; envanter.value = null; modalAcik.value = true;
+  adim.value = 1; adimHatasiMetni.value = ''; modalAcik.value = true;
   lookupYukle();
 }
-
-const secilenTarife = computed(() => tarifeler.value.find((t) => String(t.id) === String(form.sponsorluk_tarifesi)));
-const gunSayisi = computed(() => Math.max((new Date(form.end_date) - new Date(form.start_date)) / 86400000, 0));
-const gunlukOrtalama = computed(() => (gunSayisi.value ? Math.round(Number(form.hedef_gosterim || 0) / gunSayisi.value) : 0));
-/** Tarife bedeli KDV dahildir; KDV toplamın içinden ayrılır. */
-const tutar = computed(() => {
-  const t = secilenTarife.value;
-  if (!t || !form.hedef_gosterim) return null;
-  const toplam = Number(t.brut_bedel) * Number(form.hedef_gosterim) / 1000;
-  const oran = Number(t.kdv_orani || 0);
-  const kdv = toplam * oran / (100 + oran);
-  return { birim: Number(t.brut_bedel), oran, toplam, kdv, net: toplam - kdv };
-});
 
 // ─── Ürünler ─────────────────────────────────────────────────────────────────
 function gorselBoyutu(file) {
@@ -260,10 +220,8 @@ const etkenAdlari = (ids) => ids.map((id) => etkenMaddeler.value.find((x) => x.i
 function adimHatasi(n) {
   if (n === 1) {
     if (!form.name.trim()) return 'Kampanya adı zorunlu.';
-    if (!form.sponsorluk_tarifesi) return tarifeler.value.length ? 'Ürün Kutucuğu tarifesi seçin.' : 'Önce Sponsorluk Tarifeleri ekranında “Ürün Kutucuğu” türünde tarife tanımlayın.';
-    if (!Number.isInteger(Number(form.hedef_gosterim)) || Number(form.hedef_gosterim) < 1) return 'Gösterim paketi en az 1 olmalı.';
-    if (!form.start_date || !form.end_date) return 'Başlangıç ve bitiş tarihi zorunlu.';
-    if (new Date(form.end_date) <= new Date(form.start_date)) return 'Bitiş tarihi başlangıçtan sonra olmalı.';
+    if (!form.start_at || !form.end_at) return 'Başlangıç ve bitiş tarihi zorunlu.';
+    if (new Date(form.end_at) <= new Date(form.start_at)) return 'Bitiş tarihi başlangıçtan sonra olmalı.';
   }
   if (n === 2) {
     if (!form.urunler.length) return 'En az bir ürün ekleyin.';
@@ -272,10 +230,8 @@ function adimHatasi(n) {
     if (form.urunler.some((u) => !u.ad.trim())) return 'Her ürünün adı olmalı.';
     if (!form.urunler.some((u) => u.aktif)) return 'En az bir ürün aktif olmalı.';
   }
-  if (n === 3) {
-    if (form.hedef_tipi === 'BOLGE' && !form.bolge) return 'Bölge seçin.';
-    if (form.hedef_tipi === 'IL_ILCE' && !form.hedef_iller.length && !form.hedef_ilceler.length) return 'En az bir il veya ilçe seçin.';
-    if (form.hedef_tipi === 'ECZANE' && !form.hedef_eczaneler.length) return 'En az bir eczane seçin.';
+  if (n === 3 && !form.target_pharmacies.length && !form.target_iller.length && !form.target_ilceler.length) {
+    return 'En az bir hedef seçin: eczane, il veya ilçe.';
   }
   return '';
 }
@@ -291,14 +247,9 @@ function adimaGit(n) { if (n < adim.value) { adimHatasiMetni.value = ''; adim.va
 
 function payload() {
   return {
-    name: form.name.trim(), advertiser_name: form.advertiser_name.trim(), status: form.status,
-    sponsorluk_tarifesi: Number(form.sponsorluk_tarifesi),
-    start_date: form.start_date, end_date: form.end_date,
-    hedef_gosterim: Number(form.hedef_gosterim), hedef_tipi: form.hedef_tipi,
-    bolge: form.hedef_tipi === 'BOLGE' ? Number(form.bolge) : null,
-    hedef_iller: form.hedef_tipi === 'IL_ILCE' ? form.hedef_iller : [],
-    hedef_ilceler: form.hedef_tipi === 'IL_ILCE' ? form.hedef_ilceler : [],
-    hedef_eczaneler: form.hedef_tipi === 'ECZANE' ? form.hedef_eczaneler : [],
+    name: form.name.trim(), sponsor_adi: form.sponsor_adi.trim(), is_active: form.is_active,
+    start_at: form.start_at, end_at: form.end_at,
+    target_pharmacies: form.target_pharmacies, target_iller: form.target_iller, target_ilceler: form.target_ilceler,
     urunler: form.urunler.map((u) => ({
       ...(u.id ? { id: u.id } : {}), ad: u.ad.trim(), gorsel_url: u.gorsel_url,
       object_key: u.object_key || null, etken_maddeler: u.etken_maddeler, aktif: u.aktif,
@@ -313,9 +264,9 @@ async function kaydet() {
   }
   kaydediliyor.value = true; adimHatasiMetni.value = '';
   try {
-    if (duzenlenenId.value) await updateUrunSponsorlugu(duzenlenenId.value, payload());
-    else await createUrunSponsorlugu(payload());
-    toast.success('Ürün sponsorluğu kaydedildi.');
+    if (duzenlenenId.value) await updateUrunKutusuKampanyasi(duzenlenenId.value, payload());
+    else await createUrunKutusuKampanyasi(payload());
+    toast.success('Ürün kutucuğu sponsorluğu kaydedildi.');
     modalAcik.value = false;
     await yenile();
   } catch (e) {
@@ -323,64 +274,26 @@ async function kaydet() {
   } finally { kaydediliyor.value = false; }
 }
 
-// ─── Envanter tahmini (adım 3) ───────────────────────────────────────────────
-const envanter = ref(null);
-const envanterYukleniyor = ref(false);
-let envanterIstegi = 0;
-let envanterZamanlayici = null;
-const envanterGirdisi = computed(() => JSON.stringify([
-  form.hedef_tipi, form.bolge, form.hedef_iller, form.hedef_ilceler, form.hedef_eczaneler, form.start_date, form.end_date,
-]));
-
-async function envanterYukle() {
-  if (adimHatasi(1) || adimHatasi(3)) { envanter.value = null; return; }
-  const istek = ++envanterIstegi;
-  envanterYukleniyor.value = true;
-  try {
-    const p = payload();
-    const { data } = await getUrunKutusuEnvanteri({
-      hedef_tipi: p.hedef_tipi, bolge: p.bolge, hedef_iller: p.hedef_iller, hedef_ilceler: p.hedef_ilceler,
-      hedef_eczaneler: p.hedef_eczaneler, start_date: p.start_date, end_date: p.end_date, haric: duzenlenenId.value,
-    });
-    if (istek === envanterIstegi) envanter.value = data;
-  } catch {
-    if (istek === envanterIstegi) envanter.value = null;
-  } finally {
-    if (istek === envanterIstegi) envanterYukleniyor.value = false;
-  }
-}
-
-watch([envanterGirdisi, adim, modalAcik], () => {
-  clearTimeout(envanterZamanlayici);
-  if (!modalAcik.value || adim.value < 3) return;
-  envanterZamanlayici = setTimeout(envanterYukle, 400);
-});
-
-const envanterAsimi = computed(() => envanter.value && Number(form.hedef_gosterim) > envanter.value.satilabilir);
-
-// ─── Önizleme (adım 4) ───────────────────────────────────────────────────────
 const onizlemeUrunu = computed(() => form.urunler.find((u) => u.aktif && u.gorsel_url));
-const hedeflemeOzeti = computed(() => hedeflemeMetni({ ...form, bolge: Number(form.bolge) || null }));
 
 // ─── Liste aksiyonları ────────────────────────────────────────────────────────
-async function durumDegistir(c) {
-  const yeni = c.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
+async function aktiflikDegistir(c) {
   try {
-    await updateUrunSponsorlugu(c.id, { status: yeni });
-    toast.success(yeni === 'ACTIVE' ? 'Sponsorluk sürdürüldü.' : 'Sponsorluk duraklatıldı.');
+    await updateUrunKutusuKampanyasi(c.id, { is_active: !c.is_active });
+    toast.success(c.is_active ? 'Sponsorluk pasife alındı.' : 'Sponsorluk aktifleştirildi.');
     await yenile();
   } catch (e) { toast.error(humanError(e)); }
 }
 
 async function sil(c) {
   const ok = await confirm({
-    title: 'Ürün sponsorluğunu sil',
-    message: `“${c.name}” silinecek. Gösterimi veya tahsilatı olan sponsorluk silinemez; duraklatabilirsiniz.`,
+    title: 'Ürün kutucuğu sponsorluğunu sil',
+    message: `“${c.name}” silinecek. Gösterim kaydı olan sponsorluk silinemez; pasife alabilirsiniz.`,
     confirmLabel: 'Sil', variant: 'danger',
   });
   if (!ok) return;
   try {
-    await deleteUrunSponsorlugu(c.id);
+    await deleteUrunKutusuKampanyasi(c.id);
     toast.success('Sponsorluk silindi.');
     await yenile();
   } catch (e) { toast.error(humanError(e)); }
@@ -394,19 +307,12 @@ async function raporAc(c) {
   Object.assign(rapor, { acik: true, yukleniyor: true, kampanya: c, veri: null });
   vurgulananGun.value = null;
   try {
-    const { data } = await getUrunSponsorlukRaporu(c.id);
+    const { data } = await getUrunKutusuRaporu(c.id);
     rapor.veri = data;
   } catch { rapor.acik = false; } finally { rapor.yukleniyor = false; }
 }
 
-/** Plan çizgisi: paketin tarih aralığına eşit yayılmış günlük beklenen gösterim. */
-const planGunluk = computed(() => {
-  const c = rapor.kampanya;
-  if (!c) return 0;
-  const gun = Math.max((new Date(c.end_date) - new Date(c.start_date)) / 86400000, 1);
-  return c.hedef_gosterim / gun;
-});
-const grafikTavan = computed(() => Math.max(planGunluk.value, ...(rapor.veri?.gunluk || []).map((g) => g.gosterim + g.bonus), 1));
+const grafikTavan = computed(() => Math.max(...(rapor.veri?.gunluk || []).map((g) => g.gosterim), 1));
 const gunEtiketi = (g) => new Date(`${g}T00:00:00`).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' });
 
 function raporExcel() {
@@ -416,26 +322,26 @@ function raporExcel() {
   const wb = XLSX.utils.book_new();
   const sayfa = (adi, satirlar) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(satirlar), adi);
   sayfa('Özet', [
-    ['Kampanya', c.name], ['Sponsor', c.advertiser_name || ''], ['Başlangıç', tarih(c.start_date)], ['Bitiş', tarih(c.end_date)],
-    ['Hedef gösterim', v.ozet.hedef_gosterim], ['Teslim edilen gösterim', v.ozet.gosterim], ['Bonus gösterim', v.ozet.bonus_gosterim],
-    ['Tıklama', v.ozet.tiklama], ['Tıklama oranı', v.ozet.tiklama_orani], ['Teslimat hızı', v.ozet.teslimat_hizi],
-    ['Etken madde eşleşmesiyle gösterim', v.kirilim.ESLESME], ['Adil dağıtımla gösterim', v.kirilim.NORMAL], ['Bonus', v.kirilim.BONUS],
+    ['Kampanya', c.name], ['Sponsor', c.sponsor_adi || ''], ['Başlangıç', tarih(c.start_at)], ['Bitiş', tarih(c.end_at)],
+    ['Gösterim', v.ozet.gosterim], ['Tıklama', v.ozet.tiklama], ['Tıklama oranı', v.ozet.tiklama_orani],
+    ['Aday olunan QR oturumu', v.ozet.uygun_oturum], ['Kutuya girdiği oturum', v.ozet.secilme], ['Kutu payı', v.ozet.kutu_payi],
+    ['Etken madde eşleşmesiyle gösterim', v.kirilim.ESLESME], ['Eşit dağıtımla gösterim', v.kirilim.DAGITIM],
   ]);
-  sayfa('Günlük', [['Gün', 'Gösterim', 'Bonus', 'Tıklama'], ...v.gunluk.map((g) => [g.gun, g.gosterim, g.bonus, g.tiklama])]);
-  sayfa('Ürünler', [['Ürün', 'Seçilme', 'Gösterim', 'Bonus', 'Eşleşmeyle', 'Tıklama'], ...v.urunler.map((u) => [u.ad, u.secilme, u.gosterim, u.bonus, u.eslesme, u.tiklama])]);
+  sayfa('Günlük', [['Gün', 'Gösterim', 'Tıklama'], ...v.gunluk.map((g) => [g.gun, g.gosterim, g.tiklama])]);
+  sayfa('Ürünler', [['Ürün', 'Seçilme', 'Gösterim', 'Eşleşmeyle', 'Tıklama'], ...v.urunler.map((u) => [u.ad, u.secilme, u.gosterim, u.eslesme, u.tiklama])]);
   sayfa('Eczaneler', [['Eczane', 'İl', 'Gösterim', 'Tıklama'], ...v.eczaneler.map((e) => [e.ad, e.il, e.gosterim, e.tiklama])]);
-  XLSX.writeFile(wb, `urun-sponsorlugu-${c.name.replace(/[^\p{L}\p{N}]+/gu, '-')}.xlsx`);
+  XLSX.writeFile(wb, `urun-kutucugu-${c.name.replace(/[^\p{L}\p{N}]+/gu, '-')}.xlsx`);
 }
 
-onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
+onMounted(yenile);
 </script>
 <template>
   <div class="eisa-page">
     <div class="eisa-page-header">
       <div>
-        <p class="eisa-eyebrow">Sponsorluk · Eczacı Ekranı</p>
+        <p class="eisa-eyebrow">Eczane Paneli Sponsorluk</p>
         <h1 class="eisa-page-title">Ürün Kutucuğu Sponsorluk</h1>
-        <p class="eisa-page-subtitle">Eczacının QR detayındaki 5 “Sponsorlu” ürün kutusunu gösterim paketi olarak tanımlayın ve teslimatı izleyin.</p>
+        <p class="eisa-page-subtitle">Eczacının QR detayındaki 5 “Sponsorlu” ürün kutusunu tanımlayın; kaç kez gösterildiğini ve tıklandığını izleyin.</p>
       </div>
       <button class="eisa-btn eisa-btn-cta" @click="yeniAc">
         <i class="fa-solid fa-plus fa-fw"></i><span>Yeni Ürün Sponsorluğu</span>
@@ -443,10 +349,10 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
     </div>
 
     <div class="us-kpis">
-      <div class="us-kpi"><span class="us-kpi-icon us-kpi-icon--success"><i class="fa-solid fa-circle-play"></i></span><div class="us-kpi-text"><span class="us-kpi-label">Aktif Sponsorluk</span><strong class="us-kpi-value">{{ ozet.aktif }}</strong></div></div>
-      <div class="us-kpi"><span class="us-kpi-icon us-kpi-icon--brand"><i class="fa-solid fa-eye"></i></span><div class="us-kpi-text"><span class="us-kpi-label">Toplam Görünür Gösterim</span><strong class="us-kpi-value">{{ sayi(ozet.gosterim) }}</strong></div></div>
-      <div class="us-kpi"><span class="us-kpi-icon us-kpi-icon--warning"><i class="fa-solid fa-gauge-simple-high"></i></span><div class="us-kpi-text"><span class="us-kpi-label">Teslimatı Geride</span><strong class="us-kpi-value">{{ ozet.geride }}</strong></div></div>
-      <div class="us-kpi"><span class="us-kpi-icon us-kpi-icon--info"><i class="fa-solid fa-flag-checkered"></i></span><div class="us-kpi-text"><span class="us-kpi-label">Paketi Tamamlanan</span><strong class="us-kpi-value">{{ ozet.tamamlanan }}</strong></div></div>
+      <div class="us-kpi"><span class="us-kpi-icon us-kpi-icon--success"><i class="fa-solid fa-circle-play"></i></span><div class="us-kpi-text"><span class="us-kpi-label">Yayında</span><strong class="us-kpi-value">{{ ozet.yayinda }}</strong></div></div>
+      <div class="us-kpi"><span class="us-kpi-icon us-kpi-icon--brand"><i class="fa-solid fa-eye"></i></span><div class="us-kpi-text"><span class="us-kpi-label">Toplam Gösterim</span><strong class="us-kpi-value">{{ sayi(ozet.gosterim) }}</strong></div></div>
+      <div class="us-kpi"><span class="us-kpi-icon us-kpi-icon--info"><i class="fa-solid fa-hand-pointer"></i></span><div class="us-kpi-text"><span class="us-kpi-label">Toplam Tıklama</span><strong class="us-kpi-value">{{ sayi(ozet.tiklama) }}</strong></div></div>
+      <div class="us-kpi"><span class="us-kpi-icon us-kpi-icon--warning"><i class="fa-solid fa-percent"></i></span><div class="us-kpi-text"><span class="us-kpi-label">Tıklama Oranı</span><strong class="us-kpi-value">{{ yuzde(ozet.oran) }}</strong></div></div>
     </div>
 
     <div class="eisa-panel us-panel">
@@ -465,7 +371,7 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
       <div v-else class="eisa-table-wrap">
         <table class="eisa-table us-table">
           <thead>
-            <tr><th>Ürün Sponsorluğu</th><th>Tarih Aralığı</th><th>Hedefleme</th><th>Teslimat</th><th class="us-col-num">Tıklama</th><th>Durum</th><th class="us-col-actions"></th></tr>
+            <tr><th>Ürün Sponsorluğu</th><th>Tarih Aralığı</th><th>Hedefleme</th><th class="us-col-num">Gösterim</th><th class="us-col-num">Tıklama</th><th>Durum</th><th class="us-col-actions"></th></tr>
           </thead>
           <tbody>
             <tr v-for="c in filtrelenmis" :key="c.id">
@@ -474,17 +380,14 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
                   <span class="us-thumb"><img v-if="ilkGorsel(c)" :src="ilkGorsel(c)" alt="" loading="lazy" /><i v-else class="fa-regular fa-image"></i></span>
                   <div class="us-name-meta">
                     <strong class="us-name">{{ c.name }}</strong>
-                    <span class="us-sub"><i class="fa-regular fa-building fa-fw"></i>{{ c.advertiser_name || 'Sponsor girilmedi' }} · {{ (c.urunler || []).filter((u) => u.aktif).length }} ürün</span>
+                    <span class="us-sub"><i class="fa-regular fa-building fa-fw"></i>{{ c.sponsor_adi || 'Sponsor girilmedi' }} · {{ (c.urunler || []).filter((u) => u.aktif).length }} ürün</span>
                   </div>
                 </div>
               </td>
-              <td><span class="us-date">{{ tarih(c.start_date) }}<i class="fa-solid fa-arrow-right-long"></i>{{ tarih(c.end_date) }}</span></td>
+              <td><span class="us-date">{{ tarih(c.start_at) }}<i class="fa-solid fa-arrow-right-long"></i>{{ tarih(c.end_at) }}</span></td>
               <td class="us-nowrap">{{ hedeflemeMetni(c) }}</td>
-              <td>
-                <div class="us-progress" :title="`Teslimat hızı ${(c.sayac?.teslimat_hizi ?? 0).toLocaleString('tr-TR')} (1 = planda)`">
-                  <div class="us-bar" :class="teslimat(c).cls"><span :style="{ width: `${Math.min((c.sayac?.ilerleme || 0) * 100, 100)}%` }"></span></div>
-                  <span class="us-progress-text">{{ sayi(c.sayac?.gosterim) }} / {{ sayi(c.hedef_gosterim) }} · <strong>{{ teslimat(c).label }}</strong></span>
-                </div>
+              <td class="us-col-num" :title="`Aday olduğu ${sayi(c.sayac?.uygun_oturum)} QR oturumunun ${yuzde(c.sayac?.kutu_payi)} kadarında kutuya girdi`">
+                <strong>{{ sayi(c.sayac?.gosterim) }}</strong><span class="us-muted"> · kutu payı {{ yuzde(c.sayac?.kutu_payi) }}</span>
               </td>
               <td class="us-col-num">{{ sayi(c.sayac?.tiklama) }}<span class="us-muted"> · {{ yuzde(c.sayac?.tiklama_orani) }}</span></td>
               <td><span class="eisa-pill" :class="durum(c).cls">{{ durum(c).label }}</span></td>
@@ -492,8 +395,8 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
                 <div class="us-actions">
                   <button class="eisa-icon-btn" title="Rapor" aria-label="Rapor" @click="raporAc(c)"><i class="fa-solid fa-chart-column"></i></button>
                   <button class="eisa-icon-btn" title="Düzenle" aria-label="Düzenle" @click="duzenleAc(c)"><i class="fa-solid fa-pen"></i></button>
-                  <button v-if="c.status !== 'COMPLETED'" class="eisa-icon-btn" :title="c.status === 'ACTIVE' ? 'Duraklat' : 'Sürdür'" :aria-label="c.status === 'ACTIVE' ? 'Duraklat' : 'Sürdür'" @click="durumDegistir(c)">
-                    <i class="fa-solid" :class="c.status === 'ACTIVE' ? 'fa-pause' : 'fa-play'"></i>
+                  <button class="eisa-icon-btn" :title="c.is_active ? 'Pasife al' : 'Aktifleştir'" :aria-label="c.is_active ? 'Pasife al' : 'Aktifleştir'" @click="aktiflikDegistir(c)">
+                    <i class="fa-solid" :class="c.is_active ? 'fa-pause' : 'fa-play'"></i>
                   </button>
                   <button class="eisa-icon-btn danger" title="Sil" aria-label="Sil" @click="sil(c)"><i class="fa-solid fa-trash"></i></button>
                 </div>
@@ -501,7 +404,7 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
             </tr>
             <tr v-if="!filtrelenmis.length">
               <td colspan="7">
-                <div class="us-empty"><i class="fa-solid fa-box-open"></i><span>{{ kayitlar.length ? 'Filtreye uyan ürün sponsorluğu yok.' : 'Henüz ürün sponsorluğu tanımlanmadı.' }}</span></div>
+                <div class="us-empty"><i class="fa-solid fa-box-open"></i><span>{{ kayitlar.length ? 'Filtreye uyan ürün sponsorluğu yok.' : 'Henüz ürün kutucuğu sponsorluğu tanımlanmadı.' }}</span></div>
               </td>
             </tr>
           </tbody>
@@ -541,37 +444,15 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
               </div>
               <div class="eisa-form-row">
                 <label class="eisa-field-label" for="us-sponsor">Sponsor firma</label>
-                <input id="us-sponsor" v-model="form.advertiser_name" class="eisa-field" maxlength="255" placeholder="Eczacıya gösterilmez" />
+                <input id="us-sponsor" v-model="form.sponsor_adi" class="eisa-field" maxlength="255" placeholder="Eczacıya gösterilmez" />
               </div>
-              <div class="eisa-form-row">
-                <label class="eisa-field-label" for="us-durum">Durum</label>
-                <select id="us-durum" v-model="form.status" class="eisa-field">
-                  <option value="ACTIVE">Aktif</option><option value="PAUSED">Duraklatıldı</option><option value="COMPLETED">Tamamlandı</option>
-                </select>
-              </div>
-              <div class="eisa-form-row">
-                <label class="eisa-field-label" for="us-tarife">Ürün Kutucuğu tarifesi *</label>
-                <select id="us-tarife" v-model="form.sponsorluk_tarifesi" class="eisa-field">
-                  <option value="">{{ tarifeler.length ? 'Seçiniz…' : 'Tanımlı tarife yok' }}</option>
-                  <option v-for="t in tarifeler" :key="t.id" :value="t.id">{{ t.ad }} · {{ para(t.brut_bedel) }} / 1.000 gösterim</option>
-                </select>
-              </div>
-              <div class="eisa-form-row">
-                <label class="eisa-field-label" for="us-paket">Gösterim paketi *</label>
-                <input id="us-paket" v-model.number="form.hedef_gosterim" class="eisa-field" type="number" min="1" step="1000" />
+              <div class="eisa-form-row us-aktif">
+                <label class="eisa-toggle"><input v-model="form.is_active" type="checkbox" />Sponsorluk aktif</label>
               </div>
               <div class="eisa-form-row eisa-form-row-full">
-                <DateRangePicker :start="form.start_date" :end="form.end_date" @update:start="(v) => (form.start_date = v)" @update:end="(v) => (form.end_date = v)" />
+                <DateRangePicker :start="form.start_at" :end="form.end_at" @update:start="(v) => (form.start_at = v)" @update:end="(v) => (form.end_at = v)" />
               </div>
-              <div class="eisa-form-row eisa-form-row-full">
-                <div class="us-price">
-                  <div><span>Toplam (KDV dahil)</span><strong>{{ tutar ? para(tutar.toplam) : '—' }}</strong></div>
-                  <div><span>KDV hariç</span><strong>{{ tutar ? para(tutar.net) : '—' }}</strong></div>
-                  <div><span>KDV{{ tutar ? ` (%${tutar.oran})` : '' }}</span><strong>{{ tutar ? para(tutar.kdv) : '—' }}</strong></div>
-                  <div><span>Günlük ortalama</span><strong>~{{ sayi(gunlukOrtalama) }} gösterim</strong></div>
-                </div>
-                <p class="us-note"><i class="fa-solid fa-circle-info fa-fw"></i><span>Paket tarih aralığına eşit yayılır. Gösterim, kutu eczacının ekranında en az %50 görünür olarak 1 saniye kaldığında sayılır. Bu sponsorluk eczane katkı payına dahil değildir.</span></p>
-              </div>
+              <p class="us-note eisa-form-row-full"><i class="fa-solid fa-circle-info fa-fw"></i><span>Eczane paneli sponsorluğudur: tarife ve gösterim sözü yoktur, kiosk ve QR fişinde görünmez. Gösterim (kutu eczacı ekranında en az %50 görünür olarak 1 saniye kaldığında) ve tıklama takip edilir.</span></p>
             </section>
 
             <!-- 2. Ürünler -->
@@ -607,59 +488,27 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
               </button>
             </section>
 
-            <!-- 3. Hedefleme -->
-            <section v-if="adim === 3" class="us-hedef">
-              <div class="us-hedef-tipleri" role="radiogroup" aria-label="Hedefleme">
-                <button v-for="t in HEDEF_TIPLERI" :key="t.value" type="button" role="radio" :aria-checked="form.hedef_tipi === t.value"
-                  class="us-hedef-tip" :class="{ 'us-hedef-tip--on': form.hedef_tipi === t.value }" @click="form.hedef_tipi = t.value">
-                  <i class="fa-solid" :class="t.icon"></i><strong>{{ t.label }}</strong><small>{{ t.hint }}</small>
-                </button>
+            <!-- 3. Hedefleme (Eczacı Ekran Sponsorluk ile aynı kural) -->
+            <section v-if="adim === 3" class="eisa-form-grid">
+              <p class="us-note eisa-form-row-full"><i class="fa-solid fa-circle-info fa-fw"></i><span>Seçilen eczanelerde, illerde veya ilçelerde (herhangi biriyle eşleşen) eczacılara gösterilir. En az bir hedef seçin.</span></p>
+              <div class="eisa-form-row eisa-form-row-full">
+                <span class="eisa-field-label">Eczaneler</span>
+                <EisaMultiLookup v-model="form.target_pharmacies" :options="eczaneler" :loading="lookupYukleniyor" placeholder="Eczane, il veya ilçe ara…" :max-visible="12" />
               </div>
-
-              <div v-if="form.hedef_tipi === 'BOLGE'" class="eisa-form-row">
-                <label class="eisa-field-label" for="us-bolge">Bölge *</label>
-                <select id="us-bolge" v-model="form.bolge" class="eisa-field">
+              <div class="eisa-form-row eisa-form-row-full">
+                <span class="eisa-field-label">İller</span>
+                <EisaMultiLookup v-model="form.target_iller" :options="iller" :loading="lookupYukleniyor" placeholder="İl ara…" />
+              </div>
+              <div class="eisa-form-row">
+                <label class="eisa-field-label" for="us-ilce-il">İlçe listesi için il</label>
+                <select id="us-ilce-il" v-model="ilceIl" class="eisa-field">
                   <option value="">Seçiniz…</option>
-                  <option v-for="b in bolgeler" :key="b.id" :value="b.id">{{ b.ad }}</option>
+                  <option v-for="il in iller" :key="il.id" :value="il.id">{{ il.label }}</option>
                 </select>
               </div>
-              <div v-if="form.hedef_tipi === 'IL_ILCE'" class="eisa-form-grid">
-                <div class="eisa-form-row eisa-form-row-full">
-                  <span class="eisa-field-label">İller (ilin tamamı)</span>
-                  <EisaMultiLookup v-model="form.hedef_iller" :options="iller" :loading="lookupYukleniyor" placeholder="İl ara…" />
-                </div>
-                <div class="eisa-form-row">
-                  <label class="eisa-field-label" for="us-ilce-il">İlçe listesi için il</label>
-                  <select id="us-ilce-il" v-model="ilceIl" class="eisa-field">
-                    <option value="">Seçiniz…</option>
-                    <option v-for="il in iller" :key="il.id" :value="il.id">{{ il.label }}</option>
-                  </select>
-                </div>
-                <div class="eisa-form-row">
-                  <span class="eisa-field-label">İlçeler</span>
-                  <EisaMultiLookup v-model="form.hedef_ilceler" :options="ilceSecenekleri" placeholder="İlçe ara…" />
-                </div>
-                <p class="us-note eisa-form-row-full"><i class="fa-solid fa-circle-info fa-fw"></i><span>Seçilen illerin tüm eczaneleri ve seçilen ilçelerin eczaneleri hedeflenir. Yalnız bazı ilçeler isteniyorsa ili değil ilçeleri seçin.</span></p>
-              </div>
-              <div v-if="form.hedef_tipi === 'ECZANE'" class="eisa-form-row">
-                <span class="eisa-field-label">Eczaneler *</span>
-                <EisaMultiLookup v-model="form.hedef_eczaneler" :options="eczaneler" :loading="lookupYukleniyor" placeholder="Eczane, il veya ilçe ara…" :max-visible="12" />
-              </div>
-
-              <div class="us-envanter" aria-live="polite">
-                <div class="us-envanter-baslik"><i class="fa-solid fa-warehouse fa-fw"></i><strong>Tahmini envanter</strong><span v-if="envanterYukleniyor" class="us-muted"><i class="fa-solid fa-spinner fa-spin"></i> hesaplanıyor…</span></div>
-                <template v-if="envanter">
-                  <dl class="us-envanter-grid">
-                    <div><dt>Hedeflenen eczane</dt><dd>{{ sayi(envanter.eczane_sayisi) }}</dd></div>
-                    <div><dt>Son 30 günde okutulan QR</dt><dd>{{ sayi(envanter.son_30_gun_qr) }}</dd></div>
-                    <div><dt>Dönem kapasitesi</dt><dd>~{{ sayi(envanter.tahmini_kapasite) }}</dd></div>
-                    <div><dt>Diğer sponsorlara taahhüt</dt><dd>~{{ sayi(envanter.diger_taahhut) }}</dd></div>
-                    <div class="us-envanter-ana"><dt>Satılabilir gösterim</dt><dd>~{{ sayi(envanter.satilabilir) }}</dd></div>
-                  </dl>
-                  <p v-if="envanterAsimi" class="us-uyari"><i class="fa-solid fa-triangle-exclamation fa-fw"></i><span>Paket ({{ sayi(form.hedef_gosterim) }}) tahmini satılabilir gösterimi aşıyor. Kayıt engellenmez; süreyi uzatmayı veya hedeflemeyi genişletmeyi değerlendirin.</span></p>
-                  <p class="us-note"><i class="fa-solid fa-circle-info fa-fw"></i><span>Kapasite = günlük ortalama QR × gün × {{ KUTU_SAYISI }} kutu × görünürlük oranı (%{{ Math.round(envanter.gorunurluk_orani * 100) }}). Tahmindir.</span></p>
-                </template>
-                <p v-else-if="!envanterYukleniyor" class="us-muted">Hedefleme tamamlanınca hesaplanır.</p>
+              <div class="eisa-form-row">
+                <span class="eisa-field-label">İlçeler</span>
+                <EisaMultiLookup v-model="form.target_ilceler" :options="ilceSecenekleri" placeholder="İlçe ara…" />
               </div>
             </section>
 
@@ -676,14 +525,13 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
                   </div>
                   <div v-for="n in KUTU_SAYISI - 1" :key="n" class="us-tile us-tile--diger"><span>Diğer sponsor</span></div>
                 </div>
-                <p class="us-note"><i class="fa-solid fa-circle-info fa-fw"></i><span>Önerilen etken madde ürünle eşleşirse kutu öne alınır; eşleşmezse kutular sponsorlar arasında teslimat hızına göre adil sırayla dolar. Paket dolunca ürün, kutu boş kalacaksa bonus olarak gösterilir.</span></p>
+                <p class="us-note"><i class="fa-solid fa-circle-info fa-fw"></i><span>Önerilen etken madde ürünle eşleşirse kutu öne alınır; eşleşmezse kutular sponsorlar arasında eşit paylaştırılır.</span></p>
               </div>
               <dl class="us-ozet-liste">
-                <div><dt>Sponsor</dt><dd>{{ form.advertiser_name || '—' }}</dd></div>
-                <div><dt>Tarih</dt><dd>{{ tarih(form.start_date) }} – {{ tarih(form.end_date) }}</dd></div>
-                <div><dt>Paket</dt><dd>{{ sayi(form.hedef_gosterim) }} gösterim (~{{ sayi(gunlukOrtalama) }}/gün)</dd></div>
-                <div><dt>Tutar</dt><dd>{{ tutar ? `${para(tutar.toplam)} (KDV dahil)` : '—' }}</dd></div>
-                <div><dt>Hedefleme</dt><dd>{{ hedeflemeOzeti }}</dd></div>
+                <div><dt>Sponsor</dt><dd>{{ form.sponsor_adi || '—' }}</dd></div>
+                <div><dt>Tarih</dt><dd>{{ tarih(form.start_at) }} – {{ tarih(form.end_at) }}</dd></div>
+                <div><dt>Hedefleme</dt><dd>{{ hedeflemeMetni(form) }}</dd></div>
+                <div><dt>Durum</dt><dd>{{ form.is_active ? 'Aktif' : 'Pasif' }}</dd></div>
                 <div><dt>Ürünler</dt><dd>{{ form.urunler.filter((u) => u.aktif).length }} yayında / {{ form.urunler.length }}</dd></div>
                 <div v-for="u in form.urunler.filter((x) => x.etken_maddeler.length)" :key="u.key"><dt>{{ u.ad }}</dt><dd>{{ etkenAdlari(u.etken_maddeler).join(', ') }}</dd></div>
               </dl>
@@ -705,14 +553,14 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
         </div>
       </div>
     </Teleport>
-    <!-- Rapor -->
+    <!-- Takip raporu -->
     <Teleport to="body">
       <div v-if="rapor.acik" class="eisa-modal-backdrop">
         <div class="eisa-modal us-modal us-rapor" role="dialog" aria-modal="true" :aria-label="`${rapor.kampanya?.name} raporu`">
           <div class="eisa-modal-header">
             <div class="us-modal-head">
               <span class="us-modal-icon"><i class="fa-solid fa-chart-column"></i></span>
-              <div><h3 class="eisa-modal-title">Teslimat Raporu</h3><p class="us-modal-sub">{{ rapor.kampanya?.name }}</p></div>
+              <div><h3 class="eisa-modal-title">Gösterim Raporu</h3><p class="us-modal-sub">{{ rapor.kampanya?.name }}</p></div>
             </div>
             <button class="eisa-modal-close" aria-label="Kapat" @click="rapor.acik = false"><i class="fa-solid fa-xmark"></i></button>
           </div>
@@ -720,20 +568,18 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
             <div v-if="rapor.yukleniyor" class="us-empty"><i class="fa-solid fa-spinner fa-spin"></i><span>Yükleniyor…</span></div>
             <template v-else-if="rapor.veri">
               <div class="us-rapor-kpis">
-                <div><span>Teslim / hedef</span><strong>{{ sayi(rapor.veri.ozet.gosterim) }} / {{ sayi(rapor.veri.ozet.hedef_gosterim) }}</strong><small>{{ yuzde(rapor.veri.ozet.ilerleme) }}</small></div>
-                <div><span>Teslimat hızı</span><strong>{{ rapor.veri.ozet.teslimat_hizi.toLocaleString('tr-TR') }}</strong><small>beklenen {{ sayi(rapor.veri.ozet.beklenen_gosterim) }}</small></div>
+                <div><span>Gösterim</span><strong>{{ sayi(rapor.veri.ozet.gosterim) }}</strong><small>eczacı ekranında görünür</small></div>
                 <div><span>Tıklama</span><strong>{{ sayi(rapor.veri.ozet.tiklama) }}</strong><small>oran {{ yuzde(rapor.veri.ozet.tiklama_orani) }}</small></div>
-                <div><span>Bonus gösterim</span><strong>{{ sayi(rapor.veri.ozet.bonus_gosterim) }}</strong><small>pakete sayılmaz</small></div>
+                <div><span>Kutu payı</span><strong>{{ yuzde(rapor.veri.ozet.kutu_payi) }}</strong><small>{{ sayi(rapor.veri.ozet.secilme) }} / {{ sayi(rapor.veri.ozet.uygun_oturum) }} QR oturumu</small></div>
+                <div><span>Eşleşmeyle</span><strong>{{ sayi(rapor.veri.kirilim.ESLESME) }}</strong><small>etken madde eşleşmesi</small></div>
               </div>
 
               <section class="us-rapor-bolum">
                 <h4 class="us-section-title">Günlük gösterim</h4>
-                <p class="us-section-sub">Kesikli çizgi: paketin eşit yayılmış günlük planı (~{{ sayi(Math.round(planGunluk)) }}).</p>
                 <div v-if="rapor.veri.gunluk.length" class="us-grafik" role="img" :aria-label="`Günlük gösterim grafiği, ${rapor.veri.gunluk.length} gün`">
-                  <div class="us-grafik-plan" :style="{ bottom: `${(planGunluk / grafikTavan) * 100}%` }"></div>
                   <div v-for="(g, i) in rapor.veri.gunluk" :key="g.gun" class="us-grafik-sutun" @mouseenter="vurgulananGun = i" @mouseleave="vurgulananGun = null">
-                    <span class="us-grafik-bar" :style="{ height: `${((g.gosterim + g.bonus) / grafikTavan) * 100}%` }"></span>
-                    <div v-if="vurgulananGun === i" class="us-grafik-ipucu"><strong>{{ gunEtiketi(g.gun) }}</strong><span>{{ sayi(g.gosterim) }} gösterim</span><span v-if="g.bonus">{{ sayi(g.bonus) }} bonus</span><span>{{ sayi(g.tiklama) }} tıklama</span></div>
+                    <span class="us-grafik-bar" :style="{ height: `${(g.gosterim / grafikTavan) * 100}%` }"></span>
+                    <div v-if="vurgulananGun === i" class="us-grafik-ipucu"><strong>{{ gunEtiketi(g.gun) }}</strong><span>{{ sayi(g.gosterim) }} gösterim</span><span>{{ sayi(g.tiklama) }} tıklama</span></div>
                   </div>
                 </div>
                 <div v-if="rapor.veri.gunluk.length" class="us-grafik-eksen"><span>{{ gunEtiketi(rapor.veri.gunluk[0].gun) }}</span><span>{{ gunEtiketi(rapor.veri.gunluk[rapor.veri.gunluk.length - 1].gun) }}</span></div>
@@ -741,21 +587,12 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
               </section>
 
               <section class="us-rapor-bolum">
-                <h4 class="us-section-title">Gösterim kaynağı</h4>
-                <div class="us-kaynak">
-                  <span><strong>{{ sayi(rapor.veri.kirilim.ESLESME) }}</strong> etken madde eşleşmesi</span>
-                  <span><strong>{{ sayi(rapor.veri.kirilim.NORMAL) }}</strong> adil dağıtım</span>
-                  <span><strong>{{ sayi(rapor.veri.kirilim.BONUS) }}</strong> bonus</span>
-                </div>
-              </section>
-
-              <section class="us-rapor-bolum">
                 <h4 class="us-section-title">Ürünler</h4>
                 <div class="eisa-table-wrap"><table class="eisa-table">
-                  <thead><tr><th>Ürün</th><th class="us-col-num">Seçilme</th><th class="us-col-num">Gösterim</th><th class="us-col-num">Eşleşmeyle</th><th class="us-col-num">Bonus</th><th class="us-col-num">Tıklama</th></tr></thead>
+                  <thead><tr><th>Ürün</th><th class="us-col-num">Kutuya giriş</th><th class="us-col-num">Gösterim</th><th class="us-col-num">Eşleşmeyle</th><th class="us-col-num">Tıklama</th></tr></thead>
                   <tbody>
-                    <tr v-for="u in rapor.veri.urunler" :key="u.urun_id"><td>{{ u.ad }}</td><td class="us-col-num">{{ sayi(u.secilme) }}</td><td class="us-col-num">{{ sayi(u.gosterim) }}</td><td class="us-col-num">{{ sayi(u.eslesme) }}</td><td class="us-col-num">{{ sayi(u.bonus) }}</td><td class="us-col-num">{{ sayi(u.tiklama) }}</td></tr>
-                    <tr v-if="!rapor.veri.urunler.length"><td colspan="6" class="us-muted">Henüz seçim yok.</td></tr>
+                    <tr v-for="u in rapor.veri.urunler" :key="u.urun_id"><td>{{ u.ad }}</td><td class="us-col-num">{{ sayi(u.secilme) }}</td><td class="us-col-num">{{ sayi(u.gosterim) }}</td><td class="us-col-num">{{ sayi(u.eslesme) }}</td><td class="us-col-num">{{ sayi(u.tiklama) }}</td></tr>
+                    <tr v-if="!rapor.veri.urunler.length"><td colspan="5" class="us-muted">Henüz kayıt yok.</td></tr>
                   </tbody>
                 </table></div>
               </section>
@@ -775,8 +612,8 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
                 <details>
                   <summary class="us-section-title">Günlük tablo</summary>
                   <div class="eisa-table-wrap"><table class="eisa-table">
-                    <thead><tr><th>Gün</th><th class="us-col-num">Gösterim</th><th class="us-col-num">Bonus</th><th class="us-col-num">Tıklama</th></tr></thead>
-                    <tbody><tr v-for="g in rapor.veri.gunluk" :key="g.gun"><td>{{ gunEtiketi(g.gun) }}</td><td class="us-col-num">{{ sayi(g.gosterim) }}</td><td class="us-col-num">{{ sayi(g.bonus) }}</td><td class="us-col-num">{{ sayi(g.tiklama) }}</td></tr></tbody>
+                    <thead><tr><th>Gün</th><th class="us-col-num">Gösterim</th><th class="us-col-num">Tıklama</th></tr></thead>
+                    <tbody><tr v-for="g in rapor.veri.gunluk" :key="g.gun"><td>{{ gunEtiketi(g.gun) }}</td><td class="us-col-num">{{ sayi(g.gosterim) }}</td><td class="us-col-num">{{ sayi(g.tiklama) }}</td></tr></tbody>
                   </table></div>
                 </details>
               </section>
@@ -791,6 +628,7 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
     </Teleport>
   </div>
 </template>
+
 <style scoped>
 /* KPI */
 .us-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
@@ -826,14 +664,6 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
 .us-sub { display: inline-flex; gap: .3rem; font-size: .76rem; color: #6B7280; }
 .us-date { display: inline-flex; align-items: center; gap: .35rem; font-size: .82rem; white-space: nowrap; }
 .us-date i { color: #CBD5E1; font-size: .72rem; }
-.us-progress { display: flex; flex-direction: column; gap: .3rem; min-width: 180px; }
-.us-bar { height: 8px; border-radius: 999px; background: #EEF2F6; overflow: hidden; }
-.us-bar span { display: block; height: 100%; border-radius: 999px; }
-.us-bar--ok span { background: #059669; }
-.us-bar--behind span { background: #D97706; }
-.us-bar--done span { background: #4338CA; }
-.us-bar--idle span { background: #94A3B8; }
-.us-progress-text { font-size: .74rem; color: #374151; white-space: nowrap; }
 .us-empty { display: flex; flex-direction: column; align-items: center; gap: .5rem; padding: 2.5rem 1rem; color: #6B7280; font-size: .875rem; text-align: center; }
 .us-empty > i { font-size: 1.6rem; color: #CBD5E1; }
 
@@ -856,19 +686,13 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
 .us-footer { justify-content: space-between; align-items: center; }
 .us-footer-step { font-size: .76rem; font-weight: 600; color: #6B7280; }
 .us-footer-actions { display: flex; gap: .5rem; }
+.us-aktif { justify-content: flex-end; }
 .us-note { display: flex; align-items: flex-start; gap: .4rem; margin: .5rem 0 0; font-size: .76rem; color: #6B7280; line-height: 1.45; }
 .us-note i { color: #94A3B8; margin-top: .12rem; }
 .us-error { display: flex; align-items: flex-start; gap: .4rem; color: #B91C1C; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 10px; padding: .6rem .75rem; font-size: .82rem; margin: 1rem 0 0; }
 .us-error--inline { margin: .25rem 0 0; padding: .4rem .6rem; }
-.us-uyari { display: flex; align-items: flex-start; gap: .4rem; color: #92400E; background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 10px; padding: .6rem .75rem; font-size: .8rem; margin: .75rem 0 0; }
 .us-section-title { margin: 0; font-size: .95rem; font-weight: 700; color: #111827; }
 .us-section-sub { margin: .15rem 0 .75rem; font-size: .76rem; color: #6B7280; }
-
-/* Fiyat */
-.us-price { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; padding: .75rem; border: 1px solid #E5EBF1; border-radius: 12px; background: #FAFBFC; }
-.us-price div { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
-.us-price span { font-size: .68rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #6B7280; }
-.us-price strong { font-size: .95rem; color: #111827; }
 
 /* Kutu — eczacı görünümüyle aynı oran ve rozet */
 .us-tile { position: relative; display: flex; flex-direction: column; width: 140px; border: 1px solid #E5E7EB; border-radius: 10px; background: #fff; overflow: hidden; flex-shrink: 0; }
@@ -892,25 +716,9 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
 .us-urun-ust { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .us-urun-ekle { align-self: flex-start; }
 
-/* Hedefleme */
-.us-hedef { display: flex; flex-direction: column; gap: 1rem; }
-.us-hedef-tipleri { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; }
-.us-hedef-tip { display: flex; flex-direction: column; align-items: flex-start; gap: .2rem; padding: .75rem; border: 1px solid #D9E1EA; border-radius: 12px; background: #fff; text-align: left; font: inherit; cursor: pointer; color: #374151; }
-.us-hedef-tip i { color: #94A3B8; }
-.us-hedef-tip strong { font-size: .84rem; }
-.us-hedef-tip small { font-size: .7rem; color: #6B7280; line-height: 1.35; }
-.us-hedef-tip--on { border-color: #B1121B; box-shadow: 0 0 0 3px rgba(177,18,27,.1); }
-.us-hedef-tip--on i { color: #B1121B; }
-.us-envanter { border: 1px solid #E5EBF1; border-radius: 12px; padding: .85rem; background: #FAFBFC; }
-.us-envanter-baslik { display: flex; align-items: center; gap: .4rem; font-size: .86rem; margin-bottom: .6rem; }
-.us-envanter-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .5rem; margin: 0; }
-.us-envanter-grid div { display: flex; flex-direction: column; gap: .1rem; }
-.us-envanter-grid dt { font-size: .68rem; color: #6B7280; }
-.us-envanter-grid dd { margin: 0; font-weight: 700; font-size: .95rem; color: #111827; }
-.us-envanter-ana dd { color: #059669; }
-
 /* Özet */
 .us-ozet { display: flex; flex-direction: column; gap: 1.25rem; }
+/* contain: şerit dar ekranda modalı genişletmez. */
 .us-serit { display: flex; gap: .6rem; overflow-x: auto; padding-bottom: .25rem; contain: inline-size; }
 .us-ozet-liste { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem 1.25rem; margin: 0; }
 .us-ozet-liste div { display: flex; flex-direction: column; gap: .1rem; border-bottom: 1px solid #F1F5F9; padding-bottom: .4rem; }
@@ -926,22 +734,19 @@ onMounted(() => Promise.all([yenile(), tanimlariYukle()]));
 .us-rapor-kpis strong { font-size: 1.1rem; color: #111827; }
 .us-rapor-kpis small { font-size: .72rem; color: #6B7280; }
 .us-rapor-bolum { margin-top: 1.25rem; }
-.us-grafik { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 160px; padding-top: 1.5rem; border-bottom: 1px solid #CBD5E1; }
-.us-grafik-plan { position: absolute; left: 0; right: 0; border-top: 2px dashed #94A3B8; pointer-events: none; }
+.us-grafik { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 160px; margin-top: .75rem; padding-top: 1.5rem; border-bottom: 1px solid #CBD5E1; }
 .us-grafik-sutun { position: relative; flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 0; }
 .us-grafik-sutun:hover { background: rgba(148,163,184,.12); }
 .us-grafik-bar { display: block; width: 100%; max-width: 28px; margin: 0 auto; min-height: 1px; border-radius: 4px 4px 0 0; background: #0D9488; }
 .us-grafik-ipucu { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 2; display: flex; flex-direction: column; gap: .1rem; padding: .4rem .55rem; border-radius: 8px; background: #111827; color: #fff; font-size: .7rem; white-space: nowrap; pointer-events: none; }
 .us-grafik-eksen { display: flex; justify-content: space-between; font-size: .7rem; color: #6B7280; margin-top: .25rem; }
-.us-kaynak { display: flex; flex-wrap: wrap; gap: .5rem; }
-.us-kaynak span { padding: .35rem .7rem; border-radius: 999px; background: #F1F5F9; font-size: .8rem; color: #334155; }
 .us-rapor-bolum summary { cursor: pointer; margin-bottom: .5rem; }
 
 @media (max-width: 760px) {
   .us-search { max-width: none; flex: 1 1 100%; }
   .us-segment { width: 100%; }
   .us-segment-btn { flex: 1 1 auto; }
-  .us-price, .us-rapor-kpis, .us-hedef-tipleri, .us-envanter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .us-rapor-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .us-ozet-liste { grid-template-columns: 1fr; }
   .us-urun { flex-direction: column; }
   .us-step-text small { display: none; }

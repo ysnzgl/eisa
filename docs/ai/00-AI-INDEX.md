@@ -75,7 +75,7 @@ Backend'de kampanya/creative tanımı → Merkezi playlist üretimi → Kiosk'a 
 | Yeni özellik ekleme prosedürü | AI-WORKFLOW.md |
 | Bug düzeltme prosedürü | AI-WORKFLOW.md + AI-RULES.md |
 | **Kiosk provisioning/onay akışı** | **05-cross-project-flows.md + 01-backend.md + 03-kiosk-edge-api-node.md + 06-db-and-api-contracts.md** |
-| Ürün kutucuğu sponsorluğu (eczacı QR ekranı) | 08-dooh-advertising.md + 02-web-panels.md + 06-db-and-api-contracts.md |
+| Eczane paneli sponsorluğu (Eczacı Ekran, Ürün Kutucuğu) | 08-dooh-advertising.md + 02-web-panels.md + 06-db-and-api-contracts.md |
 | Abonelik/sözleşme, faturalandırma, erişim kilidi | 01-backend.md + 02-web-panels.md + 06-db-and-api-contracts.md |
 
 ---
@@ -114,7 +114,7 @@ SuperAdmin → web_panels AbonelikYonetimi → `Sozlesme` (+ opsiyonel `CihazOde
 - **Danışma:** Eczacıya direkt danışma kategorisi (soru akışı gerektirmez)
 - **Campaign (Sponsorluk):** DOOH sponsorluğu (advertiser_name serbest metin, başlangıç/bitiş tarihi, status ACTIVE/PAUSED/COMPLETED). İl/ilçe/eczane hedefleme veya öncelik/garanti **yoktur** (2026-10-16).
 - **Creative:** Kampanyaya ait medya (görsel/video URL + süre)
-- **Ürün Kutucuğu Sponsorluğu** *(2026-12-13)*: `Campaign.kanal=URUN_KUTUSU`; eczacı QR detayında 5 "Sponsorlu" ürün kutusu. Gösterim paketiyle satılır (1.000 gösterim tarifesi), etken madde eşleşmesi önce + teslimat hızına göre adil dağıtım, görünür gösterim/tıklama sayacı. Kiosk/fiş/katkı payına girmez. Bkz. 08-dooh-advertising.md.
+- **Eczane paneli sponsorlukları** *(2026-12-13)*: Eczacı Ekran Sponsorluk (`PharmacyCampaign`) ve Ürün Kutucuğu (`UrunKutusuKampanyasi`, QR detayında 5 "Sponsorlu" kutu). Kiosk sponsorluğundan ayrı: tarife, tahsilat, katkı payı ve gösterim sözü yok; yalnız gösterim/tıklama takibi. Bkz. 08-dooh-advertising.md.
 - **KioskSponsorship:** Bir sponsorluğun bir kiosk'a (cihaz) atanması — tek zaman penceresi (window_start/end_minute) + pencere içinde günlük toplam gösterim `count`, `active_weekdays` (ISO 1-7, null=her gün), opsiyonel start/end_date, is_active. Unique(kiosk, campaign). ScheduleRule/DeliveryRule/kota kavramlarının yerini aldı (2026-10-16).
 - **Playlist:** Kiosk için üretilmiş 60sn sponsorluk döngüsü (date/hour bazlı); yalnız kampanya creative'lerinden oluşur (campaign-only). Uygun creative yoksa playlist boş kalır (boş playlist geçerli) → kiosk kendi idle (bekleme) ekranını gösterir. Filler YOK.
 - **IdleScreenContent:** Bekleme (idle) ekranı başlık/metin içeriği — panelde "İçerik Yönetimi" (app: campaigns, tablo `dooh_idle_screen_contents`; `baslik`, `metin`, `aktif`). Medya/HTML yok, düz metin. Eski **HouseAd** sistemi uçtan uca kaldırıldı (2026-08-16).

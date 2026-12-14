@@ -8,7 +8,7 @@ import { useRoute } from 'vue-router';
 import { toast } from 'vue-sonner';
 import { contractDetails, CURRENT_CONTRACT_VERSION, isSmsContract } from '../../services/contractForm';
 import {
-  listSozlesmeler, createSozlesme, updateSozlesme, saveCihazPlanlari,
+  listSozlesmeler, createSozlesme, updateSozlesme, deleteSozlesme, restoreSozlesme, saveCihazPlanlari,
   listFaturalar, odeFaturaAdmin, uzatSozlesme, getSozlesmeGecmis,
   iptalSozlesme, listTalepler, kararVerTalep, listOdemeler,
   getFaturaAdmin, uploadFaturaPdf,
@@ -21,6 +21,7 @@ import EisaLookup from '../../components/shared/EisaLookup.vue';
 import EczanePicker from '../../components/shared/EczanePicker.vue';
 import SozlesmeMatbu from '../../components/shared/SozlesmeMatbu.vue';
 import FaturaIslemModal from '../../components/shared/FaturaIslemModal.vue';
+import ManuelFaturaModal from '../../components/shared/ManuelFaturaModal.vue';
 import FaturaPdfIndir from '../../components/shared/FaturaPdfIndir.vue';
 import { useConfirm } from '../../composables/useConfirm.js';
 import { useExcelExport } from '../../composables/useExcelExport.js';
@@ -63,10 +64,12 @@ const eczaneOptions = computed(() => eczaneler.value.map((p) => ({
   label: p.name,
   sub: [p.ilAdi, p.ilceAdi].filter(Boolean).join(' / '),
 })));
-// İptal edilen sözleşmeler varsayılan gizli; tik ile görünür (salt-okunur).
+const silinenSozlesmeler = ref([]);
+const silinenleriGoster = ref(false);
+const arsivIslemi = ref(false);
 const showIptal = ref(false);
 const gorunenSozlesmeler = computed(() =>
-  showIptal.value
+  silinenleriGoster.value ? silinenSozlesmeler.value : showIptal.value
     ? sozlesmeler.value
     : sozlesmeler.value.filter((s) => s.durum !== 'IPTAL'));
 
@@ -318,11 +321,36 @@ async function loadSozlesmeler() {
   loading.value = true;
   try {
     const params = route.query.eczane ? { eczane: route.query.eczane } : {};
-    const { data } = await listSozlesmeler(params);
-    sozlesmeler.value = Array.isArray(data) ? data : (data?.results ?? []);
+    const { data } = await listSozlesmeler({ ...params, silinen: 'tumu' });
+    const rows = Array.isArray(data) ? data : (data?.results ?? []);
+    sozlesmeler.value = rows.filter(s => !s.silinme_tarihi);
+    silinenSozlesmeler.value = rows.filter(s => s.silinme_tarihi);
   } catch (e) {
     toast.error(e?.response?.data?.detail || 'Sözleşmeler yüklenemedi.');
   } finally { loading.value = false; }
+}
+
+async function changeArchive(s) {
+  if (arsivIslemi.value) return;
+  const restore = !!s.silinme_tarihi;
+  const ok = await confirm({
+    title: restore ? 'Sözleşmeyi geri al' : 'Sözleşmeyi sil',
+    message: `${s.eczane_ad} · #${s.id} — ` + (restore
+      ? 'Sözleşme eski durumuna dönecek. Aktifse faturalanmamış dönemler bir sonraki kesimde işlenecek.'
+      : 'Sözleşme Silinenler listesine taşınacak ve yeni fatura kesimi duracak. Belgeler, mevcut borçlar ve ödemeler korunacak.'),
+    confirmLabel: restore ? 'Geri al' : 'Sil',
+    variant: restore ? 'cta' : 'danger',
+  });
+  if (!ok) return;
+  arsivIslemi.value = true;
+  try {
+    if (restore) await restoreSozlesme(s.id);
+    else await deleteSozlesme(s.id);
+    toast.success(restore ? 'Sözleşme geri alındı.' : 'Sözleşme Silinenler listesine taşındı.');
+    await loadSozlesmeler();
+  } catch (e) {
+    toast.error(e?.response?.data?.detail || 'Sözleşme işlemi tamamlanamadı.');
+  } finally { arsivIslemi.value = false; }
 }
 
 async function loadFaturalar() {
@@ -711,13 +739,36 @@ const faturaModalOpen = ref(false);
 const faturaModalLoading = ref(false);
 const faturaHedef = ref(null);
 const faturaIslem = ref(null);
+const manuelFatura = ref(null);
+const faturaSozlesmeleri = computed(() => sozlesmeler.value.filter(s => s.tur === 'STANDART' && s.durum === 'AKTIF'));
+
+function openManuelFatura(contractId = null, source = null) {
+  if (!contractId && faturaFilters.eczane) {
+    const matches = faturaSozlesmeleri.value.filter(s => String(s.eczane) === String(faturaFilters.eczane));
+    if (matches.length === 1) contractId = matches[0].id;
+  }
+  manuelFatura.value = { contractId, source };
+}
+
+async function manuelFaturaSaved(invoice) {
+  manuelFatura.value = null;
+  tab.value = 'faturalar';
+  if (faturaFilters.eczane && String(faturaFilters.eczane) !== String(invoice.eczane)) {
+    faturaFilters.eczane = invoice.eczane;
+  }
+  if (invoice.vade_tarihi < faturaFilters.tarih_baslangic) faturaFilters.tarih_baslangic = invoice.vade_tarihi;
+  if (faturaFilters.tarih_bitis && invoice.vade_tarihi > faturaFilters.tarih_bitis) faturaFilters.tarih_bitis = invoice.vade_tarihi;
+  toast.success(`#${invoice.id} numaralı manuel fatura oluşturuldu.`);
+  await loadFaturalar();
+}
 const faturaPdfDosya = ref(null);
 const faturaPdfSaving = ref(false);
 let faturaRequest = 0;
-async function faturaIslemSaved(data) {
+async function faturaIslemSaved(data, replace) {
   faturaIslem.value = null;
   if (faturaHedef.value?.id === data.id) faturaHedef.value = data;
-  toast.success('Fatura işlemi kaydedildi.');
+  toast.success(data.silinme_tarihi ? 'Fatura silindi.' : 'Fatura işlemi kaydedildi.');
+  if (replace) openManuelFatura(data.sozlesme, data);
   await Promise.all([loadFaturalar(), loadOdemeler()]);
 }
 
@@ -942,6 +993,9 @@ function fmtDate(iso) {
         <button class="eisa-icon-btn ay-icon-action" :disabled="billingRunning" :title="billingRunning ? 'Faturalar oluşturuluyor…' : 'Bu dönemin faturalarını oluştur'" :aria-label="billingRunning ? 'Faturalar oluşturuluyor' : 'Bu dönemin faturalarını oluştur'" @click="runFaturalandir">
           <i :class="billingRunning ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-file-invoice-dollar'" aria-hidden="true"></i>
         </button>
+        <button v-if="tab === 'sozlesmeler'" class="eisa-btn eisa-btn-ghost" @click="openManuelFatura()">
+          <i class="fa-solid fa-plus" aria-hidden="true"></i> Manuel Fatura Ekle
+        </button>
         <button v-if="tab === 'sozlesmeler'" class="eisa-btn eisa-btn-cta" :disabled="createLoading" @click="openCreate">
           <i class="fa-solid fa-plus"></i> Yeni Sözleşme
         </button>
@@ -1016,10 +1070,15 @@ function fmtDate(iso) {
     <!-- ── Sözleşmeler ─────────────────────────────────────────────── -->
     <section v-if="tab === 'sozlesmeler'" class="eisa-panel">
       <div class="ay-filter-bar">
-        <label class="iptal-toggle" aria-label="İptaller dahil">
+        <label v-if="!silinenleriGoster" class="iptal-toggle" aria-label="İptaller dahil">
           <input type="checkbox" v-model="showIptal" />
           <span class="iptal-toggle-track"><span class="iptal-toggle-thumb"></span></span>
           <span class="iptal-toggle-text">İptaller dahil</span>
+        </label>
+        <label class="iptal-toggle">
+          <input type="checkbox" aria-label="Silinenler" v-model="silinenleriGoster" />
+          <span class="iptal-toggle-track"><span class="iptal-toggle-thumb"></span></span>
+          <span class="iptal-toggle-text">Silinenler ({{ silinenSozlesmeler.length }})</span>
         </label>
         <span class="ay-filter-result">{{ gorunenSozlesmeler.length }} kayıt</span>
       </div>
@@ -1049,21 +1108,34 @@ function fmtDate(iso) {
                 </template>
                 <span v-else class="cell-muted">—</span>
               </td>
-              <td><span class="eisa-pill" :class="durumPill(s)">{{ durumLabel(s) }}</span></td>
+              <td v-if="s.silinme_tarihi">
+                <span class="eisa-pill eisa-pill-muted">Silindi</span>
+                <span class="ay-cell-sub">{{ new Date(s.silinme_tarihi).toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul' }) }}</span>
+              </td>
+              <td v-else><span class="eisa-pill" :class="durumPill(s)">{{ durumLabel(s) }}</span></td>
               <td class="cell-muted" style="font-size:.75rem;">
                 <span v-if="s.imza_tipi === 'ISLAK'" class="eisa-pill eisa-pill-info" title="Islak imzalı sözleşme; eczacıdan dijital onay istenmez"><i class="fa-solid fa-signature" aria-hidden="true"></i> Islak imzalı</span>
                 <span v-else-if="s.eczaci_onay_tarihi" class="eisa-pill eisa-pill-success" title="Eczacı dijital olarak onayladı"><i class="fa-solid fa-check" aria-hidden="true"></i> Onaylandı</span>
                 <span v-else class="eisa-pill eisa-pill-warning" title="Eczacının dijital onayı bekleniyor"><i class="fa-regular fa-clock" aria-hidden="true"></i> Onay bekliyor</span>
               </td>
-              <td class="cell-actions"><div class="ay-row-actions">
+              <td v-if="s.silinme_tarihi" class="cell-actions"><div class="ay-row-actions">
+                <button class="eisa-icon-btn ay-icon-action" title="Sözleşmeyi Görüntüle" aria-label="Sözleşmeyi Görüntüle" @click="openMatbuAdmin(s)"><i class="fa-solid fa-file-contract" aria-hidden="true"></i></button>
+                <button class="eisa-icon-btn ay-icon-action" title="Sözleşmeyi geri al" aria-label="Sözleşmeyi geri al" :disabled="arsivIslemi" @click="changeArchive(s)"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
+              </div></td>
+              <td v-else class="cell-actions"><div class="ay-row-actions">
+                <button v-if="s.tur === 'STANDART' && s.durum === 'AKTIF'" class="eisa-icon-btn ay-icon-action ay-icon-action--info" title="Manuel fatura ekle" aria-label="Manuel fatura ekle" @click="openManuelFatura(s.id)"><i class="fa-solid fa-file-invoice-dollar" aria-hidden="true"></i></button>
                 <button class="eisa-icon-btn ay-icon-action" title="Düzenle" aria-label="Düzenle" :disabled="s.durum === 'IPTAL'" @click="openEdit(s)"><i class="fa-solid fa-pen"></i></button>
                 <button class="eisa-icon-btn ay-icon-action" title="Sözleşmeyi Görüntüle" aria-label="Sözleşmeyi Görüntüle" @click="openMatbuAdmin(s)"><i class="fa-solid fa-file-contract" aria-hidden="true"></i></button>
                 <button class="eisa-icon-btn ay-icon-action" title="Uzat" aria-label="Uzat" :disabled="s.durum === 'IPTAL'" @click="openUzat(s)"><i class="fa-solid fa-calendar-plus"></i></button>
                 <button v-if="s.durum !== 'IPTAL'" class="eisa-icon-btn ay-icon-action" title="İptal Et" aria-label="İptal Et" @click="openIptal(s)"><i class="fa-solid fa-ban"></i></button>
                 <button class="eisa-icon-btn ay-icon-action" title="Geçmiş" aria-label="Geçmiş" @click="openGecmis(s)"><i class="fa-solid fa-clock-rotate-left"></i></button>
+                <button class="eisa-icon-btn ay-icon-action ay-icon-action--danger" title="Sözleşmeyi sil" aria-label="Sözleşmeyi sil" :disabled="arsivIslemi" @click="changeArchive(s)"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
               </div></td>
             </tr>
-            <tr v-if="!sozlesmeler.length && !loading">
+            <tr v-if="silinenleriGoster && !gorunenSozlesmeler.length && !loading">
+              <td colspan="12" class="empty-row">Silinmiş sözleşme yok.</td>
+            </tr>
+            <tr v-else-if="!silinenleriGoster && !sozlesmeler.length && !loading">
               <td colspan="12" class="empty-row">Henüz sözleşme yok.</td>
             </tr>
             <tr v-else-if="!gorunenSozlesmeler.length && !loading">
@@ -1078,6 +1150,9 @@ function fmtDate(iso) {
     <section v-else-if="tab === 'faturalar'" class="eisa-panel">
       <div class="ay-section-head">
         <div class="ay-section-title"><span class="ay-section-icon"><i class="fa-solid fa-file-invoice-dollar" aria-hidden="true"></i></span><div><h2>Fatura Kayıtları <span class="ay-record-count">{{ faturalar.length }}</span></h2><p>Dönem faturaları ve tahsilat işlemleri</p></div></div>
+        <button class="eisa-btn eisa-btn-cta" @click="openManuelFatura()">
+          <i class="fa-solid fa-plus" aria-hidden="true"></i> Manuel Fatura Ekle
+        </button>
       </div>
       <div class="ay-filter-bar">
         <div class="ay-filter-fields">
@@ -1122,11 +1197,11 @@ function fmtDate(iso) {
                 <span class="ay-cell-sub">Fatura #{{ f.id }} ·
                   <button type="button" class="invoice-pdf-link" @click="openFaturaModal(f)">
                     <i class="fa-solid" :class="f.orijinal_pdf ? 'fa-file-pdf' : 'fa-upload'" aria-hidden="true"></i>
-                    {{ f.orijinal_pdf ? 'PDF yüklendi' : 'PDF ekle' }}
+                    {{ f.orijinal_pdf ? 'PDF yüklendi' : f.durum === 'IPTAL' ? 'Detay' : 'PDF ekle' }}
                   </button>
                 </span>
               </td>
-              <td>{{ f.tip_display }}</td>
+              <td>{{ f.tip_display }} <span v-if="f.manuel" class="eisa-pill eisa-pill-info">Manuel</span></td>
               <td>{{ f.donem }}<span v-if="f.kullanim_ek_gun" class="ay-cell-sub">{{ f.kullanim_ek_gun }} günlük kıst</span></td>
               <td>{{ f.taksit_no ?? '—' }}</td>
               <td class="ay-money"><strong>{{ fmtTL(f.tutar) }}</strong></td>
@@ -1141,11 +1216,14 @@ function fmtDate(iso) {
                         class="eisa-icon-btn ay-icon-action ay-icon-action--success" title="Manuel tahsilat kaydet" aria-label="Manuel tahsilat kaydet" @click="openOdemeModal(f)">
                   <i class="fa-solid fa-check" aria-hidden="true"></i>
                 </button>
-                <button class="eisa-icon-btn ay-icon-action ay-icon-action--info" title="Faturayı yeniden oluştur" aria-label="Faturayı yeniden oluştur" @click="faturaIslem = { fatura: f, action: 'yeniden-olustur' }">
+                <button v-if="!f.manuel" class="eisa-icon-btn ay-icon-action ay-icon-action--info" title="Faturayı yeniden oluştur" aria-label="Faturayı yeniden oluştur" @click="faturaIslem = { fatura: f, action: 'yeniden-olustur' }">
                   <i class="fa-solid fa-rotate" aria-hidden="true"></i>
                 </button>
                 <button v-if="f.durum !== 'IPTAL'" class="eisa-icon-btn ay-icon-action ay-icon-action--danger" title="Faturayı iptal et" aria-label="Faturayı iptal et" @click="faturaIslem = { fatura: f, action: 'iptal' }">
                   <i class="fa-solid fa-ban" aria-hidden="true"></i>
+                </button>
+                <button v-else class="eisa-icon-btn ay-icon-action ay-icon-action--danger" title="Faturayı sil" aria-label="Faturayı sil" @click="faturaIslem = { fatura: f, action: 'sil' }">
+                  <i class="fa-solid fa-trash" aria-hidden="true"></i>
                 </button>
                 <button v-if="f.aktif_tahsilat_var" class="eisa-icon-btn ay-icon-action ay-icon-action--warning" title="Tahsilat kaydını geri al" aria-label="Tahsilat kaydını geri al" @click="faturaIslem = { fatura: f, action: 'odemeyi-geri-al' }">
                   <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
@@ -1357,10 +1435,11 @@ function fmtDate(iso) {
                 <p><strong>Tip:</strong> {{ faturaHedef.tip_display }}</p>
                 <p><strong>Kesim:</strong> {{ faturaHedef.kesim_tarihi || '—' }}</p>
                 <p><strong>Son ödeme:</strong> {{ faturaHedef.vade_tarihi || '—' }}</p>
-                <p><strong>Durum:</strong> {{ faturaHedef.durum_display }}</p>
+                <p><strong>Durum:</strong> {{ faturaHedef.silinme_tarihi ? 'Silindi' : faturaHedef.durum_display }}</p>
+                <p v-if="faturaHedef.manuel"><strong>Manuel fatura</strong> · {{ faturaHedef.aciklama }}</p>
               </div>
 
-              <section v-if="faturaHedef.surum" class="invoice-pdf" aria-label="Orijinal fatura PDF’si">
+              <section v-if="faturaHedef.surum && !faturaHedef.silinme_tarihi && (faturaHedef.durum !== 'IPTAL' || faturaHedef.orijinal_pdf)" class="invoice-pdf" aria-label="Orijinal fatura PDF’si">
                 <div class="invoice-pdf-row">
                   <div>
                     <strong>Orijinal fatura PDF’si</strong>
@@ -1373,7 +1452,7 @@ function fmtDate(iso) {
                   <div class="invoice-pdf-actions">
                     <FaturaPdfIndir v-if="faturaHedef.orijinal_pdf" :fatura-id="faturaHedef.id" admin />
                     <input ref="pdfInput" type="file" accept=".pdf,application/pdf" hidden @change="selectFaturaPdf" />
-                    <button type="button" class="eisa-btn eisa-btn-ghost eisa-btn--sm" :disabled="faturaPdfSaving" @click="$refs.pdfInput.click()">
+                    <button v-if="faturaHedef.durum !== 'IPTAL'" type="button" class="eisa-btn eisa-btn-ghost eisa-btn--sm" :disabled="faturaPdfSaving" @click="$refs.pdfInput.click()">
                       <i class="fa-solid fa-upload" aria-hidden="true"></i>
                       {{ faturaHedef.orijinal_pdf ? 'Yeni PDF seç' : 'PDF seç' }}
                     </button>
@@ -1435,7 +1514,11 @@ function fmtDate(iso) {
       </div>
     </Teleport>
 
-    <FaturaIslemModal v-if="faturaIslem" :fatura="faturaIslem.fatura" :action="faturaIslem.action" @close="faturaIslem = null" @saved="faturaIslemSaved" />
+    <FaturaIslemModal v-if="faturaIslem" :fatura="faturaIslem.fatura" :action="faturaIslem.action"
+      :can-replace="faturaSozlesmeleri.some(s => s.id === faturaIslem.fatura.sozlesme)"
+      @close="faturaIslem = null" @saved="faturaIslemSaved" />
+    <ManuelFaturaModal v-if="manuelFatura" v-bind="manuelFatura" :contracts="faturaSozlesmeleri"
+      @close="manuelFatura = null" @saved="manuelFaturaSaved" />
 
     <!-- ── Fiyat tanımları modal ─────────────────────────────────── -->
     <Teleport to="body">
@@ -1892,7 +1975,7 @@ function fmtDate(iso) {
 
 <style scoped>
 /* Fatura ve ödeme listeleri */
-.ay-section-head { padding:1.25rem 1.4rem; border-bottom:1px solid var(--border-default); }
+.ay-section-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.8rem; padding:1.25rem 1.4rem; border-bottom:1px solid var(--border-default); }
 .ay-section-title { display:flex; align-items:center; gap:.85rem; }
 .ay-section-title h2 { display:flex; align-items:center; gap:.6rem; margin:0; font-size:1rem; font-weight:700; color:var(--text-primary); }
 .ay-section-title p { margin:.25rem 0 0; font-size:.78rem; color:var(--text-secondary); }

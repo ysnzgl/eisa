@@ -264,6 +264,8 @@ function targetSummary(c) {
   if (c.target_ilceler?.length)    parts.push(`${c.target_ilceler.length} ilçe`);
   return parts.join(', ') || '—';
 }
+
+const fmtSayi = (v) => Number(v || 0).toLocaleString('tr-TR');
 </script>
 
 <template>
@@ -278,7 +280,7 @@ function targetSummary(c) {
       </div>
 
       <div class="eisa-panel-body">
-        <p class="ph-desc">Eczacı panelinde gösterilen kampanyalar. Kiosk playlist sisteminden bağımsızdır.</p>
+        <p class="ph-desc">Eczacı panelinde gösterilen kampanyalar. Kiosk playlist sisteminden bağımsızdır; gösterim sözü verilmez, kaç kez gösterildiği takip edilir.</p>
 
         <div v-if="loading" class="ph-loading">
           <i class="fa-solid fa-spinner fa-spin"></i> Yükleniyor…
@@ -293,13 +295,14 @@ function targetSummary(c) {
               <th>Bitiş</th>
               <th>Süre</th>
               <th>Hedef</th>
+              <th class="ph-num-col">Gösterim</th>
               <th>Durum</th>
               <th class="actions-col"></th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="!campaigns.length">
-              <td colspan="8" class="empty-row">Henüz kampanya yok.</td>
+              <td colspan="9" class="empty-row">Henüz kampanya yok.</td>
             </tr>
             <tr v-for="c in campaigns" :key="c.id">
               <td>
@@ -313,6 +316,10 @@ function targetSummary(c) {
               <td class="cell-muted">{{ fmtDate(c.end_at) }}</td>
               <td class="cell-muted">{{ c.duration_seconds }} sn</td>
               <td class="cell-muted small">{{ targetSummary(c) }}</td>
+              <td class="ph-num-col" :title="`Alt şerit ${fmtSayi(c.gosterim?.serit)} · Bekleme ekranı ${fmtSayi(c.gosterim?.bekleme)}`">
+                <strong>{{ fmtSayi(c.gosterim?.toplam) }}</strong>
+                <span class="cell-muted small ph-son7">son 7 gün {{ fmtSayi(c.gosterim?.son_7_gun) }}</span>
+              </td>
               <td>
                 <span class="eisa-pill" :class="c.is_active ? 'eisa-pill-success' : 'eisa-pill-muted'">
                   {{ c.is_active ? 'Aktif' : 'Pasif' }}
@@ -468,6 +475,8 @@ function targetSummary(c) {
 </template>
 
 <style scoped>
+.ph-num-col { text-align: right; white-space: nowrap; }
+.ph-son7 { display: block; }
 .ph-camp-root { padding: 1.5rem; }
 .ph-desc { font-size: .875rem; color: #6B7280; margin: 0 0 1rem; }
 .ph-loading { text-align: center; padding: 2rem; color: #6B7280; }

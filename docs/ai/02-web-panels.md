@@ -1,5 +1,9 @@
 # Web Panels — Vue 3 + Vite + Pinia + Tailwind CSS
 
+## Vade ve sözleşme arşivi (2026-12-13)
+
+Yeni eczane ve yeni sözleşme formlarındaki varsayılan vade aktivasyon + öteleme + 10 gündür. Elle seçilen tarih korunur. Geçmiş başlangıçlarda kullanım faturalarının adedi ve toplamı gösterilir. Abonelik Yönetimi'nde Silinenler filtresi belge görüntüleme ve geri almayı açar.
+
 ## Orijinal fatura PDF’si (2026-12-13)
 
 Yönetici **Abonelik ve Ödeme → Faturalar → PDF ekle** üzerinden dosyayı seçer, eczaneyi kontrol eder ve kaydeder. **PDF yüklendi** bağlantısı aynı ekranda indirmeye ve değiştirmeye izin verir. Eczacı **Hesabım ve Ödemeler → Faturalarım → PDF indir** ile dosyayı alır. Her iki panelde `FaturaPdfIndir.vue` oturum üzerinden indirme yapar.
@@ -12,15 +16,14 @@ Yönetici **Abonelik ve Ödeme → Faturalar → PDF ekle** üzerinden dosyayı 
 
 `SozlesmeForm` yeni sürümde eczane/eczacı, SMS cep telefonu, banka/depozito, teslim personeli/saati ve taksit takvimi alanlarını içerir. Ek-1 sabit matrisine göre 24 ay + en fazla 6 ay öteleme, peşin/2/4 ay/tahsis kullanılır. Yönetici yeni kayıt, talep onayı ve eczane oluşturma aynı alanları iletir. `SozlesmeMatbu` eczacıya Bölüm J kutusu + SMS kodu, Ek-2 sekmesi ve PDF indirme sunar. Onaylı form salt okunur; imzalı Ek-2 ayrı yüklenir. [Akış](../abonelik-sozlesme-v2-2026-12-13.md).
 
-## Ürün Kutucuğu Sponsorluk (2026-12-13)
+## Eczane Paneli Sponsorlukları (2026-12-13)
 
-- **Eczacı QR detayı:** `QrSessionCard` içinde, etken madde seçiminin altında `components/pharmacist/SponsorUrunKutulari.vue` en fazla 5 kutu gösterir (en fazla 180×240, 3:4, "Sponsorlu" rozeti + ürün adı). Yalnız `readonly=false` (eczacı) görünümünde yüklenir; admin oturum detayında yoktur. Gösterim: kutu ≥%50 görünür 1 sn kalınca bir kez; tıklama: büyük görsel açılır (yalnız X ile kapanır) ve tıklama bildirilir. Servis çağrıları `__silent`; hata olursa bölüm gizlenir, satış akışı etkilenmez. `SessionDetailModal` en fazla 1000px; dar ekranda şerit kendi içinde yatay kayar (`contain: inline-size`).
-- **Admin ekranı:** `/admin/urun-sponsorluklari` (`views/admin/UrunSponsorluklari.vue`, menü: Sponsorluk & Yayın → Ürün Kutucuğu Sponsorluk). KPI'lar (aktif, toplam görünür gösterim, teslimatı geride, paketi tamamlanan), arama + durum segmenti, teslimat ilerleme çubuğu (Planda/Geride/Tamamlandı/Başlamadı), tıklama oranı; Rapor, Düzenle, Duraklat/Sürdür, Sil.
-- **Tanım modalı (4 adım):** Bilgiler (Ürün Kutucuğu tarifesi, gösterim paketi, tarih, KDV dahil tutar ve günlük ortalama) → Ürünler (3:4, ≥360×480, ≤500 KB PNG/JPG/WebP istemcide doğrulanır; ad, etken maddeler, yayında, sıralama; en fazla 10) → Hedefleme (tüm/bölge/il-ilçe/seçili eczaneler + tahmini envanter; paket satılabiliri aşarsa uyarı, kayıt engellenmez) → Özet (eczacının göreceği 5'li şerit önizlemesi).
-- **Rapor:** teslim/hedef, teslimat hızı, tıklama, bonus; günlük gösterim çubukları + plan çizgisi (hover ipucu), gösterim kaynağı (eşleşme/adil dağıtım/bonus), ürün ve ilk 10 eczane tabloları, günlük tablo, çok sayfalı Excel.
-- **Diğer ekranlar:** Sponsorluk Tarifeleri'nde "Ürün kutucuğu sponsorluğu" türü (1.000 gösterim bedeli, cihaz aralığı gizli). Sponsorluk Tanımları tarife listesinde bu tür görünmez. Sponsor Tahsilatları `?kanal=TUMU` ile tüm kampanyaları listeler; ürün kutucuğu tahsilatında "Katkı payı yok" görünür ve katkı hesaplama düğmesi yoktur.
-- **Testler:** `components/__tests__/sponsor_urun_kutulari.test.js`, `views/admin/__tests__/urun_sponsorluklari.test.js`, görsel akış `tests/visual/urun-kutusu.spec.js` (sentetik API).
+Kiosk sponsorluğundan ayrıdır; menüde **Eczane Paneli Sponsorluk** grubu (Eczacı Ekran Sponsorluk, Ürün Kutucuğu Sponsorluk). Kiosk grubu **Kiosk Sponsorluk & Yayın** adını aldı. Tarife, paket ve gösterim sözü yoktur; yalnız gösterim takip edilir.
 
+- **Eczacı Ekran Sponsorluk:** `PharmacistCampaignDisplay` her rotasyonda görünen kampanyayı (alt şerit `SERIT`, 90 sn bekleme ekranı `BEKLEME`) sayar; sekme gizliyken saymaz. Sayılar 5 dakikada bir, sekme gizlenince ve bileşen kapanırken `POST pharmacy-campaigns/gosterim/` ile sessiz gönderilir; hata olursa sonraki gönderime eklenir. Admin `PharmacyCampaigns` listesinde **Gösterim** sütunu (toplam + son 7 gün; şerit/bekleme ipucunda).
+- **Ürün Kutucuğu — eczacı QR detayı:** `QrSessionCard` içinde etken madde seçiminin altında `components/pharmacist/SponsorUrunKutulari.vue` en fazla 5 kutu gösterir (en fazla 180×240, 3:4, "Sponsorlu" rozeti + ürün adı). Yalnız `readonly=false` (eczacı) görünümünde yüklenir. Gösterim: kutu ≥%50 görünür 1 sn kalınca bir kez; tıklama: büyük görsel açılır (yalnız X ile kapanır). Servis çağrıları `__silent`; hata olursa bölüm gizlenir. `SessionDetailModal` en fazla 1000px; dar ekranda şerit kendi içinde yatay kayar (`contain: inline-size`).
+- **Ürün Kutucuğu — admin:** `/admin/urun-sponsorluklari` (`views/admin/UrunSponsorluklari.vue`). KPI'lar (yayında, toplam gösterim, toplam tıklama, tıklama oranı), arama + durum (Yayında/Planlı/Pasif/Süresi doldu), satırda gösterim + kutu payı, tıklama + oran; Rapor, Düzenle, Aktif/Pasif, Sil. Modal 4 adım: Bilgiler (ad, sponsor, aktif, tarih) → Ürünler (3:4, ≥360×480, ≤500 KB PNG/JPG/WebP istemcide doğrulanır; ad, etken maddeler, yayında, sıra; en fazla 10) → Hedefleme (eczane/il/ilçe, en az biri) → Özet (5'li şerit önizlemesi). Rapor: gösterim, tıklama, kutu payı, eşleşme; günlük gösterim çubukları (hover ipucu), ürün ve ilk 10 eczane tabloları, günlük tablo, çok sayfalı Excel.
+- **Testler:** `components/__tests__/sponsor_urun_kutulari.test.js`, `components/__tests__/pharmacist_campaign_gosterim.test.js`, `views/admin/__tests__/urun_sponsorluklari.test.js`, görsel akış `tests/visual/urun-kutusu.spec.js` (sentetik API).
 ## Modal kapatma kuralı (2026-12-13)
 
 - Panel modalları, çekmeceleri (`WsCekmece`) ve onay pencereleri backdrop'a (boşluğa) tıklanınca veya `Escape` ile **kapanmaz**. Kapatma yalnız açık düğmelerle yapılır: başlıktaki çarpı (X) ve varsa footer'daki Vazgeç/İptal/Kapat. Yarım kalan form verisinin yanlışlıkla kaybolması önlenir.

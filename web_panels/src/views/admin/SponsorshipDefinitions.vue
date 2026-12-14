@@ -78,9 +78,7 @@ async function loadCommercialDefinitions() {
     const [tariffResponse, regionResponse] = await Promise.all([
       listSponsorshipTariffs({ aktif: 1 }), listSponsorshipRegions(),
     ]);
-    // Ürün Kutucuğu tarifeleri kendi ekranında kullanılır.
-    tariffs.value = (Array.isArray(tariffResponse.data) ? tariffResponse.data : (tariffResponse.data?.results ?? []))
-      .filter((t) => t.tur !== 'URUN_KUTUSU');
+    tariffs.value = Array.isArray(tariffResponse.data) ? tariffResponse.data : (tariffResponse.data?.results ?? []);
     regions.value = Array.isArray(regionResponse.data) ? regionResponse.data : (regionResponse.data?.results ?? []);
   } catch { toast.error('Tarife ve bölge tanımları yüklenemedi.'); }
 }

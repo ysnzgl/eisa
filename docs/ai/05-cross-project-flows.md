@@ -1,5 +1,9 @@
 # Cross-Project Flows — Backend ↔ web_panels ↔ kiosk_edge
 
+## Silinen sözleşmeler (2026-12-13)
+
+Yönetici sözleşmeyi sildiğinde bekleyen SMS geçersizleşir, eczacı ve faturalama sorguları kaydı dışlar. Önceki faturalar ve tahsilatlar korunur. Yönetici geri alırken tarih çakışması denetlenir. Aktif sözleşmenin eksik dönemleri sonraki faturalama işinde işlenir.
+
 ## Muhasebeden portala fatura aktarımı (2026-12-13)
 
 Yönetici muhasebe programından aldığı PDF’yi mevcut portal faturasına elle ekler. Yükleme yeni borç veya tahsilat oluşturmaz. Eczane ödeme durumundan bağımsız olarak kendi belgesini indirebilir. Yönetici PDF’yi değiştirdiğinde ya da faturayı yeniden oluşturduğunda sistem eski PDF’yi arşivler. Yeniden hesaplama sonrası güncel belgenin yüklenmesi gerekir.
@@ -513,9 +517,8 @@ Eczacı (web_panels/QrScan.vue)
   → Normalize detay `source`: kiosk snapshot'ında olan `RECOMMENDED`, yalnız completion seçimine eklenen `PHARMACIST_ADDED`
   → POST /api/analytics/sessions/{id}/mark-reviewed/ (yalnız eczacı, idempotent)
   → POST /api/campaigns/v2/urun-kutulari/oturumlar/{id}/ → en fazla 5 "Sponsorlu" ürün kutusu
-     (eşleşen etken madde önce, sonra adil teslimat sırası; görünür gösterim/tıklama ayrı POST)
-     Kiosk ve QR fişine gitmez; admin görünümünde çağrılmaz.
-```
+     (eczane paneli sponsorluğu: eşleşen etken madde önce, sonra eşit pay; gösterim/tıklama ayrı POST)
+     Kiosk ve QR fişine gitmez; admin görünümünde çağrılmaz.```
 
 **5.3. Danışmanlık Sonuçlandırma (Eczacı)**
 ```

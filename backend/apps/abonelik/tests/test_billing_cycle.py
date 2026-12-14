@@ -121,3 +121,23 @@ def test_unchanged_old_template_uses_original_terms(admin_client, payload):
     s.ek1_docx_snapshot = None
     assert "fatura kesim tarihini takip eden 7 iş günü" in contract_preview_html(s)[0]
 
+
+@pytest.mark.parametrize("due", [None, "2026-12-15"])
+def test_past_pharmacy_contract_uses_historical_schedule_and_actual_invoice_dates(
+        admin_client, payload, eczane, eczane_kimlik, due):
+    payload.pop("eczane")
+    payload.update(baslangic_tarihi="2026-10-31", oteleme_ay=1, ilk_fatura_odeme_tarihi=due)
+    quote = admin_client.post(api + "fatura-onizleme/", payload, format="json").json()["fatura"]
+    result = admin_client.post("/api/pharmacies/", {
+        **eczane_kimlik, "ad": "Geçmiş", "il": eczane.il_id, "ilce": eczane.ilce_id, "sozlesme": payload,
+    }, format="json")
+    assert result.status_code == 201, result.data
+    s = Sozlesme.objects.get(eczane_id=result.data["id"])
+    assert s.ilk_fatura_odeme_tarihi == date(due or "2026-12-10")
+    invoices = list(s.faturalar.order_by("hizmet_baslangic"))
+    assert invoices[0].hizmet_baslangic == date("2026-11-30")
+    assert len(invoices) == quote["fatura_sayisi"] > 1
+    assert sum(f.tutar for f in invoices) == Decimal(quote["toplam_tutar"])
+    assert all(f.kesim_tarihi == date("2027-03-01") and f.vade_tarihi == date("2027-03-11") for f in invoices)
+    assert run(s, "2027-03-01") == 0
+

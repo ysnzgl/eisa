@@ -93,7 +93,8 @@ async function load() {
       listMySponsorContributions(),
     ]);
     hesap.value = h.data;
-    faturalar.value = Array.isArray(f.data) ? f.data : (f.data?.results ?? []);
+    faturalar.value = (Array.isArray(f.data) ? f.data : (f.data?.results ?? []))
+      .filter(invoice => invoice.durum !== 'IPTAL' && !invoice.silinme_tarihi);
     odemeler.value = o.data ?? [];
     hareketler.value = hr.data ?? [];
     talepler.value = t.data ?? [];
@@ -192,7 +193,7 @@ function tipLabel(t) {
     KULLANIM_BEDELI: 'Kullanım Bedeli',
     CIHAZ_TAKSIT: 'Cihaz Taksiti',
     CIHAZ_KIRA: 'Cihaz Kira Bedeli',
-    BIRLESIK: 'Birleşik Aylık Fatura (Eski)',
+    BIRLESIK: 'Birleşik Fatura',
   }[t] || t;
 }
 const HAREKET_ICON = {
@@ -344,7 +345,7 @@ const HAREKET_ICON = {
           <thead><tr><th>Tip</th><th>Dönem</th><th>Taksit</th><th>Tutar</th><th>Kesim</th><th>Son ödeme</th><th>Durum</th><th>Orijinal fatura</th><th>Ödeme</th></tr></thead>
           <tbody>
             <tr v-for="f in faturalar" :key="f.id" class="invoice-row">
-              <td class="invoice-type">{{ tipLabel(f.tip) }}</td>
+              <td class="invoice-type">{{ tipLabel(f.tip) }}<div v-if="f.manuel && f.aciklama" class="cell-muted">{{ f.aciklama }}</div></td>
               <td data-label="Dönem">{{ f.donem }}</td>
               <td data-label="Taksit">{{ f.taksit_no ?? '—' }}</td>
               <td data-label="Tutar" class="invoice-amount">

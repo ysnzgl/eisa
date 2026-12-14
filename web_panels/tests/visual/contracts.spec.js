@@ -19,7 +19,8 @@ async function fixtures(page) {
     const url = new URL(request.url());
     const path = url.pathname;
     let data = [];
-    if (path === '/api/campaigns/v2/bolgeler/') data = [region];
+    if (path === '/api/auth/csrf/') data = { csrfToken: 'test-csrf' };
+    else if (path === '/api/campaigns/v2/bolgeler/') data = [region];
     else if (path === '/api/campaigns/v2/tarifeler/') data = [tariff];
     else if (path === '/api/pharmacies/cihazlar/') data = [physical];
     else if (path === '/api/pharmacies/') data = [pharmacy];
@@ -105,12 +106,13 @@ test('sözleşme cihaz planında seri seçimi kayda taşınır', async ({ page }
   await selector.locator('.eisa-multi-lookup__chip').click();
   await selector.getByPlaceholder('Kayıtlı seri numarasını seçin…').click();
   await selector.getByRole('button').filter({ hasText: physical.seri_no }).click();
-  await expect(dialog.getByLabel('Cihaz Bilgisi', { exact: true })).toHaveValue('e-isa K21');
+  const deviceInfo = `${physical.marka} ${physical.model} ${physical.ekran_boyutu}`;
+  await expect(dialog.getByLabel('Cihaz Bilgisi', { exact: true })).toHaveValue(deviceInfo);
   await dialog.getByLabel('Cihaz Bilgisi', { exact: true }).click();
   await capture(page, info, 'contract-device-selection-desktop.png');
   const saved = page.waitForRequest(req => req.url().endsWith('/api/abonelik/sozlesmeler/1/') && req.method() === 'PATCH');
   await dialog.getByRole('button', { name: 'Kaydet', exact: true }).click();
-  expect((await saved).postDataJSON().cihaz_planlari[0]).toMatchObject({ cihazlar: [1], adet: 1 });
+  expect((await saved).postDataJSON().cihaz_planlari[0]).toMatchObject({ cihazlar: [1], adet: 1, cihaz_bilgisi: deviceInfo });
 });
 
 test('sözleşmede dolu önizleme, Ek-2 sekmesi ve indirme', async ({ page }, info) => {

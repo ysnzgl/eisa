@@ -1,6 +1,20 @@
 # AI Changelog — Dokümantasyon ve Kod Değişiklikleri
 
+## 2026-12-14
+
+### Eczane paneli ve ürün kutusu geçişi
+
+İlk `campaigns.0038` sürümünün uygulandığı veritabanlarında tablo çakışması giderildi. [Korumalı geçiş](08-dooh-advertising.md) eski ücretli kayıt varsa durur. Geçiş testleri paket ve bonus değerlerini, kiosk kampanyalarını ve önceden kurulmuş panelin sayaçlarını kontrol eder. Playwright sözleşme senaryolarında CSRF yanıtı ve seri seçiminden sonra kaydedilen ekran boyutu doğrulaması güncellendi.
+
+### Manuel fatura ve vergi daireleri
+
+Yönetici paneline manuel fatura oluşturma ve mantıksal silme, eczane formuna il bazında vergi dairesi seçimi eklendi. [Veritabanı ve API değişiklikleri](06-db-and-api-contracts.md).
+
 ## 2026-12-13
+
+### Sözleşme vade önerisi, geçmiş tarih ve mantıksal silme
+
+Yeni eczane için düzenlenebilir otomatik vade, geçmiş dönem kullanım faturalarının önizlemesi, silinen sözleşme filtresi ve geri alma eklendi. `abonelik.0030` gereklidir. [Akış ve faturalama](../abonelik-sozlesme-v2-2026-12-13.md).
 
 ### Muhasebe faturalarının PDF olarak paylaşılması
 
@@ -10,13 +24,12 @@
 
 Yeni Ek-1 sürümü v2.1, migration `abonelik.0028`. Yönetici ilk ödeme tarihi seçebilir ve onaydan sonra da sonraki dönemi değiştirebilir. İlk fark ve peşin ay tek faturada birleşir. Önizleme, eczacı ekranı ve günlük iş aynı hesaplamayı kullanır. Eski faturalar ve onaylı belgeler korunur. [Hesap örneği ve API](../abonelik-sozlesme-v2-2026-12-13.md).
 
-### [Sponsorluk] Ürün Kutucuğu Sponsorluğu — eczacı QR detayında 5 sponsorlu kutu
+### [Sponsorluk] Eczane paneli sponsorlukları kiosk sponsorluğundan ayrıldı; Ürün Kutucuğu eklendi
 
-**Değişiklik:** Yeni sponsorluk kanalı `Campaign.kanal=URUN_KUTUSU`; `UrunSponsorluk`, `SponsorUrun`, `OturumSponsorUrun` (migration `campaigns.0038`). Gösterim paketiyle satılır (tarife türü `URUN_KUTUSU`, KDV dahil 1.000 gösterim bedeli). Oturum başına bir kez seçim: etken madde eşleşmesi önce, boş kutular teslimat hızına göre adil sırayla, paketi dolanlar bonus. Görünür gösterim (%50/1 sn) ve tıklama tekil sayılır; paket aşılmaz.
-**Panel:** Eczacı QR kartında `SponsorUrunKutulari`; admin `/admin/urun-sponsorluklari` (4 adımlı tanım, tahmini envanter, rapor + Excel); tarife ekranında yeni tür; tahsilat ekranında katkı payı yok.
-**İzolasyon:** Kiosk sync/playlist/fişe veri gitmez; kampanya listesi varsayılan kiosk kanalı; creative/kiosk ataması ve katkı payı hesabı reddedilir; admin aktif reklam sayısına girmez.
-**Doğrulama:** Backend 908 geçti/1 atlandı (yeni `test_urun_kutusu.py` 23 test: eşleşme, dolgu, 10 sponsor/5 kutu adil dağıtım, bonus, tekil sayım, eczane izolasyonu, katkı/kiosk izolasyonu). Web Vitest 226/226, production build, Playwright görsel akış 2/2 (masaüstü + mobil ekran görüntüleri incelendi). Dağıtımda `migrate` gerekir.
-
+**Değişiklik:** Eczacının QR detayında 5 "Sponsorlu" ürün kutusu (`UrunKutusuKampanyasi`, `SponsorUrun`, `OturumSponsorUrun`). Eczacı Ekran Sponsorluk ile aynı mantık (tarih, aktif, eczane/il/ilçe hedefi); tarife, paket ve gösterim sözü yok. Kutular oturum başına bir kez seçilir: etken madde eşleşmesi önce, kalanlar eşit pay sayacıyla (`seçilme / aday oturum`). Görünür gösterim (%50/1 sn) ve tıklama tekil sayılır. Eczacı Ekran Sponsorluk'a gösterim takibi eklendi (`PharmacyCampaignGosterim`, şerit/bekleme, toplu bildirim). Migration `campaigns.0038_eczane_paneli_urun_kutusu_ve_gosterim`.
+**Ayrım:** Aynı gün yapılan ilk tasarımdaki `Campaign.kanal`, `URUN_KUTUSU` tarife türü, paket/hız/bonus ve envanter geri alındı; kiosk sponsorluk ekranları, tarife, tahsilat ve katkı payı akışı önceki halinde. Menü: "Kiosk Sponsorluk & Yayın" ve "Eczane Paneli Sponsorluk" ayrı gruplar.
+**Panel:** `SponsorUrunKutulari` (QR kartı), `/admin/urun-sponsorluklari` (4 adımlı tanım + takip raporu/Excel), Eczacı Ekran listesinde Gösterim sütunu.
+**Doğrulama:** Backend `test_urun_kutusu.py` 22 test (eşleşme, dağıtım, 10 sponsor/5 kutu eşit pay, sonradan eklenen sponsor, tekil sayım, eczane izolasyonu, panel gösterim bildirimi). Web Vitest 239/239, production build, Playwright görsel akış 3/3. Yerel PostgreSQL'e uygulandı.
 ### [Abonelik] Sözleşme v2, SMS onayı ve PDF teslim tutanağı
 
 **Değişiklik:** Kullanıcının v2 Word kaynakları sürümlü eklendi; eski onaylar korunur. Ek-1'in sabit düzeni ve matris fiyatları, form alanları, 6 ay öteleme sınırı, ayrı taksit takvimi, iki belge kopyası ve onay kanıtları uygulandı. SMS süre/deneme/gönderim sınırları, önemli hükümler kabulü ve güvenilen proxy IP çözümlemesi eklendi. Ek-2 PDF ve eczacı erişimi; ıslak teslim yüklemesi dijital onaydan ayrıldı.

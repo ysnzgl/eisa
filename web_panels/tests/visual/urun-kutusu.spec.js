@@ -1,26 +1,26 @@
 import { test, expect } from '@playwright/test';
 
-// Ürün kutucuğu sponsorluğu: sentetik API verileriyle admin tanım/rapor ekranı ve eczacı QR detayı.
+// Eczane paneli sponsorlukları: sentetik API verileriyle ürün kutusu admin ekranı,
+// Eczacı Ekran Sponsorluk gösterim sütunu ve eczacı QR detayı.
 const gorsel = (renk, metin) => `data:image/svg+xml,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="480"><rect width="360" height="480" fill="${renk}"/><text x="180" y="250" font-size="34" font-family="sans-serif" fill="#fff" text-anchor="middle">${metin}</text></svg>`,
 )}`;
 const urun = (id, ad, renk, etken = []) => ({ id, ad, gorsel_url: gorsel(renk, ad.split(' ')[0]), object_key: null, etken_maddeler: etken, etken_madde_adlari: [], aktif: true, sira: 0, secilme_sayisi: 0 });
-const tariff = { id: 7, ad: 'Ürün Kutucuğu CPM', tur: 'URUN_KUTUSU', min_cihaz: 1, max_cihaz: null, brut_bedel: '250.00', kdv_orani: 20, gecerlilik_baslangic: '2026-01-01', gecerlilik_bitis: null, aktif: true };
 const kampanya = {
-  id: 'c1', kanal: 'URUN_KUTUSU', name: 'Magnezyum Ocak', advertiser_name: 'Sponsor İlaç A.Ş.', status: 'ACTIVE', effective_state: 'ACTIVE',
-  sponsorluk_tarifesi: 7, tarife_snapshot: { ad: tariff.ad, brut_bedel: '250.00', kdv_orani: 20 }, bolge: null,
-  start_date: '2026-12-01T00:00:00+03:00', end_date: '2026-12-31T00:00:00+03:00', hedef_gosterim: 20000,
-  hedef_tipi: 'IL_ILCE', hedef_iller: [38], hedef_ilceler: [], hedef_eczaneler: [], hedef_ilce_detaylari: [],
+  id: 'c1', name: 'Magnezyum Ocak', sponsor_adi: 'Sponsor İlaç A.Ş.', is_active: true,
+  start_at: '2026-12-01T00:00:00+03:00', end_at: '2027-01-31T00:00:00+03:00',
+  target_pharmacies: [], target_iller: [38], target_ilceler: [], hedef_ilce_detaylari: [],
   urunler: [urun('u1', 'Magnezyum 30 Tablet', '#0D9488', [3])],
-  sayac: { hedef_gosterim: 20000, gosterim: 5200, bonus_gosterim: 0, secilme: 6400, tiklama: 74, beklenen_gosterim: 8400, teslimat_hizi: 0.619, ilerleme: 0.26, tiklama_orani: 0.0142 },
+  sayac: { uygun_oturum: 9100, secilme: 6400, gosterim: 5200, tiklama: 74, kutu_payi: 0.7033, tiklama_orani: 0.0142 },
 };
 const rapor = {
   ozet: kampanya.sayac,
-  gunluk: Array.from({ length: 13 }, (_, i) => ({ gun: `2026-12-${String(i + 1).padStart(2, '0')}`, gosterim: 300 + ((i * 97) % 260), bonus: 0, tiklama: 3 + (i % 5) })),
-  urunler: [{ urun_id: 'u1', ad: 'Magnezyum 30 Tablet', secilme: 6400, gosterim: 5200, bonus: 0, eslesme: 1900, tiklama: 74 }],
-  kirilim: { ESLESME: 1900, NORMAL: 3300, BONUS: 0 },
+  gunluk: Array.from({ length: 13 }, (_, i) => ({ gun: `2026-12-${String(i + 1).padStart(2, '0')}`, gosterim: 300 + ((i * 97) % 260), tiklama: 3 + (i % 5) })),
+  urunler: [{ urun_id: 'u1', ad: 'Magnezyum 30 Tablet', secilme: 6400, gosterim: 5200, eslesme: 1900, tiklama: 74 }],
+  kirilim: { ESLESME: 1900, DAGITIM: 3300 },
   eczaneler: [{ eczane_id: 1, ad: 'Merkez Eczanesi', il: 'Kayseri', gosterim: 820, tiklama: 12 }],
 };
+const panelKampanyasi = { id: 'p1', name: 'Kış Kampanyası', media_url: gorsel('#4338CA', 'Panel'), start_at: '2026-12-01T00:00:00+03:00', end_at: '2027-01-31T00:00:00+03:00', duration_seconds: 15, is_active: true, target_pharmacies: [1], target_iller: [], target_ilceler: [], gosterim: { toplam: 18420, serit: 17100, bekleme: 1320, son_7_gun: 2310 } };
 const session = { id: 41, qr_kodu: 'ABCDEFGH', status: 1, durum: 'COMPLETED', tamamlandi: true, oturum_tipi: 'SIKAYET', kategori_adi: 'Uyku', eczane_adi: 'Merkez Eczanesi', kiosk_ad: 'Kiosk 1',
   onerilen_etken_maddeler: [{ id: 3, ad: 'Magnezyum' }], onerilen_etken_madde_detaylari: [{ id: 3, ad: 'Magnezyum', source: 'RECOMMENDED', satildi: false }], olusturulma_tarihi: '2026-12-13T10:00:00+03:00' };
 const kutular = [
@@ -37,10 +37,9 @@ async function fixtures(page, role) {
     const path = url.pathname;
     let data = [];
     if (path === '/api/auth/csrf/') data = { csrfToken: 'test-csrf' };
-    else if (path === '/api/campaigns/v2/urun-sponsorluklari/') data = request.method() === 'GET' ? [kampanya] : { ...kampanya, id: 'c2' };
+    else if (path === '/api/campaigns/v2/urun-kutusu-kampanyalari/') data = request.method() === 'GET' ? [kampanya] : { ...kampanya, id: 'c2' };
     else if (path.endsWith('/rapor/')) data = rapor;
-    else if (path.endsWith('/envanter/')) data = { eczane_sayisi: 42, son_30_gun_qr: 3800, gunluk_ortalama_qr: 126.7, gorunurluk_orani: 0.82, tahmini_kapasite: 15600, diger_taahhut: 9000, satilabilir: 6600 };
-    else if (path === '/api/campaigns/v2/tarifeler/') data = [tariff];
+    else if (path === '/api/campaigns/v2/pharmacy-campaigns/') data = [panelKampanyasi];
     else if (path === '/api/lookups/iller/') data = [{ id: 38, ad: 'Kayseri' }];
     else if (path === '/api/products/ingredients/') data = [{ id: 3, ad: 'Magnezyum', aktif: true }, { id: 4, ad: 'Melatonin', aktif: true }];
     else if (path === '/api/analytics/sessions/') data = url.searchParams.get('qr_kodu') ? session : (url.searchParams.get('danisma_tamamlandi') === 'false' ? [session] : []);
@@ -58,30 +57,39 @@ async function capture(page, testInfo, name) {
   await page.screenshot({ path: testInfo.outputPath(name), fullPage: true });
 }
 
-test('admin ürün kutucuğu tanım adımları ve rapor', async ({ page }, info) => {
+test('admin ürün kutucuğu tanım adımları ve takip raporu', async ({ page }, info) => {
   await fixtures(page, 'superadmin');
   await page.goto('/admin/urun-sponsorluklari');
   await expect(page.getByRole('heading', { name: 'Ürün Kutucuğu Sponsorluk', exact: true })).toBeVisible();
-  await expect(page.getByText('5.200 / 20.000')).toBeVisible();
-  await capture(page, info, 'urun-sponsorluk-liste.png');
+  await expect(page.getByText('Eczane Paneli Sponsorluk', { exact: true }).first()).toBeVisible();
+  await expect(page.locator('tbody tr').first()).toContainText('5.200');
+  await capture(page, info, 'urun-kutusu-liste.png');
 
   await page.getByRole('button', { name: 'Düzenle', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('5.000,00 TL')).toBeVisible();
-  await capture(page, info, 'urun-sponsorluk-adim1.png');
+  await expect(dialog.locator('select, input').filter({ hasText: /tarife/i })).toHaveCount(0);
+  await expect(dialog.getByLabel(/tarife|gösterim paketi/i)).toHaveCount(0);
+  await capture(page, info, 'urun-kutusu-adim1.png');
   await dialog.getByRole('button', { name: 'İleri' }).click();
-  await capture(page, info, 'urun-sponsorluk-adim2.png');
+  await capture(page, info, 'urun-kutusu-adim2.png');
   await dialog.getByRole('button', { name: 'İleri' }).click();
-  await expect(dialog.getByText('Satılabilir gösterim', { exact: true })).toBeVisible();
-  await capture(page, info, 'urun-sponsorluk-adim3.png');
+  await expect(dialog.getByText('Kayseri', { exact: true }).first()).toBeVisible();
+  await capture(page, info, 'urun-kutusu-adim3.png');
   await dialog.getByRole('button', { name: 'İleri' }).click();
-  await capture(page, info, 'urun-sponsorluk-adim4.png');
+  await capture(page, info, 'urun-kutusu-adim4.png');
   await dialog.getByRole('button', { name: 'Kapat' }).click();
 
   await page.getByRole('button', { name: 'Rapor', exact: true }).click();
-  await expect(page.getByRole('dialog').getByText('Gösterim kaynağı')).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('Gösterim Raporu')).toBeVisible();
   await page.locator('.us-grafik-sutun').nth(5).hover();
-  await capture(page, info, 'urun-sponsorluk-rapor.png');
+  await capture(page, info, 'urun-kutusu-rapor.png');
+});
+
+test('Eczacı Ekran Sponsorluk listesinde gösterim sayısı', async ({ page }, info) => {
+  await fixtures(page, 'superadmin');
+  await page.goto('/admin/pharmacy-campaigns');
+  await expect(page.getByText('18.420', { exact: true })).toBeVisible();
+  await capture(page, info, 'eczaci-ekran-gosterim.png');
 });
 
 test('eczacı QR detayında 5 sponsorlu kutu, gösterim ve tıklama', async ({ page }, info) => {
@@ -91,13 +99,11 @@ test('eczacı QR detayında 5 sponsorlu kutu, gösterim ve tıklama', async ({ p
   const kutu = page.locator('.sk-kutu');
   await expect(kutu).toHaveCount(5);
   await kutu.first().scrollIntoViewIfNeeded();
-  await page.waitForTimeout(1300);
   await expect.poll(() => istekler.some((p) => p.endsWith('/gosterim/'))).toBeTruthy();
   await capture(page, info, 'eczaci-qr-kutular.png');
   await kutu.nth(1).click();
   await expect(page.locator('.sk-buyuk')).toBeVisible();
   await expect.poll(() => istekler.some((p) => p.endsWith('/tiklama/'))).toBeTruthy();
-  await capture(page, info, 'eczaci-qr-buyuk-gorsel.png');
   await page.locator('.sk-buyuk .eisa-modal-close').click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.sk-liste').scrollIntoViewIfNeeded();

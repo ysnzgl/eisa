@@ -23,8 +23,21 @@ from django.db import models
 from apps.core.models import BaseModel
 
 
+class SozlesmeManager(models.Manager):
+    """Operasyonel sorgularda ve ters ilişkilerde silinmiş sözleşmeleri gizle."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(silinme_tarihi__isnull=True)
+
+
 class Sozlesme(BaseModel):
     """Eczane ile yapılan hizmet sözleşmesi (demo veya standart)."""
+
+    objects = SozlesmeManager()
+    tum_kayitlar = models.Manager()
+    silinme_tarihi = models.DateTimeField(null=True, blank=True, db_index=True)
+    silen = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                              on_delete=models.SET_NULL, related_name="+")
 
     class Tur(models.TextChoices):
         DEMO = "DEMO", "Demo"
@@ -185,7 +198,7 @@ class Sozlesme(BaseModel):
     @property
     def onay_gerekli(self) -> bool:
         """Islak imza dijital onay gerektirmez; eski kayıtlarda tarih boş olabilir."""
-        return self.imza_tipi == self.ImzaTipi.DIJITAL and self.eczaci_onay_tarihi is None
+        return not self.silinme_tarihi and self.imza_tipi == self.ImzaTipi.DIJITAL and self.eczaci_onay_tarihi is None
 
     class Meta:
         db_table = "abonelik_sozlesmeler"
@@ -251,7 +264,9 @@ class Sozlesme(BaseModel):
 
     @property
     def etkin_durum(self) -> str:
-        """Görüntülenecek etkin durum: IPTAL | SURESI_DOLDU | AKTIF (türetilir)."""
+        """Silme, asıl durumu değiştirmez. Geri alındığında önceki durum geçerlidir."""
+        if self.silinme_tarihi:
+            return "SILINDI"
         if self.durum == self.Durum.IPTAL:
             return "IPTAL"
         return "SURESI_DOLDU" if self.suresi_doldu else "AKTIF"
@@ -590,7 +605,7 @@ class Fatura(BaseModel):
         KULLANIM_BEDELI = "KULLANIM_BEDELI", "Kullanım Bedeli"
         CIHAZ_TAKSIT = "CIHAZ_TAKSIT", "Cihaz Taksiti"
         CIHAZ_KIRA = "CIHAZ_KIRA", "Cihaz Kira Bedeli"
-        # Yalnız geçmiş mali kayıtların okunabilmesi için korunur; yeni üretimde kullanılmaz.
+        # Otomatik kesim ayrı faturalar üretir. Birleşik fatura elle de girilebilir.
         BIRLESIK = "BIRLESIK", "Birleşik Aylık Fatura"
         ACMA_KAPAMA = "ACMA_KAPAMA", "Açma/Kapama Bedeli"
 
@@ -639,6 +654,8 @@ class Fatura(BaseModel):
     aciklama = models.CharField(max_length=255, blank=True, default="")
     iptal_nedeni = models.CharField(max_length=500, blank=True, default="")
     iptal_tarihi = models.DateTimeField(null=True, blank=True)
+    manuel = models.BooleanField(default=False)
+    silinme_tarihi = models.DateTimeField(null=True, blank=True, db_index=True)
 
     class Meta:
         db_table = "abonelik_faturalar"
@@ -646,23 +663,29 @@ class Fatura(BaseModel):
         verbose_name = "Fatura"
         verbose_name_plural = "Faturalar"
         constraints = [
-            # Her cihaz planı aynı tip ve dönem için yalnız bir fatura üretebilir.
+            # İptal edilen kaydın yerine aynı dönem için yeni fatura düzenlenebilir.
             models.UniqueConstraint(
                 fields=["cihaz_plani", "tip", "donem"],
-                condition=models.Q(cihaz_plani__isnull=False),
+                condition=models.Q(cihaz_plani__isnull=False) & ~models.Q(durum="IPTAL"),
                 name="uniq_fatura_plan_tip_donem",
             ),
             # Takvim değiştiğinde aynı ayda birden fazla hizmet aralığı olabilir.
             models.UniqueConstraint(
                 fields=["eczane", "tip", "donem"],
                 condition=models.Q(cihaz_plani__isnull=True, taksit_no__isnull=True)
+                & ~models.Q(durum="IPTAL")
                 & ~models.Q(tip="KULLANIM_BEDELI", hizmet_baslangic__isnull=False),
                 name="uniq_fatura_plansiz_tip_donem",
             ),
             models.UniqueConstraint(
                 fields=["sozlesme", "hizmet_baslangic"],
-                condition=models.Q(tip="KULLANIM_BEDELI", hizmet_baslangic__isnull=False),
+                condition=models.Q(tip="KULLANIM_BEDELI", hizmet_baslangic__isnull=False)
+                & ~models.Q(durum="IPTAL"),
                 name="uniq_fatura_kullanim_baslangic",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(silinme_tarihi__isnull=True) | models.Q(durum="IPTAL"),
+                name="silinen_fatura_iptal",
             ),
         ]
 
@@ -738,6 +761,7 @@ class FaturaIslem(BaseModel):
     fatura = models.ForeignKey(Fatura, on_delete=models.PROTECT, related_name="islemler")
     islem = models.CharField(max_length=24, choices=[
         ("IPTAL", "Fatura iptali"),
+        ("SIL", "Fatura silme"),
         ("YENIDEN_OLUSTUR", "Yeniden oluşturma"),
         ("ODEME_GERI_AL", "Tahsilat kaydını geri alma"),
     ])

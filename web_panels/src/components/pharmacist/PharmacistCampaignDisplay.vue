@@ -7,6 +7,8 @@
  * - Tek bir shuffle-bag döngüsü her iki yerde kullanılır (iki timer yok).
  * - Sekme gizliyken rotasyon ilerlenmez.
  * - Mevcut açık modal varsa idle ertelenir.
+ * - Gösterim takibi: her rotasyonda görünen kampanya (şerit / bekleme ekranı) sayılır,
+ *   feed yenilenirken ve sekme gizlenince toplu bildirilir. Gösterim sözü yoktur.
  */
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { http } from '../../services/api';
@@ -26,6 +28,31 @@ let rotationTimer    = null;
 let feedTimer        = null;
 let idleTimer        = null;
 let lastMouseMove    = 0;
+
+// ── Gösterim takibi ───────────────────────────────────────────────────────────
+const bekleyenGosterimler = new Map();  // "kampanyaId|yer" → adet
+
+function gosterimSay(kampanya, yer) {
+  if (!kampanya || document.visibilityState === 'hidden') return;
+  const anahtar = `${kampanya.id}|${yer}`;
+  bekleyenGosterimler.set(anahtar, (bekleyenGosterimler.get(anahtar) || 0) + 1);
+}
+
+async function gosterimleriGonder() {
+  if (!bekleyenGosterimler.size) return;
+  const gonderilen = new Map(bekleyenGosterimler);
+  bekleyenGosterimler.clear();
+  const kayitlar = [...gonderilen].map(([anahtar, sayi]) => {
+    const [campaign, yer] = anahtar.split('|');
+    return { campaign, yer, sayi };
+  });
+  try {
+    await http.post('/api/campaigns/v2/pharmacy-campaigns/gosterim/', { kayitlar }, { __silent: true });
+  } catch {
+    // Bildirilemeyenler bir sonraki gönderime eklenir.
+    gonderilen.forEach((sayi, anahtar) => bekleyenGosterimler.set(anahtar, (bekleyenGosterimler.get(anahtar) || 0) + sayi));
+  }
+}
 
 // ── Feed ──────────────────────────────────────────────────────────────────────
 async function fetchFeed() {
@@ -65,6 +92,7 @@ function nextCampaign() {
   if (!campaigns.value.length) { current.value = null; return; }
   if (!bag.value.length) refillBag(campaigns.value);
   current.value = bag.value.shift() ?? null;
+  gosterimSay(current.value, showIdle.value ? 'BEKLEME' : 'SERIT');
 }
 
 // ── Rotasyon ──────────────────────────────────────────────────────────────────
@@ -103,6 +131,7 @@ function resetIdleTimer() {
       return;
     }
     showIdle.value = true;
+    gosterimSay(current.value, 'BEKLEME');
   }, IDLE_TIMEOUT_MS);
 }
 
@@ -133,6 +162,7 @@ function onVisibility() {
   } else {
     // Sekme gizli → rotasyon durur (setTimeout devam eder ama callback erken çıkar)
     clearTimeout(rotationTimer);
+    gosterimleriGonder();
   }
 }
 
@@ -142,8 +172,8 @@ onMounted(async () => {
   startRotation();
   resetIdleTimer();
 
-  // Feed yenileme
-  feedTimer = setInterval(fetchFeed, FEED_INTERVAL_MS);
+  // Feed yenileme + gösterim bildirimi
+  feedTimer = setInterval(() => { fetchFeed(); gosterimleriGonder(); }, FEED_INTERVAL_MS);
 
   // Aktivite dinleyicileri
   window.addEventListener('pointerdown',   onActivity,    { passive: true });
@@ -157,6 +187,7 @@ onUnmounted(() => {
   stopRotation();
   clearTimeout(idleTimer);
   clearInterval(feedTimer);
+  gosterimleriGonder();
   window.removeEventListener('pointerdown',   onActivity);
   window.removeEventListener('keydown',       onActivity);
   window.removeEventListener('touchstart',    onActivity);

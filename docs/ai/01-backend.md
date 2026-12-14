@@ -1,5 +1,9 @@
 # Backend — Django 5 + DRF + PostgreSQL
 
+## Sözleşme arşivi (2026-12-13)
+
+`Sozlesme.objects` yalnız silinmemiş kayıtları döndürür. Yönetici arşivi `tum_kayitlar` kullanır. Silme ve dönem üretimi aynı sözleşme satırını kilitler. Eski faturalar ve onay kanıtı korunur. Yeni sözleşmelerde ilk planlanan vade geçmişte olabilir, gerçek kesim her zaman fiili gündür.
+
 ## Orijinal fatura PDF’leri (2026-12-13)
 
 `abonelik.0029_fatura_pdf` ile her yükleme için bir `FaturaPdf` satırı tutulur. Fatura başına en fazla bir kayıt aktiftir. `invoice_pdf.py` dosyayı RustFS üzerinde `faturalar/<fatura_id>/<uuid>.pdf` altında saklar. Bu dizine anonim okuma ve otomatik silme izni verilmemelidir. Genel medya proxy’si bu dizini sunmaz. İndirme sırasında sunucu boyutu ve SHA-256 özetini doğrular.
@@ -240,7 +244,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 - `Creative` API: `duration_seconds` 1..60; grid uyumu {15,30,45,60}.
 - `IdleScreenContent` API *(2026-08-16)*: `GET/POST/PUT/PATCH/DELETE /api/campaigns/v2/idle-contents/` (JWT SuperAdmin, router basename `dooh-idle-content`); serializer alanları `id, baslik, baslik_en, metin, metin_en, aktif, kategori, created_at, updated_at`. Eski `/api/campaigns/v2/house-ads/` viewset kaldırıldı.
 - Yerleşim: `apps/campaigns/services/sponsorship_engine.py` tek homojen deterministik motor (plan_day / plan_kiosk_day / persist_day / validate_kiosk / probe_window / simulate_scenario). Eski `scheduler.py`, `placement_engine_v2.py`, `activation_service.py`, `quota_service.py`, `follows_service.py` **kaldırıldı**. PricingMatrix / PlaylistTemplate / HourPlan / DayPlan **kaldırıldı**.
-- **Ürün kutucuğu** *(2026-12-13)*: `Campaign.kanal` (`KIOSK_EKRAN`/`URUN_KUTUSU`), `UrunSponsorluk` (paket + hedefleme + teslimat sayaçları), `SponsorUrun`, `OturumSponsorUrun` (oturum başına seçim ve gösterim/tıklama kanıtı). Servis `services/urun_kutusu.py` (seçim, hız puanı, rapor, envanter), API `views_urun.py`. Katkı payına girmez. Ayrıntı `08-dooh-advertising.md`.
+- **Eczane paneli sponsorlukları** *(2026-12-13, kiosk sponsorluğundan ayrı)*: `PharmacyCampaignGosterim` (Eczacı Ekran gösterim sayacı, `services/panel_gosterim.py`); `UrunKutusuKampanyasi` + `SponsorUrun` + `OturumSponsorUrun` (QR detayında ürün kutuları; seçim ve eşit pay sayacı `services/urun_kutusu.py`, API `views_urun.py`). Tarife/tahsilat/katkı payı/playlist ile ilişkisi yoktur. Ayrıntı `08-dooh-advertising.md`.
 
 ### Analytics (`apps.analytics`)
 - `OturumLogu`: (see above — updated 2026-07-20)

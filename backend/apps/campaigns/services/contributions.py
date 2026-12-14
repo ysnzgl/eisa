@@ -55,8 +55,7 @@ def hesapla_ve_kaydet(tahsilat: SponsorTahsilat) -> list[KatkiHakedis]:
         raise ValueError("Tahsilat tutarı ve dönem aralığı geçersiz.")
 
     campaign = tahsilat.campaign
-    if campaign.kanal == campaign.Kanal.URUN_KUTUSU:
-        raise ValueError("Ürün kutucuğu sponsorluğu eczane katkı payına dahil değildir.")
+
     assignments = list(campaign.kiosk_sponsorships.filter(is_active=True, kiosk__aktif=True).select_related("kiosk"))
     tariff_kind = (campaign.tarife_snapshot or {}).get("tur") or getattr(campaign.sponsorluk_tarifesi, "tur", None)
     region_pharmacies = set()

@@ -18,6 +18,9 @@ export const createSozlesme = (data) =>
 export const updateSozlesme = (id, data) =>
   http.patch(`/api/abonelik/sozlesmeler/${id}/`, data);
 
+export const deleteSozlesme = id => http.delete(`/api/abonelik/sozlesmeler/${id}/`);
+export const restoreSozlesme = id => http.post(`/api/abonelik/sozlesmeler/${id}/geri-al/`);
+
 export const saveCihazPlanlari = (sozlesmeId, plans) =>
   http.put(`/api/abonelik/sozlesmeler/${sozlesmeId}/cihaz-planlari/`, plans);
 
@@ -55,6 +58,9 @@ export const getSozlesmeGecmis = (sozlesmeId) =>
 // ── Admin: Faturalar ────────────────────────────────────────────────────────
 export const listFaturalar = (params = {}) =>
   http.get('/api/abonelik/faturalar/', { params });
+
+export const createManuelFatura = (data) =>
+  http.post('/api/abonelik/faturalar/', data, { __silent: true });
 
 export const previewFaturaRebuild = (id) => http.get(`/api/abonelik/faturalar/${id}/yeniden-olustur-onizleme/`);
 export const correctFatura = (id, action, data) => http.post(`/api/abonelik/faturalar/${id}/${action}/`, data);

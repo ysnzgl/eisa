@@ -8,7 +8,17 @@
 - Mevcut `LEGACY` ve `2026-EK1` kayıtları dönüştürülmez. Onaylanmış eski HTML metinleri korunur. Migration eski onayları veya faturaları değiştirmez.
 - Taslak kaydında Ek-1 ve Ek-2'nin doldurulmuş DOCX kopyaları saklanır. Eczane adresi, IBAN, cihaz veya tarife kayıtlarının daha sonra değişmesi kendiliğinden belgeyi değiştirmez. Taslak formu kaydetmek yeni kopya ve hash üretir; eski SMS kodu geçersizleşir.
 - SMS onayında kabul edilen özgün DOCX ayrıca saklanır; arşiv kopyalarındaki onay alanları doldurulur. HTML, SHA-256, sürüm, telefon, kullanıcı, IP, cihaz, zaman ve önemli hükümler kabulü kaydedilir. Kodun kendisi arşivlenmez. Sunucu zamanı kaydı, harici bir zaman damgası hizmeti olarak sunulmaz.
-- Onaylı yeni sözleşmenin koşulları, planları ve tarihi düzenlenemez/silinemez. İptal ve uzatma mevcut ayrı hareketlerdir; onaylı metinleri değiştirmez. İmzalı Ek-2 yüklenebilir.
+- Onaylı sözleşmenin metni, cihaz planları ve aktivasyonu korunur. İptal, uzatma ve ödeme gününü değiştirme ayrı işlemlerdir. İmzalı Ek-2 yüklenebilir.
+
+## Geçmiş tarihli kayıt ve Silinenler
+
+Yeni eczanede ve yeni sözleşmede ilk vade, başlangıca öteleme ayları eklenip 10 takvim günü ileri gidilerek önerilir. Elle değiştirilen tarih korunur. Önerilen tarihe dönüldüğünde otomatik hesap yeniden devreye girer. Demo sözleşmelerinde ödeme tarihi yoktur.
+
+Eski bir başlangıç için geçmiş vade girilebilir. Takvim tarihsel başlangıçtan hesaplanır. Bugüne dek kesilmesi gereken kullanım dönemleri kayıt sırasında ayrı ayrı faturalanır. Önizleme kaç kullanım faturası oluşacağını ve toplamı gösterir. Yeni faturaların kesimi fiili kayıt günü, vadesi bu günden 10 gün sonrasıdır. Mevcut sözleşmenin ödeme günü değiştirildiğinde geçmişe yeni vade atanmaz.
+
+Sözleşmeler ekranında Sil işlemi onaylı kayıtlar dahil mantıksal silmedir. Silinenler filtresinde yönetici belgeleri görüntüleyebilir ve sözleşmeyi geri alabilir. Silinmiş sözleşme eczacıya görünmez, yeni fatura veya aktif sözleşme hesabına girmez. Açık borçlar, ödemeler, önceki faturalar, onay kanıtı ve belgeler korunur. Silme sırasında bekleyen SMS kodu geçersizleşir. Geri alma önceki durumu korur. Tarih çakışması varsa işlem reddedilir. Aktif bir sözleşme geri alınırsa ilk faturalandırma çalışmasında eksik dönemler tamamlanır.
+
+Bu özellik için `abonelik.0030_sozlesme_mantiksal_silme` migration'ı uygulanır.
 
 ## Form ve Ek-1
 
