@@ -10,7 +10,7 @@ WORKDIR /app
 
 # Build araçlar yalnızca derleme aşamasında; libpq runtime'da kalır.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential libpq-dev curl libreoffice-writer fonts-liberation fonts-dejavu-core \
+        build-essential libpq-dev curl \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 1000 eisa \
     && useradd -m -u 1000 -g 1000 -s /usr/sbin/nologin eisa

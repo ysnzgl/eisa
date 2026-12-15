@@ -264,15 +264,14 @@ def test_client_ip_uses_only_trusted_proxy_chain(settings, peer, forwarded, expe
     assert get_client_ip(request) == expected
 
 
-def test_real_pdf_download_uses_frozen_delivery(v2, pharmacist):
-    import shutil
-    if not shutil.which('libreoffice'):
-        pytest.skip('LibreOffice installed in production/test container')
+def test_contract_downloads_only_as_word(v2, pharmacist):
     _, client = pharmacist
-    r = client.get(f'/api/abonelik/sozlesmelerim/{v2.pk}/belge-olustur/?belge_turu=EK2&dosya_tipi=pdf')
+    url = f'/api/abonelik/sozlesmelerim/{v2.pk}/belge-olustur/?belge_turu=EK2'
+    r = client.get(url)
     assert r.status_code == 200, getattr(r, 'data', None)
-    assert r['Content-Type'] == 'application/pdf'
-    assert b''.join(r.streaming_content).startswith(b'%PDF-')
+    assert r['Content-Type'].endswith('wordprocessingml.document')
+    assert b''.join(r.streaming_content).startswith(b'PK')
+    assert client.get(url + '&dosya_tipi=pdf').status_code == 400
 
 
 def test_releasing_next_version_does_not_replace_existing_text(v2, monkeypatch):

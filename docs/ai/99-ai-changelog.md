@@ -2,6 +2,11 @@
 
 ## 2026-12-15
 
+### [Abonelik] Sözleşme PDF dönüşümü kaldırıldı; yalnız Word indirme
+
+**Değişiklik:** API imajındaki `libreoffice-writer` ve font paketleri (~600 MB) registry'ye yüklenemeyecek kadar büyüktü; kullanıcı kararıyla PDF dönüşümü kaldırıldı. `contract_pdf.py` ve `CONTRACT_LIBREOFFICE_BIN` silindi; `belge-olustur` yalnız DOCX döner (`dosya_tipi=pdf` → 400). Eczacı ekranında "PDF İndir" kalktı, "Word İndir" kaldı; admin Ek-2'yi de Word indirir.
+**Doğrulama:** Abonelik backend testleri, SozlesmeMatbu Vitest ve production build.
+
 ### [Sponsorluk] Tüm sponsorluklarda eczane/il/ilçe/bölge hedefi ve otomatik başlama
 
 **Değişiklik:** Kiosk Sponsorluk, Eczacı Ekran, Ürün Kutucuğu ve Barkod Logo birden fazla eczane/il/ilçe/bölge ile hedeflenir. Ortak kural `services/hedefleme.py` (OR; bölge = aktif + geçerli bölgenin il/ilçe kapsamı), ortak arayüz `HedeflemeSecici.vue`. Bölgeye/ile/ilçeye sonradan eklenen eczaneler otomatik dahil olur.

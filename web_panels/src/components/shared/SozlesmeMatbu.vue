@@ -73,13 +73,13 @@ watch(() => props.sozlesme?.id, () => { resetApproval(); belgeTuru.value = 'EK1'
 watch(belgeTuru, fetchMetin);
 onMounted(fetchMetin);
 
-async function download(format = 'docx') {
+async function download() {
   downloading.value = true;
   try {
-    const { data } = await downloadGeneratedContract(props.sozlesme.id, belgeTuru.value, props.role, format);
+    const { data } = await downloadGeneratedContract(props.sozlesme.id, belgeTuru.value, props.role);
     const href = URL.createObjectURL(data);
     const link = document.createElement('a'); link.href = href;
-    link.download = `sozlesme-${props.sozlesme.id}-${belgeTuru.value.toLowerCase()}.${format}`;
+    link.download = `sozlesme-${props.sozlesme.id}-${belgeTuru.value.toLowerCase()}.docx`;
     document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(href), 1000);
   } catch (e) {
     if (e?.response?.data instanceof Blob) {
@@ -169,8 +169,7 @@ function yazdir() {
       <span v-if="sozlesme.metin_tarihi" class="matbu-note">Sürüm {{ sozlesme.sozlesme_surumu }} · {{ sozlesme.metin_tarihi }}</span>
       <a v-if="sozlesme.islak_imza_url" :href="getIslakImzaUrl(sozlesme.id)" target="_blank" rel="noopener" class="eisa-btn eisa-btn-ghost">İmzalı Sözleşme / Ek-1</a>
       <a v-if="sozlesme.ek2_islak_imza_url" :href="getIslakImzaUrl(sozlesme.id, 'EK2')" target="_blank" rel="noopener" class="eisa-btn eisa-btn-ghost">İmzalı Ek-2</a>
-      <button v-if="official" class="eisa-btn eisa-btn-ghost" :disabled="loading || downloading || !!error" @click="download('docx')"><i class="fa-solid fa-file-word"></i>Word İndir</button>
-      <button v-if="official" class="eisa-btn eisa-btn-ghost" :disabled="loading || downloading || !!error" @click="download('pdf')"><i class="fa-solid fa-file-pdf"></i>{{ downloading ? 'Hazırlanıyor…' : 'PDF İndir' }}</button>
+      <button v-if="official" class="eisa-btn eisa-btn-ghost" :disabled="loading || downloading || !!error" @click="download"><i class="fa-solid fa-file-word"></i>{{ downloading ? 'Hazırlanıyor…' : 'Word İndir' }}</button>
       <button class="eisa-btn eisa-btn-ghost" :disabled="loading || !!error" @click="yazdir">
         <i class="fa-solid fa-print"></i> Yazdır / PDF
       </button>

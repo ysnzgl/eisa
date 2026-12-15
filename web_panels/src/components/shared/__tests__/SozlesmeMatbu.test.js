@@ -42,15 +42,16 @@ describe('Sözleşme SMS onayı', () => {
     expect(sendCode).not.toHaveBeenCalled();
   });
 
-  it('Ek-2 sekmesinde onay göstermez ve eczacıya PDF indirtir', async () => {
+  it('Ek-2 sekmesinde onay göstermez ve eczacıya Word indirtir', async () => {
     wrapper = mount(SozlesmeMatbu, { props: { sozlesme: contract, role: 'eczaci', showApproveButton: true } });
     await flushPromises();
     await button('Ek-2 Teslim').trigger('click'); await flushPromises();
     expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false);
     expect(get).toHaveBeenLastCalledWith('/api/abonelik/sozlesmelerim/5/metin/', { params: { belge_turu: 'EK2' } });
     download.mockRejectedValue(new Error('test-download'));
-    await button('PDF İndir').trigger('click'); await flushPromises();
-    expect(download).toHaveBeenCalledWith(5, 'EK2', 'eczaci', 'pdf');
+    expect(button('PDF İndir')).toBeUndefined();
+    await button('Word İndir').trigger('click'); await flushPromises();
+    expect(download).toHaveBeenCalledWith(5, 'EK2', 'eczaci');
   });
 
   it('başka sözleşmeye geçildiğinde kabulü ve SMS alanını sıfırlar', async () => {

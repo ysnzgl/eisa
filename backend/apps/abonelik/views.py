@@ -66,20 +66,17 @@ def _new_wet_contract_notice(sozlesme, kind="EK1"):
 
 
 def _generated_contract_response(sozlesme, kind, output_format="docx"):
+    """Sözleşme yalnız Word (DOCX) olarak indirilir; PDF dönüştürücü imajda yoktur."""
     from .contract_docx import ContractTemplateError, generate_contract_docx
-    if output_format not in ("docx", "pdf"):
-        return Response({"detail": "format docx veya pdf olmalıdır."}, status=400)
+    if output_format != "docx":
+        return Response({"detail": "Sözleşme yalnız Word (docx) olarak indirilebilir."}, status=400)
     try:
-        if output_format == "pdf":
-            from .contract_pdf import generate_contract_pdf
-            content, fields = generate_contract_pdf(sozlesme, kind)
-        else:
-            content, fields = generate_contract_docx(sozlesme, kind)
+        content, fields = generate_contract_docx(sozlesme, kind)
     except ContractTemplateError as exc:
         return Response({"detail": str(exc)}, status=400)
     response = FileResponse(io.BytesIO(content), as_attachment=True,
-        filename=f"sozlesme-{sozlesme.pk}-{kind.lower()}.{output_format}",
-        content_type="application/pdf" if output_format == "pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        filename=f"sozlesme-{sozlesme.pk}-{kind.lower()}.docx",
+        content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
     response["X-Eisa-Missing-Field-Count"] = str(len(fields))
     response["Cache-Control"] = "private, no-store"
     return response

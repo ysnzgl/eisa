@@ -55,7 +55,7 @@ Ek-2'nin 4, 5 ve 7. bölümleri sahada elle işaretlenir. PDF ve Word indirme il
 ## Kurulum ve açık bağlantı
 
 - `python manage.py migrate` ile `abonelik.0026`–`0028` uygulanmalıdır. 0028, kullanım faturalarının tekillik anahtarını sözleşme ve hizmet başlangıcına taşır. Aynı ayda farklı hizmet başlangıçları oluştuysa eski aylık tekillik kuralına dönmeden önce bu kayıtlar incelenmelidir.
-- Backend Docker imajı LibreOffice Writer ve Türkçe karakterleri destekleyen fontları içerir. Yerelde `CONTRACT_LIBREOFFICE_BIN` ayarlanabilir. PDF dönüşümü ayrı geçici profil/dizin kullanır, 25 saniyede zaman aşımına uğrar ve geçici dosyaları temizler.
+- *(2026-12-15)* PDF dönüşümü kaldırıldı: LibreOffice API imajını ~600 MB büyütüyordu. Sözleşme (Ek-1 ve Ek-2) yalnız Word (DOCX) olarak indirilir; `dosya_tipi=pdf` 400 döner. `CONTRACT_LIBREOFFICE_BIN` ayarı kaldırıldı.
 - `TRUSTED_PROXY_CIDRS` yalnız gerçek proxy ağlarını içermelidir.
 - **SMS sağlayıcısı kullanıcıdan bekleniyor.** `CONTRACT_SMS_BACKEND` gerçek sağlayıcı adaptörünün Python yoludur; adaptör `phone`, `message` alıp kabul edilen gönderimin kayıt numarasını döndürmelidir. Sağlayıcı yapılandırılmadığında kod gönderildi/başarıyla onaylandı sonucu üretilmez. Testlerde yalnız taklit sağlayıcı kullanılır; gerçek SMS gönderilmemiştir.
 - Canlı ortama dağıtım veya canlı veritabanı migration'ı bu çalışmada yapılmamıştır.

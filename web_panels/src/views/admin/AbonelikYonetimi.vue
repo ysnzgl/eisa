@@ -36,11 +36,11 @@ async function downloadContract(kind) {
   try {
     const [{ data: check }, response] = await Promise.all([
       getContractDataCheck(editingId.value, kind),
-      downloadGeneratedContract(editingId.value, kind, 'admin', kind === 'EK2' ? 'pdf' : 'docx'),
+      downloadGeneratedContract(editingId.value, kind, 'admin'),
     ]);
     const url = URL.createObjectURL(response.data);
     const link = document.createElement('a');
-    link.href = url; link.download = `sozlesme-${editingId.value}-${kind.toLowerCase()}.${kind === 'EK2' ? 'pdf' : 'docx'}`;
+    link.href = url; link.download = `sozlesme-${editingId.value}-${kind.toLowerCase()}.docx`;
     link.click(); URL.revokeObjectURL(url);
     if (check.eksik_alanlar?.length) {
       toast.warning(`Belge oluşturuldu. Elle tamamlanacak alanlar: ${check.eksik_alanlar.join(', ')}`);

@@ -502,4 +502,3 @@ APSCHEDULER_RUN_NOW_TIMEOUT = 25  # saniye
 # Yalnız ters proxy ağları; internetten gelen başlıklara doğrudan güvenilmez.
 TRUSTED_PROXY_CIDRS = config("TRUSTED_PROXY_CIDRS", default="", cast=Csv())
 CONTRACT_SMS_BACKEND = config("CONTRACT_SMS_BACKEND", default="")
-CONTRACT_LIBREOFFICE_BIN = config("CONTRACT_LIBREOFFICE_BIN", default="")

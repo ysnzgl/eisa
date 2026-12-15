@@ -28,7 +28,7 @@
 - `Sozlesme`: sürüm tarihi, forma ait eczane/iletişim/banka/depozito/teslim alanları, iki DOCX snapshot, kabul öncesi özgün DOCX, belge hash'i ve onay kanıtı. `SozlesmeSMSDogrulama`: hash'lenmiş kod, süre/deneme/gönderim sınırları, bağlı kullanıcı/telefon/belge. Migration `0026/0027` eski sürümleri dönüştürmez.
 - `cihaz_planlari`: `ilk_taksit_tarihi`, `taksit_gunu`, salt okunur `birim_satis_bedeli`; v2 satışta peşin/2/4, kullanım ötelemesi 0–6. Sabit Ek-1 matrisi uygulanır.
 - Eczacı `POST /api/abonelik/sozlesmelerim/{id}/onay-kodu/`: `{belge_hash, onemli_hukumler_okundu:true}` → maskeli telefon + süreler. `onayla/`: aynı alanlar + `kod`; yalnız kendi eczanesi, etkin kayıt, güncel belge.
-- Admin/eczacı `belge-olustur/?belge_turu=EK1|EK2&dosya_tipi=docx|pdf` aynı saklanan belgeyi indirir. `metin/` taslakta `belge_hash`, `sozlesme_surumu`, `metin_tarihi`, `sms_onay` içerir; onaylı metin ve Ek-2 ayrı döner.
+- Admin/eczacı `belge-olustur/?belge_turu=EK1|EK2` aynı saklanan belgeyi Word (DOCX) olarak indirir; `dosya_tipi=pdf` 400 (2026-12-15, PDF dönüşümü kaldırıldı). `metin/` taslakta `belge_hash`, `sozlesme_surumu`, `metin_tarihi`, `sms_onay` içerir; onaylı metin ve Ek-2 ayrı döner.
 - Yeni sözleşmede ana belgeyi ıslak imzaya çevirme reddedilir. `islak-imza-yukle` Ek-2 yükleyebilir, SMS onayını etkilemez. Onaylı koşul/plan düzenleme ve silme reddedilir.
 - Sağlayıcı/proxy/PDF ayarları: [v2 uygulama notu](../abonelik-sozlesme-v2-2026-12-13.md).
 

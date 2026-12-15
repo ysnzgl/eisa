@@ -14,7 +14,7 @@ Yeni sürüm `2026-12-13-v2.1` Ek-1 E'de 10 takvim günü vade kullanır. Günl�
 
 ## Sözleşme v2 ve SMS onayı (2026-12-13)
 
-Yeni sözleşmeler `2026-12-13-v2` sürüm/tarih ve Ek-1/Ek-2 DOCX kopyalarıyla oluşturulur. `contract_versions`, `contract_v2`, `contract_approval`, `contract_pdf` modülleri; migration `abonelik.0026/0027`. Önemli hükümler kabulü + süreli, deneme/gönderim sınırlı SMS kodu; sürüm, hash, IP, cihaz ve zaman kanıtı. Onaylı koşullar/planlar düzenlenemez. Ek-2 yüklemesi ana sözleşmenin onayını değiştirmez. PDF için Docker imajında LibreOffice bulunur. SMS sağlayıcısı henüz seçilmedi; yapılandırma yokken onay kapalıdır. [Ayrıntı ve kurulum](../abonelik-sozlesme-v2-2026-12-13.md).
+Yeni sözleşmeler `2026-12-13-v2` sürüm/tarih ve Ek-1/Ek-2 DOCX kopyalarıyla oluşturulur. `contract_versions`, `contract_v2`, `contract_approval` modülleri; migration `abonelik.0026/0027`. Önemli hükümler kabulü + süreli, deneme/gönderim sınırlı SMS kodu; sürüm, hash, IP, cihaz ve zaman kanıtı. Onaylı koşullar/planlar düzenlenemez. Ek-2 yüklemesi ana sözleşmenin onayını değiştirmez. Sözleşme yalnız Word (DOCX) olarak indirilir; PDF dönüşümü ve LibreOffice 2026-12-15'te kaldırıldı (imaj boyutu). SMS sağlayıcısı henüz seçilmedi; yapılandırma yokken onay kapalıdır. [Ayrıntı ve kurulum](../abonelik-sozlesme-v2-2026-12-13.md).
 
 ## Abonelik sözleşmesi ve sponsorluk mali akışı (2026-11-08)
 

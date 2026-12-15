@@ -41,9 +41,9 @@ export const getContractDataCheck = (sozlesmeId, belgeTuru = 'EK1') =>
     params: { belge_turu: belgeTuru },
   });
 
-export const downloadGeneratedContract = (sozlesmeId, belgeTuru = 'EK1', role = 'admin', format = 'docx') =>
+export const downloadGeneratedContract = (sozlesmeId, belgeTuru = 'EK1', role = 'admin') =>
   http.get(`/api/abonelik/${role === 'eczaci' ? 'sozlesmelerim' : 'sozlesmeler'}/${sozlesmeId}/belge-olustur/`, {
-    params: { belge_turu: belgeTuru, dosya_tipi: format }, responseType: 'blob',
+    params: { belge_turu: belgeTuru, dosya_tipi: 'docx' }, responseType: 'blob',
   });
 
 export const uzatSozlesme = (sozlesmeId, data) =>
