@@ -8,6 +8,7 @@ import { isSmsContract, devicePrices, defaultPaymentDate } from '../../services/
 
 const props = defineProps({
   form: { type: Object, required: true },
+  showPharmacyFields: { type: Boolean, default: true },
 });
 
 const KDV_SECENEKLER = [
@@ -69,7 +70,7 @@ watch(billingInput, (data, _, onCleanup) => {
   onCleanup(() => { clearTimeout(timer); controller.abort(); });
 }, { immediate: true });
 watch(() => props.form.eczane, async (id, previous, onCleanup) => {
-  if (!id || !isV2.value || props.form.id) return;
+  if (!props.showPharmacyFields || !id || !isV2.value || props.form.id) return;
   let cancelled = false;
   onCleanup(() => { cancelled = true; });
   try {
@@ -181,10 +182,12 @@ function fmtTL(v) {
       <div class="sf-section-header"><i class="fa-solid fa-building"></i> Ek-1 ve Teslim Bilgileri</div>
       <div class="eisa-form-grid sf-section-body">
         <p v-if="defaultsError" class="eisa-form-note eisa-form-row-full" role="alert">{{ defaultsError }}</p>
-        <label class="eisa-form-row"><span class="eisa-field-label">Eczane unvanı</span><input v-model="form.eczane_unvani" class="eisa-field" /></label>
-        <label class="eisa-form-row"><span class="eisa-field-label">Eczacı adı soyadı</span><input v-model="form.eczaci_adi" class="eisa-field" /></label>
-        <label class="eisa-form-row eisa-form-row-full"><span class="eisa-field-label">Eczane tam adresi</span><textarea v-model="form.eczane_adresi" class="eisa-field" rows="2"></textarea></label>
-        <label class="eisa-form-row"><span class="eisa-field-label">Eczacının cep telefonu (SMS onayı)</span><input v-model="form.eczaci_sms_telefon" type="tel" class="eisa-field" placeholder="05xx xxx xx xx" /></label>
+        <template v-if="showPharmacyFields">
+          <label class="eisa-form-row"><span class="eisa-field-label">Eczane unvanı</span><input v-model="form.eczane_unvani" class="eisa-field" /></label>
+          <label class="eisa-form-row"><span class="eisa-field-label">Eczacı adı soyadı</span><input v-model="form.eczaci_adi" class="eisa-field" /></label>
+          <label class="eisa-form-row eisa-form-row-full"><span class="eisa-field-label">Eczane tam adresi</span><textarea v-model="form.eczane_adresi" class="eisa-field" rows="2"></textarea></label>
+          <label class="eisa-form-row"><span class="eisa-field-label">Eczacının cep telefonu (SMS onayı)</span><input v-model="form.eczaci_sms_telefon" type="tel" class="eisa-field" placeholder="05xx xxx xx xx" /></label>
+        </template>
         <label class="eisa-form-row"><span class="eisa-field-label">Depozito (TL, yoksa 0)</span><input v-model="form.depozito" type="number" min="0" step="0.01" class="eisa-field" /></label>
         <label class="eisa-form-row"><span class="eisa-field-label">Ödeme IBAN’ı</span><input v-model="form.odeme_iban" class="eisa-field" placeholder="TR…" /></label>
         <label class="eisa-form-row"><span class="eisa-field-label">Banka adı</span><input v-model="form.odeme_banka" class="eisa-field" /></label>

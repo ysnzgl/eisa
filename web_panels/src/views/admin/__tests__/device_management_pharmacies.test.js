@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { http } from '../../../services/api';
 import DeviceManagement from '../DeviceManagement.vue';
 
-vi.mock('../../../services/api', () => ({ http: { get: vi.fn() } }));
+vi.mock('../../../services/api', () => ({ http: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({}) }));
 
 const contract = { tur_display: 'Standart', kalan_gun: 30 };
@@ -14,6 +14,64 @@ const pharmacies = [
   { id: 4, ad: 'Yıldız', aktif: true, aktif_sozlesme: null, il_adi: 'Ankara' },
   { id: 5, ad: 'Park', aktif: true, aktif_sozlesme: { ...contract, kalan_gun: -1 } },
 ];
+
+describe('Yeni eczane ve sözleşme bilgileri', () => {
+  let wrapper;
+
+  beforeEach(async () => {
+    const lookups = {
+      '/api/lookups/iller/': [{ id: 6, ad: 'Ankara' }],
+      '/api/lookups/ilceler/': [{ id: 1, ad: 'Çankaya' }],
+      '/api/lookups/vergi-daireleri/': [{ id: 3, ad: 'Çankaya' }],
+      '/api/abonelik/fiyatlar/aktif/': { abonelik_bedeli: '3900.00' },
+    };
+    http.get.mockImplementation(async url => ({ data: lookups[url] ?? [] }));
+    http.post.mockReset().mockResolvedValue({ data: {} });
+    wrapper = mount(DeviceManagement, { global: { stubs: { Teleport: true } } });
+    await flushPromises();
+    await wrapper.findAll('button').find(b => b.text() === 'Yeni Eczane').trigger('click');
+    await flushPromises();
+  });
+
+  afterEach(() => wrapper.unmount());
+
+  it.each([
+    ['0532 123 45 67', '', '05321234567'],
+    ['+90 (532) 123 45 67', '', '905321234567'],
+    ['+90 (532) 123 45 67', '05421234567', '05421234567'],
+    ['0312 123 45 67', '', ''],
+    ['0312 123 45 67', '05521234567', '05521234567'],
+  ])('%s ile kayıt sırasında kimlik ve adresi tek formdan sözleşmeye aktarır', async (phone, sms, expected) => {
+    const section = wrapper.get('#pharmacy-modal .sf-wrapper');
+    expect(section.text()).not.toMatch(/Eczane unvanı|Eczacı adı soyadı|Eczane tam adresi|SMS onayı/);
+    expect(section.text()).toContain('Teslim eden personel');
+    await wrapper.get('#ph-il').setValue('6');
+    await flushPromises();
+    await wrapper.get('#ph-ilce').setValue('1');
+    await wrapper.get('#pharmacy-modal .lookup-trigger').trigger('click');
+    await wrapper.get('#pharmacy-modal .lookup-item').trigger('click');
+    await wrapper.get('#ph-name').setValue('Merkez Eczanesi');
+    await wrapper.get('#ph-owner').setValue('Ayşe Örnek');
+    await wrapper.get('#ph-adres').setValue('Örnek Mahallesi');
+    await wrapper.get('#ph-tcno').setValue('10000000146');
+    await wrapper.get('#ph-vergino').setValue('1234567890');
+    await wrapper.get('#ph-eposta').setValue('eczane@example.com');
+    await wrapper.get('#ph-telefon').setValue(phone);
+    if (sms && wrapper.find('#ph-use-mobile').exists()) await wrapper.get('#ph-use-mobile').setValue(false);
+    expect(wrapper.find('#ph-sms').exists()).toBe(phone.startsWith('0312') || !!sms);
+    if (sms) await wrapper.get('#ph-sms').setValue(sms);
+    await wrapper.get('#ph-adres').setValue('Örnek Mahallesi No 5');
+    await wrapper.get('#pharmacy-modal .eisa-modal-footer .eisa-btn-cta').trigger('click');
+    await flushPromises();
+    expect(http.post).toHaveBeenCalledWith('/api/pharmacies/', expect.objectContaining({
+      telefon: phone,
+      sozlesme: expect.objectContaining({
+        eczane_unvani: 'Merkez Eczanesi', eczaci_adi: 'Ayşe Örnek',
+        eczane_adresi: 'Örnek Mahallesi No 5', eczaci_sms_telefon: expected,
+      }),
+    }));
+  });
+});
 
 describe('Eczane & Kiosk Yönetimi eczane filtresi', () => {
   let wrapper;

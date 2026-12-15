@@ -93,7 +93,7 @@ Kiosk sponsorluğundan ayrıdır; menüde **Eczane Paneli Sponsorluk** grubu (Ec
 - `web_panels/src/services/dooh.js` — DOOH sponsorluk/creative/playlist API client (sponsorship-kiosks: preview/copy/simulate, assign-kiosks, kiosk-health)
 - `web_panels/src/services/lookups.js` — İl/İlçe lookup (getIller/getIlceler)
 - `web_panels/src/views/admin/KioskSponsorship.vue` — Kiosk Sponsorluk yönetimi (route `/admin/kiosk-sponsorships`)
-- `web_panels/src/views/admin/SponsorshipDefinitions.vue` — Sponsorluk Tanımları (route `/admin/campaigns`; Bilgiler → Medya → Kiosklar)
+- `web_panels/src/views/admin/SponsorshipDefinitions.vue` — Sponsorluk Tanımları (route `/admin/campaigns`; Bilgiler → Medya → Hedefleme)
 - `web_panels/src/composables/useSponsorship.js` — Sponsorluk panel composable (preview/simulate/copy state)
 - `web_panels/src/views/admin/DoohControlCenter.vue` — DOOH izleme merkezi
 - `web_panels/src/views/admin/ContentManagement.vue` — "İçerik Yönetimi" (route `/admin/content-management`): IdleScreenContent CRUD; başlık/metin idle içerik (2026-08-16). **TR/EN:** Başlık (İngilizce)/Metin (İngilizce) opsiyonel alanları *(2026-09-29)* — boş bırakılırsa kioskta İngilizce dilde Türkçe metin gösterilir. Eski `HouseAdManagement.vue` (`/admin/house-ads`) KALDIRILDI.
@@ -131,7 +131,7 @@ Kiosk sponsorluğundan ayrıdır; menüde **Eczane Paneli Sponsorluk** grubu (Ec
 6. Kullanıcı yönetimi (UserManagement)
 7. QR kodu tarama ve session detayı (QrScan)
 8. Dashboard analytics (kampanya performansı, session özeti)
-9. **Barkod Logo Yönetimi** *(2026-08-11)* — `/admin/barkod-logolar`, `BarkodLogoYonetimi.vue`. DOOH'dan bağımsız. Logo oluştur/düzenle/pasifleştir; PNG yükle (336×336, ≤1MB); kiosk hedefleme; günlük limit. DELETE yok.
+9. **Barkod Logo Yönetimi** *(2026-08-11)* — `/admin/barkod-logolar`, `BarkodLogoYonetimi.vue`. DOOH'dan bağımsız. Logo oluştur/düzenle/pasifleştir; PNG yükle (336×336, ≤1MB); eczane/il/ilçe/bölge hedefi (`HedeflemeSecici`, boş = tüm kiosklar); günlük limit. DELETE yok.
 10. **Görüş ve Destek** *(2026-08-15)* — Admin: `/admin/destek` → `DestekYonetimi.vue`; Eczacı: `/pharmacist/destek` → `DestekTalepleri.vue`. Admin menüsünde Yeni sayısı badge'i.
 11. **İş Takibi** *(2026-09-13, updated 2026-10-03)* — Admin-only `/admin/is-takip` → `GorevYonetimi.vue`. Ana dashboard KPI diline uyumlu `eisa-stats` kartları kullanır; içerik alanında karakter sınırı yoktur. Geniş, yeniden boyutlandırılabilir editör paragrafları/satır sonlarını korur ve canlı karakter sayısı gösterir; liste görünümü kısa önizleme kullanır. İşler `İptal` durumuna alınabilir veya onay diyaloğundan sonra kalıcı olarak silinebilir.
 12. **Abonelik ve Ödeme** *(2026-10-01)* — Admin: `/admin/abonelik` → `AbonelikYonetimi.vue` (Sözleşmeler + **Talepler** (onay/red) + **Ödemeler** (tarihçe) + Faturalar sekmeleri; Uzat/Geçmiş; `?eczane=` filtresi; bekleyen talep badge). Eczacı: `/pharmacist/hesabim` → `HesabimOdemeler.vue` (borç/sözleşme özeti, fatura ödeme, **sözleşme talebi** yeni/uzatma/iptal, ödeme geçmişi, sözleşme hareketleri, bitiş≤7g/ödeme≤3g ısrarlı uyarılar). **Kısıtlı panel:** sözleşmesiz/ödemesi gecikmiş eczacı giriş yapar ama yalnız Hesabım'ı görür (AdminLayout nav filtresi + router guard `auth.panelKisitli`). Demo'da sol menüde **DEMO** rozeti. Ortak `components/shared/SozlesmeForm.vue`.
@@ -153,7 +153,7 @@ Kiosk sponsorluğundan ayrıdır; menüde **Eczane Paneli Sponsorluk** grubu (Ec
 - `/admin/devices/pending` → `PendingDevices.vue` (Onay Bekleyen Cihazlar — 2026-07-14)
 - `/admin/medical-logic` → `MedicalLogic.vue` (Kategori/Soru/EtkenMadde CRUD; **TR/EN:** Kategori Adı (İngilizce) + Soru Metni (İngilizce) opsiyonel alanları — 2026-09-29)
 - `/admin/danisma` → `DanismaYonetimi.vue` (Danışma kategorileri CRUD; **TR/EN:** Kategori Adı (İngilizce) opsiyonel alanı — 2026-09-29)
-- `/admin/campaigns` → `SponsorshipDefinitions.vue` (Sponsorluk Tanımları — Bilgiler/Medya/Kiosklar; Medya adımında iki medya alanı hem image hem video: Bekleme/İşlem ekranı)
+- `/admin/campaigns` → `SponsorshipDefinitions.vue` (Sponsorluk Tanımları — Bilgiler/Medya/Hedefleme; Medya adımında iki medya alanı hem image hem video: Bekleme/İşlem ekranı)
 - `/admin/kiosk-sponsorships` → `KioskSponsorship.vue` (Kiosk Sponsorluk — kiosk listesi + Sponsorluklar/Yayın Takvimi/Simülasyon/Kopyala sekmeleri)
 - `/admin/kiosk-activities` → `KioskActivities.vue` (Kiosk Hareketleri: QR/Oturum, Kampanya Gösterimleri, Kiosk Olayları, **Yayın Akışı** — 2026-08-09)
 - `/admin/pharmacy-campaigns` → `PharmacyCampaigns.vue` *(2026-07-31)* (Eczacı Paneli Kampanyaları — bağımsız CRUD)
@@ -338,6 +338,10 @@ window.EISA_API_BASE_URL = 'http://localhost:8000';
 
 ## Kritik UI Akışları
 
+### 0. Ortak hedefleme seçici (HedeflemeSecici.vue) *(2026-12-15)*
+
+`components/shared/HedeflemeSecici.vue` — Kiosk Sponsorluk, Eczacı Ekran, Ürün Kutucuğu ve Barkod Logo formlarında ortak. `v-model:bolgeler|iller|ilceler|eczaneler` (id dizileri), `ilceDetaylari` (kayıtlı ilçelerin etiketi), `bosAciklama`. Bölgeler `listSponsorshipRegions` (alt satır kapsamdan), iller `getIller`, ilçeler seçilen ile göre, eczaneler `/api/pharmacies/`. 2×2 `EisaMultiLookup` + OR kuralı notu. Admin menüsünde Bölge Tanımları "Eczane & Kiosk" grubunda.
+
 ### 1. Sponsorluk Tanımları (SponsorshipDefinitions.vue)
 
 **Route:** `/admin/campaigns` (SuperAdmin)
@@ -348,9 +352,10 @@ window.EISA_API_BASE_URL = 'http://localhost:8000';
 |-------|----------|
 | Bilgiler | `name`, `advertiser_name` (serbest metin), `start_date`, `end_date`, `status` (ACTIVE/PAUSED/COMPLETED) |
 | Medya | Creative upload (görsel/video); iki alan: Bekleme ekranı (`media_url`, portrait) + İşlem ekranı (`active_media_url`), `duration_seconds` (1–60; grid {15,30,45,60}) |
-| Kiosklar | Atanmış kiosklar (`getCampaignKiosks`) + "Kiosklara Ata" (`assignKiosksToCampaign`) |
+| Hedefleme | *(2026-12-15)* `HedeflemeSecici` (bölge/il/ilçe/eczane), varsayılan yayın planı (başlangıç, bitiş [00:00 = gün sonu], günlük gösterim, günler), kapasite nedeniyle atanamayan kiosk uyarısı (`getCampaignOtomatikAtamaSorunlari`), atanmış kiosklar tablosu (Kaynak: Hedefleme/Elle, "özel plan") + "Elle Kiosk Ata" (`assignKiosksToCampaign`) |
 
-- İl/ilçe/eczane hedefleme, frekans matrisi, öncelik/garanti, simülasyon/aktivasyon adımları **YOK** (2026-10-16 yeniden tasarım).
+- Hedef varken plan adedi zorunlu; kayıt yanıtındaki `hedef_atama` özeti toast ile bildirilir. BOLGE tarifesinin bölgesi hedefe eklenir (formda not).
+- Frekans matrisi, öncelik/garanti, simülasyon/aktivasyon adımları **YOK** (2026-10-16 yeniden tasarım).
 - Creative upload: `POST /api/campaigns/upload-media/` → `{ media_url, object_key, checksum, url[alias] }` (`media_url ?? url` fallback) → `POST /api/campaigns/v2/creatives/`.
 - "Kiosklara Ata": tek pencere (`window_start`/`window_end`) + `count` + `active_weekdays` ile çoklu kioska atar; zaten atanmış kiosklar atlanır; kapasite aşarsa 400 `capacity_exceeded` (hiçbir şey kaydedilmez); `dry_run` ön kontrol.
 - Silme: tekil `deleteCampaignV2(id)`; toplu `bulkActionCampaignsV2('delete'|'pause'|'resume', ids)`.
@@ -362,7 +367,7 @@ window.EISA_API_BASE_URL = 'http://localhost:8000';
 
 | Sekme | Açıklama |
 |-------|----------|
-| Sponsorluklar | Düzenlenebilir atama tablosu (sponsorluk, pencere başlangıç/bitiş, `count`, aktif günler, tarih, aktif); canlı kapasite önizlemesi (requested vs placed, debounce). `PUT .../sponsorships/` tam değiştirme (set). |
+| Sponsorluklar | Düzenlenebilir atama tablosu (sponsorluk, pencere başlangıç/bitiş, `count`, aktif günler, tarih, aktif); canlı kapasite önizlemesi (requested vs placed, debounce). `PUT .../sponsorships/` tam değiştirme (set). *(2026-12-15)* Hedeflemeyle gelen satırda "Hedefleme" etiketi (ve "özel plan"); bu satırın silme butonu kapalı; kapasite nedeniyle atanamayan hedefli sponsorluklar sarı uyarıda listelenir. |
 | Yayın Takvimi | Taslak/yayında günlük plan: 24 saat ısı haritası → dakika/saniye şeridi + görsel önizleme (`POST .../preview/`, DB yazmaz). |
 | Simülasyon | `probe` (bir pencere + süre için en fazla kaç gösterim sığar) ve `scenario` (varsayımsal satırların uygulanabilirliği) — `POST .../simulate/`. |
 | Kopyala | Kaynak kioskun takvimini hedef kiosklara kopyalar — **üzerine yazar**; `dry_run` ile removed/added/kept farkı önizlenir (`POST .../copy/`). |

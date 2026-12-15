@@ -92,11 +92,20 @@ const EMPTY_CONTRACT = () => ({
   kdv_orani: 0, cihaz_kdv_orani: 0, iptal_ceza_orani: '2.00',
 });
 const contractForm = ref(EMPTY_CONTRACT());
+const usePharmacyMobile = ref(true);
+const phoneDigits = computed(() => form.value.telefon.replace(/\D/g, ''));
+const isMobile = computed(() => /^(?:90|0)?5\d{9}$/.test(phoneDigits.value));
+const isLandline = computed(() => /^(?:90|0)?[234]\d{9}$/.test(phoneDigits.value));
 
 function buildSozlesmePayload() {
   const c = contractForm.value;
+  const pharmacy = form.value;
   const base = {
     ...contractDetails(c),
+    eczane_unvani: pharmacy.name.trim(),
+    eczane_adresi: pharmacy.adres.trim(),
+    eczaci_adi: pharmacy.owner.trim(),
+    eczaci_sms_telefon: isMobile.value && usePharmacyMobile.value ? phoneDigits.value : c.eczaci_sms_telefon,
     cihaz_planlari: c.cihaz_planlari || [],
     tur: c.tur, baslangic_tarihi: c.baslangic_tarihi,
     durum: c.durum, notlar: c.notlar,
@@ -440,6 +449,7 @@ async function openAdd() {
   contractDefaultsLoading.value = true;
   form.value      = EMPTY_FORM();
   contractForm.value = EMPTY_CONTRACT();
+  usePharmacyMobile.value = true;
   try {
     const { data } = await getAktifFiyat();
     if (data) Object.assign(contractForm.value, {
@@ -1410,7 +1420,7 @@ async function copyAppKey() {
               <div class="eisa-form-grid">
                 <!-- Eczane Adı -->
                 <div class="eisa-form-row eisa-form-row-full">
-                  <label for="ph-name" class="eisa-field-label">Eczane Adı <span style="color:#EF4444;">*</span></label>
+                  <label for="ph-name" class="eisa-field-label">Eczane Adı / Unvanı <span style="color:#EF4444;">*</span></label>
                   <input
                     id="ph-name"
                     name="name"
@@ -1461,7 +1471,7 @@ async function copyAppKey() {
 
                 <!-- Eczacı -->
                 <div class="eisa-form-row">
-                  <label for="ph-owner" class="eisa-field-label">Eczacı <span style="color:#EF4444;">*</span></label>
+                  <label for="ph-owner" class="eisa-field-label">Eczacı Adı Soyadı <span style="color:#EF4444;">*</span></label>
                   <input id="ph-owner" name="owner" v-model="form.owner" type="text" placeholder="Ad Soyad" class="eisa-field" />
                 </div>
 
@@ -1492,6 +1502,17 @@ async function copyAppKey() {
                 <div class="eisa-form-row">
                   <label for="ph-telefon" class="eisa-field-label">Telefon <span style="color:#EF4444;">*</span></label>
                   <input id="ph-telefon" name="telefon" v-model="form.telefon" type="tel" placeholder="05xx xxx xx xx" class="eisa-field" />
+                  <template v-if="modalMode === 'add'">
+                    <label v-if="isMobile" class="eisa-toggle eisa-toggle-row">
+                      <input id="ph-use-mobile" v-model="usePharmacyMobile" type="checkbox" />
+                      SMS onayı için bu numarayı kullan
+                    </label>
+                    <label v-if="isLandline || !usePharmacyMobile" class="eisa-form-row eisa-toggle-row">
+                      <span class="eisa-field-label">Eczacının cep telefonu (SMS onayı)</span>
+                      <input id="ph-sms" v-model.trim="contractForm.eczaci_sms_telefon" type="tel"
+                             class="eisa-field" placeholder="05xx xxx xx xx" @input="usePharmacyMobile = false" />
+                    </label>
+                  </template>
                 </div>
 
                 <!-- E-posta -->
@@ -1516,11 +1537,8 @@ async function copyAppKey() {
               </div>
 
               <template v-if="modalMode === 'add'">
-                <h4 class="eisa-field-label" style="margin:1.1rem 0 0.5rem;">
-                  <i class="fa-solid fa-file-contract" style="margin-right:0.35rem;color:#B1121B;"></i>
-                  Sözleşme <span style="color:#EF4444;">*</span>
-                </h4>
-                <SozlesmeForm :form="contractForm" />
+                <p class="eisa-form-note" style="margin-block:1rem .5rem;">Eczane adı, adresi ve eczacı bilgileri sözleşmeye otomatik aktarılır.</p>
+                <SozlesmeForm :form="contractForm" :show-pharmacy-fields="false" />
               </template>
             </div>
 

@@ -2,6 +2,19 @@
 
 ## 2026-12-15
 
+### [Sponsorluk] Tüm sponsorluklarda eczane/il/ilçe/bölge hedefi ve otomatik başlama
+
+**Değişiklik:** Kiosk Sponsorluk, Eczacı Ekran, Ürün Kutucuğu ve Barkod Logo birden fazla eczane/il/ilçe/bölge ile hedeflenir. Ortak kural `services/hedefleme.py` (OR; bölge = aktif + geçerli bölgenin il/ilçe kapsamı), ortak arayüz `HedeflemeSecici.vue`. Bölgeye/ile/ilçeye sonradan eklenen eczaneler otomatik dahil olur.
+- Kiosk sponsorluğu: `Campaign.hedef_*` + kampanyada tek varsayılan plan (`plan_*`). `services/hedef_atama.py` hedefteki kiosklara `KioskSponsorship(otomatik=True)` oluşturur. Plan değişince otomatik satırlar güncellenir; kioskta elle değiştirilen satır `plan_ozel` olur. Hedeften çıkan kioskun satırı silinir; elle atamalar korunur.
+- Kapasite doluysa atama yapılmaz; `OtomatikAtamaSorunu` kaydı oluşur ve Sponsorluk Tanımları ile Kiosk Sponsorluk ekranlarında uyarı gösterilir. Atama her tetikte ve gece işinde yeniden denenir.
+- Tetikler: kampanya/bölge kaydı, kiosk oluşturma/aktiflik/eczane değişimi (sinyal), eczane il/ilçe/aktif değişimi, kiosk taşıma, takvim PUT/kopyalama, `nightly_generate`.
+- Sponsorluk Tanımları 3. adımı "Hedefleme" oldu. Kiosk takviminde otomatik satır kaldırılamaz (UI + PUT 400). BOLGE tarifesinin bölgesi hedefe eklenir. Tarife yalnız kiosk sponsorluğunda geçerlidir.
+- Eczacı Ekran ve Ürün Kutucuğu'na `target_bolgeler` eklendi. Barkod Logo'da `hedef_kiosklar` yerine `hedef_eczaneler/iller/ilceler/bolgeler` geldi (boş = tüm kiosklar).
+- Bölge Tanımları menüsü "Eczane & Kiosk" grubuna taşındı.
+
+**Migration:** `campaigns.0039_sponsorluk_hedefleme`, `barkod_logo.0004_eczane_il_ilce_bolge_hedefi` (seçili kioskların eczanelerini hedefe kopyalar, sonra `hedef_kiosklar`ı kaldırır). `test_urun_kutusu_migration` sonraki migration'ları önce geri alacak şekilde uyarlandı.
+**Doğrulama:** Backend hedefleme testleri (`test_sponsorluk_hedefleme.py`) ve tam suite, Web Vitest (`sponsorluk_hedefleme.test.js`), production build ve Playwright görsel akış (`sponsorluk-hedefleme.spec.js`) başarılı.
+
 ### [Ürün Kutucuğu] Önerilen etken maddeyle eşleşme vurgusu
 
 **Değişiklik:** Eczacı kutu yanıtı ürünün etken maddelerini `eslesti` bayrağıyla döner (`urun_etken_maddeleri`). Eşleşen kutu turkuaz çerçeve ve görsel altında beyaz "✓ etken madde" etiketiyle belirginleşir; büyütülmüş görünümde tüm etken maddeler çip olarak, eşleşenler işaretli ve önde gösterilir.

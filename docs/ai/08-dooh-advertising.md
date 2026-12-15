@@ -5,17 +5,33 @@
 Kiosk sponsorluğu (Campaign/Creative/KioskSponsorship, tarife, tahsilat, eczane katkı payı, playlist) ile **eczane paneli sponsorlukları** ayrı sistemlerdir. Panel sponsorluklarında tarife, paket ve gösterim sözü yoktur; yalnız kaç kez gösterildiği takip edilir. Admin menüsünde ayrı grup: **Eczane Paneli Sponsorluk** (Eczacı Ekran Sponsorluk, Ürün Kutucuğu Sponsorluk).
 
 - **Eczacı Ekran Sponsorluk** (`PharmacyCampaign`, aşağıda): gösterim takibi eklendi. `PharmacyCampaignGosterim` (kampanya × eczane × gün × yer `SERIT|BEKLEME`, `sayi`). Panel her rotasyonda görünen kampanyayı sayar (sekme gizliyken saymaz), 5 dakikada bir ve sekme gizlenince `POST pharmacy-campaigns/gosterim/` ile toplu bildirir. Backend yalnız eczaneyi hedefleyen yayındaki kampanyaları kabul eder; tek kayıtta en fazla 60 adet. Admin listesi `gosterim {toplam, serit, bekleme, son_7_gun}` döner; `GET pharmacy-campaigns/{id}/rapor/` günlük ve eczane kırılımlı gösterim raporu verir (`panel_raporu`).
-- **Ürün Kutucuğu Sponsorluk** (`UrunKutusuKampanyasi`): eczacının QR detayında, etken madde seçiminin altında en fazla 5 "Sponsorlu" ürün kutusu (180×240, 3:4). Eczacı Ekran Sponsorluk ile aynı alanlar ve hedefleme: ad, sponsor adı (yalnız admin), `start_at/end_at`, `is_active`, `target_pharmacies/iller/ilceler` (herhangi biri eşleşirse; en az bir hedef zorunlu). Ürünler `SponsorUrun` (ad, 3:4 görsel, etken maddeler, sıra, aktif; en fazla 10). Kiosk ekranına, kiosk sync'ine, QR fişine ve katkı payına girmez; admin oturum detayında gösterilmez.
+- **Ürün Kutucuğu Sponsorluk** (`UrunKutusuKampanyasi`): eczacının QR detayında, etken madde seçiminin altında en fazla 5 "Sponsorlu" ürün kutusu (180×240, 3:4). Eczacı Ekran Sponsorluk ile aynı alanlar ve hedefleme: ad, sponsor adı (yalnız admin), `start_at/end_at`, `is_active`, `target_pharmacies/iller/ilceler/bolgeler` (herhangi biri eşleşirse; en az bir hedef zorunlu). Ürünler `SponsorUrun` (ad, 3:4 görsel, etken maddeler, sıra, aktif; en fazla 10). Kiosk ekranına, kiosk sync'ine, QR fişine ve katkı payına girmez; admin oturum detayında gösterilmez.
 - **Kutu seçimi (`services/urun_kutusu.py`):** QR ilk açıldığında oturum başına bir kez seçilir (`OturumSponsorUrun`), aynı QR tekrar açılınca aynı ürünler döner ve sayaçlar artmaz. Her sponsor en fazla 1 kutu alır. Önce ürün etken maddesi kiosk önerisiyle eşleşen sponsorlar (ESLESME), kalan kutular diğerleriyle (DAGITIM). Her grupta **eşit pay sayacı** en düşük olan öne geçer: `pay = seçilme / aday olunan oturum`. Sponsor kutudan fazlaysa kutular zamanla eşit paylaşılır; yeni eklenen sponsor kendi aday olduğu oturumlarla ölçüldüğü için diğerlerini ezmez. Sponsor içinde en çok eşleşen ürün, yoksa en az seçilen ürün döner.
 - **Takip:** `uygun_oturum_sayisi`, `secilme_sayisi`, `gosterim_sayisi` (kutu ≥%50 görünür 1 sn), `tiklama_sayisi` (büyük görsel açılır; görülmemişse gösterimi de kaydeder). Rapor: gösterim, tıklama, kutu payı, eşleşme/dağıtım kırılımı, günlük, ürün ve ilk 10 eczane.
 - Temiz kurulumda Django birleştirilmiş `campaigns.0038_eczane_paneli_urun_kutusu_ve_gosterim` geçişini kullanır. Daha önce bu adla kurulan panelin verileri korunur.
 - Önceki `0038_urun_kutusu_sponsorlugu` kuruluysa `0039_urun_kutusu_panel_gecisi` çalışır. Eski ürün kutusu kampanyası, tarifesi, paketi, ürünü veya oturum seçimi varsa tablo değişikliklerinden önce durur. Dağıtımı durdurun ve ücretli kayıtların aktarımını planlayın. Bu kontrolü `--fake` ile atlamayın. Kiosk kampanyaları tek başına geçişe engel olmaz.
+## Sponsorluk Hedeflemesi (2026-12-15) — eczane / il / ilçe / bölge
+
+Dört sponsorluk türü (Kiosk Sponsorluk, Eczacı Ekran, Ürün Kutucuğu, Barkod Logo) aynı hedefleme kuralını kullanır: birden fazla **eczane, il, ilçe ve bölge** seçilebilir; eczane bunlardan herhangi biriyle eşleşirse hedeftedir (OR). Kural `services/hedefleme.py` içinde tek yerdedir (`eczaneyi_hedefleyen`, `hedefteki_eczaneler`, `hedefsiz`) ve her seferinde güncel veriyle çalışır; bu yüzden bölgeye, ile veya ilçeye sonradan eklenen eczaneler otomatik dahil olur.
+
+- **Bölge eşleşmesi:** Yalnız `aktif` ve bugün geçerlilik aralığındaki bölgeler sayılır. `BolgeKapsam.ilce` boşsa ilin tamamı, doluysa yalnız o ilçe kapsanır. Bölge Tanımları menüsü "Eczane & Kiosk" grubundadır.
+- **Tarife yalnız kiosk sponsorluğunda.** Eczacı Ekran, Ürün Kutucuğu ve Barkod Logo'da tarife ve katkı payı yoktur. Kiosk sponsorluğunda BOLGE tarifesinin bölgesi kaydederken hedef bölgelere eklenir.
+- **Eczacı Ekran / Ürün Kutucuğu:** `target_pharmacies/target_iller/target_ilceler/target_bolgeler`; en az bir hedef zorunlu. Feed ve kutu seçimi aynı kuralı kullanır.
+- **Barkod Logo:** `hedef_eczaneler/hedef_iller/hedef_ilceler/hedef_bolgeler`. Hedef yoksa logo tüm kiosklara gider. Eski `hedef_kiosklar` kaldırıldı; `barkod_logo.0004` seçili kioskların eczanelerini hedefe taşır.
+- **Kiosk Sponsorluk (otomatik atama):** `Campaign.hedef_*` ve kampanyada tek **varsayılan yayın planı** (`plan_baslangic_dakika`, `plan_bitis_dakika`, `plan_adet` zorunlu, `plan_gunleri`). `services/hedef_atama.py`, hedefteki eczanelerin aktif kiosklarına plana göre `KioskSponsorship(otomatik=True)` oluşturur.
+  - Plan değişince otomatik satırlar güncellenir. Kiosk ekranında elle değiştirilen satır `plan_ozel=True` olur ve korunur.
+  - Hedeften çıkan kioskun otomatik satırı silinir. Satır, bitmiş kampanyalarda katkı payı geçmişi için tutulur.
+  - Elle atanmış (`otomatik=False`) satırlara dokunulmaz. Kiosk ekranında otomatik satır kaldırılamaz (PUT 400); hedef değiştirilmelidir.
+  - Döngü kapasitesi doluysa atama yapılmaz, `OtomatikAtamaSorunu` (kampanya × kiosk) kaydedilir ve uyarı gösterilir. Senkron her tetikte ve gece işinde (`nightly_generate` → `tum_hedefleri_uygula`) yeniden denenir.
+  - **Tetikler:** kampanya oluşturma/güncelleme; kiosk oluşturma/aktiflik/eczane değişimi (post_save sinyali, `on_commit`) ve taşıma; eczane il/ilçe/aktif değişimi; bölge kayıt/güncelleme/silme; kiosk takvimi PUT ve kopyalama; gece işi.
+
 **Amaç:** Kiosk sponsorluk (DOOH) mimarisini, cihaz bazlı atama modelini, yerleşim motorunu, playlist üretimini ve proof-of-play akışını dokümante etmek. Eczacı paneli kampanya sistemi (PharmacyCampaign) de bu dokümana dahildir.
 
 > **2026-10-16 yeniden tasarım (temiz başlangıç):** İl/ilçe/eczane hedefleme, ScheduleRule/DeliveryRule frekansları,
 > GUARANTEED/CAMPAIGN_TOTAL, follows/priority, V1 scheduler + PlacementEngineV2 + ActivationService, PlaylistEditor,
 > PlaylistTemplate/HourPlan/DayPlan ve PricingMatrix (fiyat matrisi) **tamamen kaldırıldı** (migration 0033 veri temizliği, 0034 şema).
 > Sponsorluklar yalnız **kiosk (cihaz) bazlı** atanır; yeni cihaz, atama yapılmadıkça hiçbir sponsorluk göstermez.
+> **2026-12-15:** Eczane/il/ilçe/bölge hedefi tanımlı sponsorluklar hedefteki kiosklara varsayılan planla otomatik atanır (yukarıdaki "Sponsorluk Hedeflemesi").
 
 ---
 
@@ -318,6 +334,7 @@ class PharmacyCampaign(BaseModel):
     target_pharmacies = M2M(Eczane)   # tekil eczane hedefi
     target_iller = M2M(Il)            # il hedefi (migration 0024)
     target_ilceler = M2M(Ilce)        # ilçe hedefi (migration 0024)
+    target_bolgeler = M2M(Bolge)      # bölge hedefi (migration 0039, 2026-12-15)
 ```
 
 ### Feed Endpoint
@@ -325,9 +342,9 @@ class PharmacyCampaign(BaseModel):
 `GET /api/campaigns/v2/pharmacy-campaigns/feed/` (IsEczaci izni)
 
 - Eczaneyi frontend'den ALMAZ; `request.user.eczane_id` kullanır.
-- Eşleşme kuralı (OR): `target_pharmacies__id=eczane_id` VEYA `target_iller__id=il_id` VEYA `target_ilceler__id=ilce_id`
+- Eşleşme kuralı (OR): `target_pharmacies__id=eczane_id` VEYA `target_iller__id=il_id` VEYA `target_ilceler__id=ilce_id` VEYA eczanenin geçerli bölgesi `target_bolgeler` içinde (`services/hedefleme.py`)
 - `.distinct()` — birden fazla koşula uyan kampanya bir kez döner.
-- Hiç hedefi olmayan kampanya (üç M2M de boş) feed'e girmez.
+- Hiç hedefi olmayan kampanya (dört M2M de boş) feed'e girmez.
 - Aktif + tarih aralığı geçerli olması zorunlu.
 - Response: `[{id, name, media_url, duration_seconds}]`
 
@@ -337,11 +354,11 @@ class PharmacyCampaign(BaseModel):
 
 - Upload: mevcut `POST /api/campaigns/upload-media/` (shared)
 - duration_seconds serializer validation: yalnız 15, 30, 60 kabul edilir. Eski kayıt aynı değerle güncelleniyorsa izin verilir.
-- Hedef zorunluluğu: en az bir `target_pharmacies`, `target_iller` veya `target_ilceler`.
+- Hedef zorunluluğu: en az bir `target_pharmacies`, `target_iller`, `target_ilceler` veya `target_bolgeler`.
 
 ### Frontend Entegrasyon
 
-- `PharmacyCampaigns.vue` — admin CRUD; il/ilçe/eczane chip tabanlı çoklu seçim.
+- `PharmacyCampaigns.vue` — admin CRUD; hedefleme ortak `components/shared/HedeflemeSecici.vue` (bölge/il/ilçe/eczane çoklu seçim).
 - `EisaLookup` bileşeni `options: [{id, label, sub?}]` alır; eczaneler `/api/pharmacies/` (list aksiyon), iller `/api/lookups/iller/`, ilçeler `/api/lookups/ilceler/?il={id}` üzerinden yüklenir.
 - `PharmacistCampaignDisplay.vue` — AdminLayout'ta `v-if="isPharmacist"` ile mount edilir; üst şerit (2026-12-15'den beri sayfa içeriğinin üstünde) + 90s idle overlay; shuffle-bag rotasyon; visibility API ile sekme gizliyken ilerleme durur.
 

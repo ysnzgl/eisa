@@ -200,7 +200,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 - `OturumOnerilenEtkenMadde`: Normalize önerilen etken maddeler.
 
 ### Barkod Logo (`apps.barkod_logo`) *(new 2026-08-11 — DOOH sisteminden tamamen bağımsız)*
-- `BarkodLogo`: Kiosk fiş baskısında e-ISA başlığının yerini alacak logo. UUID PK, ad, media_url, object_key, checksum, baslangic_zamani, bitis_zamani, aktif, gunluk_baski_limiti (nullable ≥1), hedef_kiosklar M2M.
+- `BarkodLogo`: Kiosk fiş baskısında e-ISA başlığının yerini alacak logo. UUID PK, ad, media_url, object_key, checksum, baslangic_zamani, bitis_zamani, aktif, gunluk_baski_limiti (nullable ≥1), hedef_eczaneler/hedef_iller/hedef_ilceler/hedef_bolgeler M2M (2026-12-15; boş = tüm kiosklar; eski hedef_kiosklar kaldırıldı).
 
 ### Destek (`apps.destek`) *(new 2026-08-15)*
 - `DestekParametresi`: Tek parametrik tablo. grup (TALEP_TURU/ALAN/ALT_KONU/DURUM), kod (unique, uygulama kodu), ad, ust_parametre (self-FK nullable PROTECT), sira, aktif. Pasif parametre fiziksel silinmez.
@@ -237,7 +237,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 - `IdleScreenContent` *(2026-08-16)*: Bekleme ekranı başlık/metin idle içeriği — "İçerik Yönetimi" (id BigAutoField, `baslik` [CharField≤250, serializer ≤100], **`baslik_en`** *(2026-09-29, TR/EN, blank)*, `metin` [CharField≤1000, serializer ≤300], **`metin_en`** *(blank)*, `aktif` [bool default True], `kategori` FK nullable, olusturulma/guncellenme_tarihi). Tablo `dooh_idle_screen_contents`. Boş `_en` → kioskta Türkçe alana döner. Medya/HTML YOK, düz metin. Eski `HouseAd` modeli kaldırıldı (migration 0027).
 - `PlayLog`: Sponsorluk gösterim logu / proof-of-play (kiosk FK, creative FK nullable SET_NULL, played_at, duration_played, play_event_id [nullable UUID, idempotency], status [STARTED/COMPLETED/FAILED/INTERRUPTED], occurred_at/received_at).
 - `GenerationJob`: Async playlist üretim job'u + DB-backed queue (id UUID, target_date, kiosk FK nullable [NULL=tüm aktif kiosk], status [PENDING/RUNNING/DONE/FAILED/RETRY], triggered_by [manual/nightly/campaign_change], payload JSON, attempt_count/max_attempts, worker_id/lock_expires_at, dedupe_key `kd:{kiosk_id}:{date}`).
-- `PharmacyCampaign` *(2026-07-31, 2026-08-01)*: Eczacı paneli kampanyası (id UUID, name, media_url, object_key, start_at, end_at, duration_seconds [izin: 15/30/60], is_active, target_pharmacies M2M Eczane, target_iller M2M Il, target_ilceler M2M Ilce). Kiosk DOOH sisteminden **bağımsız**. Feed: OR mantığıyla; hiç hedefi olmayan feed'e girmez. Migration 0022+0024.
+- `PharmacyCampaign` *(2026-07-31, 2026-08-01)*: Eczacı paneli kampanyası (id UUID, name, media_url, object_key, start_at, end_at, duration_seconds [izin: 15/30/60], is_active, target_pharmacies M2M Eczane, target_iller M2M Il, target_ilceler M2M Ilce, target_bolgeler M2M Bolge [2026-12-15]). Kiosk DOOH sisteminden **bağımsız**. Feed: OR mantığıyla; hiç hedefi olmayan feed'e girmez. Migration 0022+0024.
 
 **Sözleşme değişiklikleri:**
 - `POST /api/campaigns/upload-media/` (DOOH_PERSISTENT_MEDIA_URL=True): `{object_key, media_url, checksum, url[alias]}` döner; presigned URL üretilmez.
@@ -245,6 +245,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 - `IdleScreenContent` API *(2026-08-16)*: `GET/POST/PUT/PATCH/DELETE /api/campaigns/v2/idle-contents/` (JWT SuperAdmin, router basename `dooh-idle-content`); serializer alanları `id, baslik, baslik_en, metin, metin_en, aktif, kategori, created_at, updated_at`. Eski `/api/campaigns/v2/house-ads/` viewset kaldırıldı.
 - Yerleşim: `apps/campaigns/services/sponsorship_engine.py` tek homojen deterministik motor (plan_day / plan_kiosk_day / persist_day / validate_kiosk / probe_window / simulate_scenario). Eski `scheduler.py`, `placement_engine_v2.py`, `activation_service.py`, `quota_service.py`, `follows_service.py` **kaldırıldı**. PricingMatrix / PlaylistTemplate / HourPlan / DayPlan **kaldırıldı**.
 - **Eczane paneli sponsorlukları** *(2026-12-13, kiosk sponsorluğundan ayrı)*: `PharmacyCampaignGosterim` (Eczacı Ekran gösterim sayacı, `services/panel_gosterim.py`); `UrunKutusuKampanyasi` + `SponsorUrun` + `OturumSponsorUrun` (QR detayında ürün kutuları; seçim ve eşit pay sayacı `services/urun_kutusu.py`, API `views_urun.py`). Tarife/tahsilat/katkı payı/playlist ile ilişkisi yoktur. Ayrıntı `08-dooh-advertising.md`.
+- **Sponsorluk hedeflemesi** *(2026-12-15)*: Tüm sponsorluklar eczane/il/ilçe/bölge ile hedeflenir; ortak kural `services/hedefleme.py`. Kiosk sponsorluğunda `Campaign.hedef_*` + varsayılan plan (`plan_*`) → `services/hedef_atama.py` hedefteki kiosklara `KioskSponsorship(otomatik=True)` oluşturur/günceller/kaldırır; kapasite doluysa `OtomatikAtamaSorunu`. Tetikler: kampanya/bölge view'ları, `Kiosk` post_save sinyali, eczane güncelleme, kiosk taşıma/takvim PUT/kopyalama, `nightly_generate`. Migration `campaigns.0039_sponsorluk_hedefleme`, `barkod_logo.0004_eczane_il_ilce_bolge_hedefi`.
 
 ### Analytics (`apps.analytics`)
 - `OturumLogu`: (see above — updated 2026-07-20)

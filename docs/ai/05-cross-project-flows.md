@@ -44,7 +44,7 @@ SuperAdmin → Abonelik/Faturalar → gerekçeli işlem modalı → `abonelik/fa
 **Akış:**
 ```
 web_panels (BarkodLogoYonetimi) → POST /api/barkod-logo/upload-gorsel/ (PNG → RustFS)
-  → POST /api/barkod-logo/logolar/ (BarkodLogo kaydı, hedef_kiosklar)
+  → POST /api/barkod-logo/logolar/ (BarkodLogo kaydı, hedef_eczaneler/iller/ilceler/bolgeler; boş = tüm kiosklar)
   → /api/kiosk/v1/catalog/ (aktif+hedefli logolar snapshot)
   → kiosk_edge/api-node barkodLogoService.syncBarkodLogoCache(db, logolar)
   → SQLite barkod_logolar + PNG indir

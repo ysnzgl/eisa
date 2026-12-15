@@ -341,6 +341,7 @@
 - start_date, end_date, status (ACTIVE/PAUSED/COMPLETED)
 - türetilen: effective_state (ACTIVE & başlamamış → SCHEDULED)
 - index: (status, start_date, end_date)
+- *(2026-12-15, migration 0039)* hedef M2M: `hedef_eczaneler`, `hedef_iller`, `hedef_ilceler`, `hedef_bolgeler`; varsayılan plan: `plan_baslangic_dakika` (0), `plan_bitis_dakika` (1440), `plan_adet` (null; hedef varsa zorunlu), `plan_gunleri` (JSON ISO 1-7, null=her gün)
 - **Kaldırıldı:** advertiser_id, target_scope, follows_id, priority, target_pharmacies M2M, is_guaranteed, impression_goal, frequency_cap_per_hour, follow constraint'leri
 
 **dooh_kiosk_sponsorships** *(2026-10-16 yeni — migration 0034)*
@@ -348,6 +349,11 @@
 - window_start_minute (0..1439), window_end_minute (1..1440, exclusive, > start), count (>=1; pencere içinde günlük toplam gösterim)
 - active_weekdays (JSON, ISO 1-7, null/[]=her gün), start_date/end_date (DateField nullable), is_active (bool)
 - unique(kiosk, campaign); CheckConstraint'ler: window_start_range, window_end_range, window_end_gt_start, count_min_1
+- *(2026-12-15)* `otomatik` (bool; hedeflemeyle oluşturuldu), `plan_ozel` (bool; kiosk ekranında elle değiştirildi, plan güncellemesi uygulanmaz)
+
+**dooh_otomatik_atama_sorunlari** *(2026-12-15 — migration 0039)*
+- id, campaign_id FK (CASCADE), kiosk_id FK (CASCADE), detay (JSON; kapasite çakışmaları), son_deneme (auto_now); unique(campaign, kiosk)
+- Hedefteki ama döngü kapasitesi dolu kiosk; atama başarılı olunca veya kiosk hedeften çıkınca silinir
 - **CampaignTarget/ScheduleRule/DeliveryRule/PlanningRun/CampaignTotalAllocation/KioskDayQuota/KioskDesiredBundle tabloları migration 0033 (veri) + 0034 (şema) ile kaldırıldı**
 
 **dooh_creatives** *(object_key, active_media_url)*
@@ -359,8 +365,9 @@
 - M2M: pharmacy_campaigns_target_pharmacies (campaign_id, eczane_id)
 - M2M: pharmacy_campaigns_target_iller (campaign_id, il_id)
 - M2M: pharmacy_campaigns_target_ilceler (campaign_id, ilce_id)
+- M2M: target_bolgeler (campaign_id, bolge_id) *(2026-12-15, migration 0039)*
 - Migration 0022: tablo ve M2M olusturuldu; Migration 0024: target_iller + target_ilceler eklendi
-- Feed eşleşme: target_pharmacies OR target_iller OR target_ilceler (OR mantığı); hiç hedefi olmayan → feed'e girmez
+- Feed eşleşme: target_pharmacies OR target_iller OR target_ilceler OR target_bolgeler (OR mantığı; bölge = aktif ve geçerli bölgenin il/ilçe kapsamı); hiç hedefi olmayan → feed'e girmez
 
 **dooh_playlists**
 - id (UUID), kiosk_id FK, target_date, target_hour (0-23, Istanbul yereli), loop_duration_seconds (default 60), version
@@ -407,10 +414,10 @@
 - media_url (kalıcı public URL), object_key (RustFS key), checksum (sha256:\<hex>)
 - baslangic_zamani, bitis_zamani (UTC DateTimeField)
 - aktif (bool, indexed), gunluk_baski_limiti (nullable PositiveInt, ≥1)
-- olusturulma_tarihi, hedef_kiosklar (M2M → kiosklar)
+- olusturulma_tarihi, hedef_eczaneler / hedef_iller / hedef_ilceler / hedef_bolgeler (M2M; 2026-12-15, `barkod_logo.0004`; eski hedef_kiosklar kaldırıldı, seçili kioskların eczaneleri hedefe taşındı). Hepsi boş = tüm kiosklar
 - Endpoint: `/api/barkod-logo/logolar/` (ModelViewSet, SuperAdmin JWT)
 - Upload: `POST /api/barkod-logo/upload-gorsel/` — PNG, 336×336, ≤1MB, alfa yok
-- Catalog (kiosk): `GET /api/kiosk/v1/catalog/` artık `barkod_logolar` listesini içerir (aktif + bitis > now + hedef kiosk filtreli)
+- Catalog (kiosk): `GET /api/kiosk/v1/catalog/` artık `barkod_logolar` listesini içerir (aktif + bitis > now + hedefsiz veya kioskun eczanesini eczane/il/ilçe/bölge ile hedefleyen)
 
 **oturum_cevaplar** *(new 2026-07-20)*
 - id, oturum_id FK (CASCADE), soru_id FK (PROTECT, nullable), cevap_id FK (PROTECT, nullable)
@@ -736,12 +743,17 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 **GET /api/campaigns/v2/campaigns/**
 - Auth: JWT (SuperAdmin)
 - Response: `[{ "id": "uuid", "name": "...", "advertiser_name": "XYZ", "start_date": "...", "end_date": "...", "status": "ACTIVE", "effective_state": "ACTIVE|SCHEDULED|PAUSED|COMPLETED", "creatives": [...] }, ...]`
-- İl/ilçe/eczane hedefleme, priority, is_guaranteed, target_scope response'da YOK (2026-10-16)
+- priority, is_guaranteed, target_scope response'da YOK (2026-10-16)
+- *(2026-12-15)* Ek alanlar: `hedef_eczaneler`, `hedef_iller`, `hedef_ilceler`, `hedef_bolgeler` (id listesi), `hedef_ilce_detaylari`, `plan_baslangic`/`plan_bitis` (HH:MM, bitiş `24:00` olabilir), `plan_adet`, `plan_gunleri`, `otomatik_kiosk_sayisi`, `otomatik_atama_sorunu_sayisi`
 
 **POST /api/campaigns/v2/campaigns/**
 - Auth: JWT (SuperAdmin)
-- Request: `{ "name": "Sponsorluk 1", "advertiser_name": "XYZ", "start_date": "...", "end_date": "...", "status": "ACTIVE" }`
-- Response: `{ "id": "uuid", ... }`
+- Request: `{ "name": "Sponsorluk 1", "advertiser_name": "XYZ", "start_date": "...", "end_date": "...", "status": "ACTIVE", "hedef_iller": [38], "hedef_bolgeler": [7], "plan_baslangic": "08:00", "plan_bitis": "22:00", "plan_adet": 20, "plan_gunleri": [1,2,3,4,5] }`
+- Response: `{ "id": "uuid", ..., "hedef_atama": { "kiosk", "eklenen", "kaldirilan", "guncellenen", "sorunlu" } }` (PATCH/PUT de `hedef_atama` döner)
+- Hedef (veya bölgeli BOLGE tarifesi) varsa `plan_adet` zorunlu ve `plan_bitis > plan_baslangic`; BOLGE tarifesinin bölgesi `hedef_bolgeler`e eklenir.
+
+**GET /api/campaigns/v2/campaigns/{id}/otomatik-atama-sorunlari/** *(2026-12-15)*
+- Response: `[{ kiosk_id, kiosk_name, eczane_adi, detay, son_deneme }]` — hedefteki ama kapasite nedeniyle atanamayan kiosklar
 
 **POST /api/campaigns/v2/campaigns/bulk-action/**
 - Auth: JWT (SuperAdmin)
@@ -767,7 +779,7 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 
 **GET /api/campaigns/v2/campaigns/{id}/kiosks/**
 - Auth: JWT (SuperAdmin)
-- Response: kampanyaya atanmış KioskSponsorship satırları (kiosk + pencere + count)
+- Response: kampanyaya atanmış KioskSponsorship satırları (kiosk + pencere + count + `otomatik`, `plan_ozel`)
 
 **POST /api/campaigns/v2/campaigns/{id}/assign-kiosks/**
 - Auth: JWT (SuperAdmin)
@@ -785,7 +797,7 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 - `{ ozet: { toplam, serit, bekleme, son_7_gun, eczane_sayisi }, gunluk: [{ gun, toplam, serit, bekleme }], eczaneler: [{ eczane_id, ad, il, toplam, serit, bekleme }] (ilk 10) }`
 
 **GET/POST/PATCH/DELETE /api/campaigns/v2/urun-kutusu-kampanyalari/** (JWT SuperAdmin)
-- Request: `{ name, sponsor_adi, start_at, end_at, is_active, target_pharmacies: [id], target_iller: [id], target_ilceler: [id], urunler: [{ id?, ad, gorsel_url, object_key?, etken_maddeler: [id], aktif }] }`
+- Request: `{ name, sponsor_adi, start_at, end_at, is_active, target_pharmacies: [id], target_iller: [id], target_ilceler: [id], target_bolgeler: [id], urunler: [{ id?, ad, gorsel_url, object_key?, etken_maddeler: [id], aktif }] }`
 - Doğrulama: en az bir hedef (Eczacı Ekran Sponsorluk ile aynı), en az 1 aktif ve en fazla 10 ürün, bitiş > başlangıç. `urunler` gönderilirse liste tam değiştirilir; gösterim kaydı olan ürün silinmez, pasife alınır.
 - Response ek alanlar: `hedef_ilce_detaylari`, `sayac { uygun_oturum, secilme, gosterim, tiklama, kutu_payi, tiklama_orani }`.
 - DELETE: gösterim kaydı varsa 400 (pasife alınabilir).
@@ -802,8 +814,8 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 - Response: kiosk listesi + `sponsorship_count`, `active_sponsorship_count`
 
 **GET/PUT /api/campaigns/v2/sponsorship-kiosks/{kiosk_id}/sponsorships/**
-- GET: `{ "kiosk": {...}, "items": [{ campaign_id, campaign_name, window_start, window_end, count, active_weekdays, start_date, end_date, is_active, ... }] }`
-- PUT (tam set): `{ "items": [{ campaign_id, window_start, window_end, count, active_weekdays?, start_date?, end_date?, is_active? }] }` — kapasite aşarsa 400 `capacity_exceeded`
+- GET: `{ "kiosk": {...}, "items": [{ campaign_id, campaign_name, window_start, window_end, count, active_weekdays, start_date, end_date, is_active, otomatik, plan_ozel, ... }], "otomatik_atama_sorunlari": [{ campaign_id, campaign_name, detay }] }`
+- PUT (tam set): `{ "items": [{ campaign_id, window_start, window_end, count, active_weekdays?, start_date?, end_date?, is_active? }] }` — kapasite aşarsa 400 `capacity_exceeded`. *(2026-12-15)* Süren kampanyanın otomatik satırı listeden çıkarılamaz (400 `error`); otomatik satır plandan farklı kaydedilirse `plan_ozel=true`. Kayıttan sonra kioskun hedef senkronu çalışır.
 
 **POST /api/campaigns/v2/sponsorship-kiosks/{kiosk_id}/preview/** *(DB yazmaz)*
 - Request: `{ "date": "YYYY-MM-DD"?, "items": [...]? }` (items verilmezse kayıtlı atamalar)

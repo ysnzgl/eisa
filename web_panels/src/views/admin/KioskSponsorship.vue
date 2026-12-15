@@ -879,7 +879,6 @@ onMounted(loadKiosks);
 <style scoped>
 .ks-layout { display: grid; grid-template-columns: 320px 1fr; gap: 1rem; align-items: start; }
 .ks-kaynak { display: flex; align-items: center; gap: .35rem; margin-top: .25rem; }
-.ks-conflict--uyari { display: flex; flex-direction: column; gap: .25rem; background: #FFFBEB; border-color: #FDE68A; color: #92400E; }
 .ks-list { padding: .75rem; max-height: calc(100vh - 180px); display: flex; flex-direction: column; }
 .ks-list-search { display: flex; flex-direction: column; gap: .5rem; margin-bottom: .5rem; }
 .ks-filter { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; color: #4B5563; cursor: pointer; }
@@ -932,6 +931,7 @@ onMounted(loadKiosks);
 .ks-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
 .ks-conflict { background: #FEF2F2; border: 1px solid #FECACA; border-radius: 10px; padding: .75rem; margin-bottom: .75rem; font-size: .82rem; color: #991B1B; }
 .ks-conflict ul { margin: .35rem 0 0; padding-left: 1.1rem; }
+.ks-conflict--uyari { display: flex; flex-direction: column; gap: .25rem; background: #FFFBEB; border-color: #FDE68A; color: #92400E; }
 
 .ks-cal-controls { display: flex; align-items: center; gap: .6rem; margin-bottom: .75rem; flex-wrap: wrap; }
 .ks-mode-toggle { display: inline-flex; border: 1px solid #D1D5DB; border-radius: 8px; overflow: hidden; }
