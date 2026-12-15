@@ -42,6 +42,7 @@ from .models import (
     IdleScreenContent,
     KatkiHakedis,
     KioskSponsorship,
+    OtomatikAtamaSorunu,
     PharmacyCampaign,
     Playlist,
     SponsorTahsilat,
@@ -178,10 +179,34 @@ class _CommercialAuditMixin:
 
 
 class BolgeViewSet(_CommercialAuditMixin, viewsets.ModelViewSet):
+    """Sponsorluk bölgeleri. Tüm sponsorluk türlerinin hedeflemesinde kullanılır; kapsam
+    veya geçerlilik değişince bölgeyi hedefleyen kiosk sponsorlukları yeniden eşitlenir."""
+
     queryset = Bolge.objects.prefetch_related("kapsamlar__il", "kapsamlar__ilce").all()
     serializer_class = BolgeSerializer
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsSuperAdmin]
+
+    @staticmethod
+    def _kampanyalari_esitle(campaign_ids) -> None:
+        from .services.hedef_atama import kampanya_hedeflerini_uygula
+        for campaign in Campaign.objects.filter(pk__in=list(campaign_ids)):
+            kampanya_hedeflerini_uygula(campaign)
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        from .services.hedef_atama import bolge_hedeflerini_uygula
+        bolge_hedeflerini_uygula(serializer.instance.pk)
+
+    def perform_update(self, serializer):
+        super().perform_update(serializer)
+        from .services.hedef_atama import bolge_hedeflerini_uygula
+        bolge_hedeflerini_uygula(serializer.instance.pk)
+
+    def perform_destroy(self, instance):
+        etkilenen = list(instance.hedef_kiosk_kampanyalari.values_list("pk", flat=True))
+        super().perform_destroy(instance)
+        self._kampanyalari_esitle(etkilenen)
 
 
 class SponsorlukTarifesiViewSet(_CommercialAuditMixin, viewsets.ModelViewSet):
@@ -260,8 +285,14 @@ class CampaignViewSet(viewsets.ModelViewSet):
     permission_classes = [IsSuperAdmin]
 
     def get_queryset(self):
-        qs = super().get_queryset().annotate(
-            _assigned_kiosk_count=Count("kiosk_sponsorships", distinct=True)
+        qs = super().get_queryset().prefetch_related(
+            "hedef_eczaneler", "hedef_iller", "hedef_ilceler__il", "hedef_bolgeler",
+        ).annotate(
+            _assigned_kiosk_count=Count("kiosk_sponsorships", distinct=True),
+            _otomatik_kiosk_sayisi=Count(
+                "kiosk_sponsorships", filter=Q(kiosk_sponsorships__otomatik=True), distinct=True,
+            ),
+            _otomatik_atama_sorunu_sayisi=Count("otomatik_atama_sorunlari", distinct=True),
         )
 
         search = self.request.query_params.get("search")
@@ -272,11 +303,29 @@ class CampaignViewSet(viewsets.ModelViewSet):
             qs = qs.filter(status=status_q)
         return qs.order_by("-olusturulma_tarihi")
 
+    @staticmethod
+    def _hedefleri_kaydet(campaign: Campaign, hedefler: dict) -> dict:
+        """M2M hedefleri yazar ve hedefteki kiosklara otomatik atamayı eşitler."""
+        from .services.hedef_atama import kampanya_hedeflerini_uygula
+        for alan, degerler in hedefler.items():
+            getattr(campaign, alan).set(degerler)
+        # Bölge tarifesinin bölgesi gösterim hedefine de eklenir (katkı havuzu tarife bölgesidir).
+        if (campaign.tarife_snapshot or {}).get("tur") == "BOLGE" and campaign.bolge_id:
+            campaign.hedef_bolgeler.add(campaign.bolge_id)
+        return kampanya_hedeflerini_uygula(campaign)
+
     def perform_create(self, serializer):
+        hedefler = CampaignSerializer.hedefleri_ayir(serializer.validated_data)
         instance = Campaign(**serializer.validated_data)
         with UnitOfWork(user=self.request.user) as uow:
             uow.add(instance)
-        serializer.instance = instance
+            self._hedef_ozet = self._hedefleri_kaydet(instance, hedefler)
+        serializer.instance = Campaign.objects.get(pk=instance.pk)
+
+    def create(self, request, *args, **kwargs):
+        response = super().create(request, *args, **kwargs)
+        response.data["hedef_atama"] = getattr(self, "_hedef_ozet", None)
+        return response
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
@@ -286,12 +335,28 @@ class CampaignViewSet(viewsets.ModelViewSet):
         resp = self._validate_campaign_capacity(instance, serializer.validated_data)
         if resp is not None:
             return resp
+        hedefler = CampaignSerializer.hedefleri_ayir(serializer.validated_data)
         for k, v in serializer.validated_data.items():
             setattr(instance, k, v)
         with UnitOfWork(user=self.request.user) as uow:
             uow.update(instance)
+            ozet = self._hedefleri_kaydet(instance, hedefler)
         engine_enqueue_campaign(instance.id, "campaign_update")
-        return Response(self.get_serializer(instance).data)
+        data = self.get_serializer(self.get_queryset().get(pk=instance.pk)).data
+        data["hedef_atama"] = ozet
+        return Response(data)
+
+    @action(detail=True, methods=["get"], url_path="otomatik-atama-sorunlari")
+    def otomatik_atama_sorunlari(self, request, pk=None):
+        """Hedefteki ama kapasite nedeniyle otomatik atanamayan kiosklar."""
+        campaign = self.get_object()
+        rows = campaign.otomatik_atama_sorunlari.select_related("kiosk__eczane").order_by("kiosk__ad")
+        return Response([
+            {"kiosk_id": r.kiosk_id, "kiosk_name": r.kiosk.ad,
+             "eczane_adi": r.kiosk.eczane.ad if r.kiosk.eczane_id else "",
+             "detay": r.detay, "son_deneme": r.son_deneme}
+            for r in rows
+        ])
 
     def destroy(self, request, *args, **kwargs):
         instance: Campaign = self.get_object()
@@ -693,15 +758,26 @@ class SponsorshipKioskDetailView(APIView):
                 "start_date": r.start_date,
                 "end_date": r.end_date,
                 "is_active": r.is_active,
+                "otomatik": r.otomatik,
+                "plan_ozel": r.plan_ozel,
             })
         return items
 
-    def get(self, request, kiosk_id):
-        kiosk = self._get_kiosk(kiosk_id)
-        return Response({
+    def _yanit(self, kiosk):
+        sorunlar = OtomatikAtamaSorunu.objects.filter(kiosk=kiosk).select_related("campaign")
+        return {
             "kiosk": _kiosk_summary(kiosk),
             "items": self._items_payload(kiosk.id),
-        })
+            # Hedeflemeyle bu kioska atanması gereken ama kapasite yetmediği için atanamayanlar.
+            "otomatik_atama_sorunlari": [
+                {"campaign_id": str(s.campaign_id), "campaign_name": s.campaign.name, "detay": s.detay}
+                for s in sorunlar
+            ],
+        }
+
+    def get(self, request, kiosk_id):
+        kiosk = self._get_kiosk(kiosk_id)
+        return Response(self._yanit(kiosk))
 
     def put(self, request, kiosk_id):
         kiosk = self._get_kiosk(kiosk_id)
@@ -747,10 +823,22 @@ class SponsorshipKioskDetailView(APIView):
                 "Bu atama kumesi kiosk kapasitesini asiyor.", result.conflicts
             )
 
+        from .services.hedef_atama import atama_degerleri, kiosk_hedeflerini_uygula, plan_degerleri
+        onceki = {r.campaign_id: r for r in KioskSponsorship.objects.filter(kiosk_id=kiosk.id, otomatik=True)}
+        # Hedeflemeyle gelen atama kaldırılamaz (eşitleme geri ekler); pasif yapılabilir.
+        kaldirilan = [r.campaign.name for cid, r in onceki.items()
+                      if cid not in campaigns and r.campaign.end_date >= timezone.now()]
+        if kaldirilan:
+            return Response(
+                {"error": "Hedeflemeyle atanan sponsorluk kaldırılamaz; pasif yapabilir veya kampanya "
+                          f"hedeflemesini değiştirebilirsiniz: {', '.join(kaldirilan)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         with transaction.atomic():
             KioskSponsorship.objects.filter(kiosk_id=kiosk.id).delete()
             for v in validated:
-                KioskSponsorship.objects.create(
+                row = KioskSponsorship(
                     kiosk_id=kiosk.id,
                     campaign=campaigns[v["campaign_id"]],
                     window_start_minute=v["window_start_minute"],
@@ -761,11 +849,17 @@ class SponsorshipKioskDetailView(APIView):
                     end_date=v.get("end_date"),
                     is_active=v.get("is_active", True),
                 )
+                if v["campaign_id"] in onceki:
+                    # Otomatik atama korunur; değerler kampanya planından farklıysa kiosk özel planıdır.
+                    row.otomatik = True
+                    row.plan_ozel = (
+                        atama_degerleri(row) != plan_degerleri(row.campaign)
+                        or bool(row.start_date or row.end_date) or not row.is_active
+                    )
+                row.save()
+            kiosk_hedeflerini_uygula(kiosk.id)
 
-        return Response({
-            "kiosk": _kiosk_summary(kiosk),
-            "items": self._items_payload(kiosk.id),
-        })
+        return Response(self._yanit(kiosk))
 
 
 class SponsorshipKioskPreviewView(APIView):
@@ -936,6 +1030,11 @@ class SponsorshipKioskCopyView(APIView):
                             end_date=s.end_date,
                             is_active=s.is_active,
                         )
+                # Hedef kiosklarda kopyayla silinen otomatik atamalar kapasite elverdikçe geri gelir.
+                from .services.hedef_atama import kiosk_hedeflerini_uygula
+                for tid in target_ids:
+                    if tid in targets:
+                        kiosk_hedeflerini_uygula(tid)
 
         return Response({
             "dry_run": dry_run,
@@ -1189,7 +1288,9 @@ class PharmacyCampaignViewSet(viewsets.ModelViewSet):
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsSuperAdmin]
     serializer_class = PharmacyCampaignSerializer
-    queryset = PharmacyCampaign.objects.prefetch_related("target_pharmacies").order_by("-olusturulma_tarihi")
+    queryset = PharmacyCampaign.objects.prefetch_related(
+        "target_pharmacies", "target_iller", "target_ilceler__il", "target_bolgeler",
+    ).order_by("-olusturulma_tarihi")
 
     def list(self, request, *args, **kwargs):
         from .services.panel_gosterim import gosterim_ozeti
@@ -1203,6 +1304,12 @@ class PharmacyCampaignViewSet(viewsets.ModelViewSet):
             context["gosterim_ozeti"] = self._gosterim_ozeti
         return context
 
+    @action(detail=True, methods=["get"])
+    def rapor(self, request, pk=None):
+        """Admin gösterim raporu (söz verilmez; yalnız takip)."""
+        from .services.panel_gosterim import panel_raporu
+        return Response(panel_raporu(self.get_object()))
+
     @action(detail=False, methods=["post"], permission_classes=[IsEczaci], url_path="gosterim")
     def gosterim(self, request):
         """Eczacı paneli gösterim bildirimi: ``{kayitlar: [{campaign, yer: SERIT|BEKLEME, sayi}]}``."""
@@ -1215,24 +1322,10 @@ class PharmacyCampaignViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"], permission_classes=[IsEczaci], url_path="feed")
     def feed(self, request):
         from apps.pharmacies.models import Eczane as EczaneModel
-        eczane_id = getattr(request.user, "eczane_id", None)
-        if not eczane_id:
+        from .services.panel_gosterim import eczane_panel_kampanyalari
+        eczane = EczaneModel.objects.filter(pk=getattr(request.user, "eczane_id", None)).first()
+        if eczane is None:
             return Response([], status=status.HTTP_200_OK)
-        try:
-            eczane = EczaneModel.objects.values("il_id", "ilce_id").get(pk=eczane_id)
-        except EczaneModel.DoesNotExist:
-            return Response([], status=status.HTTP_200_OK)
-
-        il_id = eczane["il_id"]
-        ilce_id = eczane["ilce_id"]
-        now = timezone.now()
-        base_qs = PharmacyCampaign.objects.filter(
-            is_active=True, start_at__lte=now, end_at__gte=now,
-        )
-        match_q = (
-            Q(target_pharmacies__id=eczane_id)
-            | Q(target_iller__id=il_id)
-            | Q(target_ilceler__id=ilce_id)
-        )
-        qs = base_qs.filter(match_q).distinct()
+        # Eczane/il/ilçe/bölge hedefinden herhangi biri eşleşen yayındaki kampanyalar.
+        qs = eczane_panel_kampanyalari(eczane)
         return Response(PharmacyCampaignFeedSerializer(qs, many=True).data)

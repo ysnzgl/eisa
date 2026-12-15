@@ -18,11 +18,16 @@ logger = logging.getLogger(__name__)
 
 
 def nightly_generate() -> None:
-    """Horizon gunleri icin tum aktif kiosklara PENDING GenerationJob enqueue et."""
+    """Hedefli kiosk sponsorluklarini esitle, sonra horizon icin tum aktif kiosklara job enqueue et."""
+    from apps.campaigns.services.hedef_atama import tum_hedefleri_uygula
     from apps.campaigns.services.invalidation_service import (
         enqueue_for_all_kiosks,
     )
 
+    # Guvenlik agi: kacan tetikleyiciler ve kapasitesi acilan kiosklar icin otomatik atamalar.
+    esitlenen = tum_hedefleri_uygula()
+    if esitlenen:
+        logger.info("nightly_generate: %d kioskta hedef atamasi esitlendi.", esitlenen)
     enqueue_for_all_kiosks("nightly")
     logger.info("nightly_generate: tum aktif kiosklar x horizon enqueue edildi.")
 

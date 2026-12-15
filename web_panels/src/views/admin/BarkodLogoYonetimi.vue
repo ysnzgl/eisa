@@ -4,11 +4,10 @@
  * DOOH kampanya sisteminden bağımsızdır.
  * Kiosk fiş baskısında e-ISA başlığının yerini alacak logoları yönetir.
  */
-import { ref, reactive, onMounted, computed, watch } from 'vue';
+import { ref, reactive, onMounted, watch } from 'vue';
 import { http } from '../../services/api';
-import { getIller, getIlceler } from '../../services/lookups';
 import { toast } from 'vue-sonner';
-import EisaLookup from '../../components/shared/EisaLookup.vue';
+import HedeflemeSecici from '../../components/shared/HedeflemeSecici.vue';
 
 const LOGO_URL    = '/api/barkod-logo/logolar/';
 const UPLOAD_URL  = '/api/barkod-logo/upload-gorsel/';
@@ -19,18 +18,8 @@ const saving       = ref(false);
 const formOpen     = ref(false);
 const editingId    = ref(null);
 
-// Kiosk / il / ilçe verileri
-const kiosklar      = ref([]);   // raw API: {id, ad, eczane_adi, il_id, il_adi, ilce_id, ilce_adi}
-const iller         = ref([]);
-const ilceler       = ref([]);
-const illerLoading  = ref(false);
-const ilcelerLoading = ref(false);
-
-// Tek-seçim picker'lar — seçilince listeye eklenir, sonra null'a döner
-const pickedIlId    = ref(null);
-const pickedIlceId  = ref(null);
-const pickedKioskId = ref(null);
-
+// Düzenlemede seçili ilçelerin etiketleri (HedeflemeSecici için)
+const ilceDetaylari = ref([]);
 const today = () => new Date().toISOString().slice(0, 10);
 const oneMonthLater = (from) => {
   const d = new Date(from);
@@ -49,7 +38,10 @@ const empty = () => {
     bitis_zamani: oneMonthLater(bas) + 'T00:00',
     aktif: true,
     gunluk_baski_limiti: '',
-    hedef_kiosk_idleri_write: [],
+    hedef_eczaneler: [],
+    hedef_iller: [],
+    hedef_ilceler: [],
+    hedef_bolgeler: [],
   };
 };
 
@@ -58,22 +50,6 @@ const previewUrl   = ref('');
 const uploadFile   = ref(null);
 const uploadError  = ref('');
 const bitisElleGirildi = ref(false);
-
-// Seçili kioskların tam nesneleri (chip gösterimi için)
-const selectedKioskObjects = computed(() =>
-  form.hedef_kiosk_idleri_write
-    .map((id) => kiosklar.value.find((k) => k.id === id))
-    .filter(Boolean),
-);
-
-// EisaLookup seçenekleri
-const kioskOptions = computed(() =>
-  kiosklar.value.map((k) => ({
-    id: k.id,
-    label: k.ad,
-    sub: [k.il_adi, k.ilce_adi, k.eczane_adi].filter(Boolean).join(' / '),
-  })),
-);
 
 // ── Veri yükleme ──────────────────────────────────────────────────────────────
 
@@ -87,79 +63,7 @@ async function load() {
   } finally { loading.value = false; }
 }
 
-async function loadKiosklar() {
-  if (kiosklar.value.length) return;
-  try {
-    const { data } = await http.get('/api/pharmacies/kiosks/');
-    kiosklar.value = Array.isArray(data) ? data : (data?.results ?? []);
-  } catch {
-    toast.error('Kiosklar yüklenemedi.');
-  }
-}
-
-async function loadIller() {
-  if (iller.value.length) return;
-  illerLoading.value = true;
-  try {
-    const data = await getIller();
-    iller.value = (Array.isArray(data) ? data : []).map((il) => ({ id: il.id, label: il.ad }));
-  } catch { toast.error('İl listesi yüklenemedi.'); }
-  finally { illerLoading.value = false; }
-}
-
-async function refreshIlceler() {
-  if (!iller.value.length) return;
-  ilcelerLoading.value = true;
-  try {
-    const results = await Promise.all(iller.value.map((il) => getIlceler(il.id)));
-    ilceler.value = results.flat().map((ilce) => ({
-      id: ilce.id,
-      label: ilce.ad,
-      sub: iller.value.find((il) => il.id === ilce.il_id)?.label ?? '',
-    }));
-  } catch { toast.error('İlçe listesi yüklenemedi.'); }
-  finally { ilcelerLoading.value = false; }
-}
-
-onMounted(async () => {
-  await Promise.all([load(), loadKiosklar(), loadIller()]);
-  refreshIlceler();
-});
-
-// ── EisaLookup picker izleyiciler ────────────────────────────────────────────
-
-// İl seçilince o ildeki tüm kioskları ekle
-watch(pickedIlId, (ilId) => {
-  if (!ilId) return;
-  const matched = kiosklar.value.filter((k) => k.il_id === ilId);
-  for (const k of matched) {
-    if (!form.hedef_kiosk_idleri_write.includes(k.id))
-      form.hedef_kiosk_idleri_write.push(k.id);
-  }
-  if (!matched.length) toast.info('Bu ile ait kiosk bulunamadı.');
-  pickedIlId.value = null;
-});
-
-// İlçe seçilince o ilçedeki tüm kioskları ekle
-watch(pickedIlceId, (ilceId) => {
-  if (!ilceId) return;
-  const matched = kiosklar.value.filter((k) => k.ilce_id === ilceId);
-  for (const k of matched) {
-    if (!form.hedef_kiosk_idleri_write.includes(k.id))
-      form.hedef_kiosk_idleri_write.push(k.id);
-  }
-  if (!matched.length) toast.info('Bu ilçeye ait kiosk bulunamadı.');
-  pickedIlceId.value = null;
-});
-
-// Kiosk doğrudan seçimi
-watch(pickedKioskId, (kioskId) => {
-  if (!kioskId) return;
-  if (!form.hedef_kiosk_idleri_write.includes(kioskId))
-    form.hedef_kiosk_idleri_write.push(kioskId);
-  pickedKioskId.value = null;
-});
-
+onMounted(load);
 // ── Form açma/kapama ────────────────────────────────────────────────────────
 
 function openCreate() {
@@ -168,7 +72,7 @@ function openCreate() {
   uploadFile.value = null;
   uploadError.value = '';
   bitisElleGirildi.value = false;
-  pickedIlId.value = null; pickedIlceId.value = null; pickedKioskId.value = null;
+  ilceDetaylari.value = [];
   editingId.value = null;
   formOpen.value = true;
 }
@@ -183,13 +87,16 @@ function openEdit(logo) {
     bitis_zamani: logo.bitis_zamani?.slice(0, 16) ?? '',
     aktif: logo.aktif,
     gunluk_baski_limiti: logo.gunluk_baski_limiti ?? '',
-    hedef_kiosk_idleri_write: (logo.hedef_kiosk_idleri ?? []).map((k) => (typeof k === 'object' ? k.id : k)),
+    hedef_eczaneler: [...(logo.hedef_eczaneler ?? [])],
+    hedef_iller: [...(logo.hedef_iller ?? [])],
+    hedef_ilceler: [...(logo.hedef_ilceler ?? [])],
+    hedef_bolgeler: [...(logo.hedef_bolgeler ?? [])],
   });
   previewUrl.value = logo.media_url || '';
   uploadFile.value = null;
   uploadError.value = '';
   bitisElleGirildi.value = true;
-  pickedIlId.value = null; pickedIlceId.value = null; pickedKioskId.value = null;
+  ilceDetaylari.value = logo.hedef_ilce_detaylari ?? [];
   editingId.value = logo.id;
   formOpen.value = true;
 }
@@ -197,11 +104,6 @@ function openEdit(logo) {
 function closeForm() {
   formOpen.value = false;
   editingId.value = null;
-}
-
-function removeKiosk(kioskId) {
-  const idx = form.hedef_kiosk_idleri_write.indexOf(kioskId);
-  if (idx !== -1) form.hedef_kiosk_idleri_write.splice(idx, 1);
 }
 
 // ── Tarih kuralları ───────────────────────────────────────────────────────────
@@ -259,7 +161,10 @@ async function save() {
       bitis_zamani: form.bitis_zamani ? new Date(form.bitis_zamani).toISOString() : '',
       aktif: form.aktif,
       gunluk_baski_limiti: form.gunluk_baski_limiti === '' ? null : Number(form.gunluk_baski_limiti),
-      hedef_kiosk_idleri_write: form.hedef_kiosk_idleri_write,
+      hedef_eczaneler: form.hedef_eczaneler,
+      hedef_iller: form.hedef_iller,
+      hedef_ilceler: form.hedef_ilceler,
+      hedef_bolgeler: form.hedef_bolgeler,
     };
     if (editingId.value) {
       await http.patch(`${LOGO_URL}${editingId.value}/`, body);
@@ -287,9 +192,14 @@ async function toggleAktif(logo) {
   }
 }
 
-function kioskHedefOzeti(logo) {
-  const sayı = (logo.hedef_kiosk_idleri ?? []).length;
-  return sayı === 0 ? 'Tüm kiosklar' : `${sayı} kiosk`;
+function hedefOzeti(logo) {
+  const parcalar = [
+    logo.hedef_bolgeler?.length && `${logo.hedef_bolgeler.length} bölge`,
+    logo.hedef_iller?.length && `${logo.hedef_iller.length} il`,
+    logo.hedef_ilceler?.length && `${logo.hedef_ilceler.length} ilçe`,
+    logo.hedef_eczaneler?.length && `${logo.hedef_eczaneler.length} eczane`,
+  ].filter(Boolean);
+  return parcalar.join(', ') || 'Tüm kiosklar';
 }
 </script>
 
@@ -312,7 +222,7 @@ function kioskHedefOzeti(logo) {
           <th>Başlangıç</th>
           <th>Bitiş</th>
           <th>Limit</th>
-          <th>Kiosklar</th>
+          <th>Hedef</th>
           <th>Durum</th>
           <th></th>
         </tr>
@@ -331,7 +241,7 @@ function kioskHedefOzeti(logo) {
           <td>{{ logo.baslangic_zamani?.slice(0,10) }}</td>
           <td>{{ logo.bitis_zamani?.slice(0,10) }}</td>
           <td>{{ logo.gunluk_baski_limiti ?? 'Sınırsız' }}</td>
-          <td>{{ kioskHedefOzeti(logo) }}</td>
+          <td>{{ hedefOzeti(logo) }}</td>
           <td>
             <span :class="['badge', logo.aktif ? 'badge-active' : 'badge-passive']">
               {{ logo.aktif ? 'Aktif' : 'Pasif' }}
@@ -406,55 +316,14 @@ function kioskHedefOzeti(logo) {
         </div>
 
         <div class="form-group">
-          <label>Hedef Kiosklar</label>
-
-          <!-- İl filtresi -->
-          <div class="target-row">
-            <span class="target-label">İle göre ekle</span>
-            <EisaLookup
-              v-model="pickedIlId"
-              :options="iller"
-              :loading="illerLoading"
-              placeholder="İl seç — o ildeki tüm kiosklar eklenir"
-            />
-          </div>
-
-          <!-- İlçe filtresi -->
-          <div class="target-row">
-            <span class="target-label">İlçeye göre ekle</span>
-            <EisaLookup
-              v-model="pickedIlceId"
-              :options="ilceler"
-              :loading="ilcelerLoading"
-              placeholder="İlçe seç — o ilçedeki tüm kiosklar eklenir"
-            />
-          </div>
-
-          <!-- Tekil kiosk seçimi -->
-          <div class="target-row">
-            <span class="target-label">Kiosk ekle</span>
-            <EisaLookup
-              v-model="pickedKioskId"
-              :options="kioskOptions"
-              placeholder="Kiosk adı veya yer ara…"
-            />
-          </div>
-
-          <!-- Seçili kiosklar (chip listesi) -->
-          <div v-if="selectedKioskObjects.length" class="chip-list">
-            <span v-for="k in selectedKioskObjects" :key="k.id" class="chip chip--kiosk">
-              <i class="fa-solid fa-display"></i>
-              {{ k.ad }}
-              <span v-if="k.il_adi" class="chip-sub">, {{ k.il_adi }}</span>
-              <button type="button" class="chip-remove" @click="removeKiosk(k.id)">×</button>
-            </span>
-          </div>
-          <div v-else class="all-kiosks-note">
-            <i class="fa-solid fa-circle-info"></i>
-            Seçim yapılmadı — bu logo <strong>tüm kiosklar</strong>a dağıtılır.
-          </div>
+          <label>Hedef</label>
+          <!-- Kiosk, eczanesi hedefle eşleşirse logoyu alır; bölgeye/ile yeni eklenen kiosklar otomatik dahil -->
+          <HedeflemeSecici
+            v-model:eczaneler="form.hedef_eczaneler" v-model:iller="form.hedef_iller"
+            v-model:ilceler="form.hedef_ilceler" v-model:bolgeler="form.hedef_bolgeler"
+            :ilce-detaylari="ilceDetaylari" bos-aciklama="Hedef seçilmezse logo tüm kiosklara dağıtılır."
+          />
         </div>
-
         <div class="modal-actions">
           <button class="btn btn-secondary" @click="closeForm">İptal</button>
           <button class="btn btn-primary" :disabled="saving" @click="save">
@@ -506,21 +375,7 @@ function kioskHedefOzeti(logo) {
 .toggle { display: flex; align-items: center; gap: .5rem; cursor: pointer; }
 .toggle input { width: auto; }
 .toggle-label { font-size: .9rem; }
-.kiosk-list { max-height: 180px; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 6px; padding: .5rem; }
-.kiosk-item { display: flex; align-items: center; gap: .5rem; padding: .3rem; font-size: .85rem; }
-.kiosk-item input { width: auto; }
 
-/* Kiosk targeting */
-.target-row { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
-.target-label { flex-shrink: 0; width: 130px; font-size: .8rem; color: #6b7280; }
-.target-row > :last-child { flex: 1; }
-.chip-list { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
-.chip { display: inline-flex; align-items: center; gap: .3rem; padding: .25rem .55rem; border-radius: 9999px; font-size: .78rem; font-weight: 500; }
-.chip--kiosk { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
-.chip-sub { opacity: .7; }
-.chip-remove { background: none; border: none; cursor: pointer; font-size: .9rem; line-height: 1; padding: 0 0 0 .15rem; color: inherit; opacity: .6; }
-.chip-remove:hover { opacity: 1; }
-.all-kiosks-note { margin-top: .5rem; padding: .45rem .7rem; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; font-size: .82rem; color: #166534; }
 
 /* Buttons */
 .btn { padding: .45rem .9rem; border: none; border-radius: 6px; font-size: .85rem; cursor: pointer; font-weight: 500; transition: background .15s; }
@@ -542,8 +397,6 @@ function kioskHedefOzeti(logo) {
   .modal-overlay { padding: .5rem; }
   .modal-box { width: 100%; padding: 1rem; max-height: 92dvh; }
   .form-row { grid-template-columns: 1fr; gap: 0; }
-  .target-row { flex-direction: column; align-items: stretch; }
-  .target-label { width: auto; }
   .modal-actions { flex-wrap: wrap; }
   .form-control { font-size: 16px; }
 }

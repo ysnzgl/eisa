@@ -402,15 +402,18 @@ class KioskCatalogView(KioskAPIView):
         now = timezone.now()
 
         # Aktif, süresi dolmamış barkod logoları:
-        # - hedef_kiosklar boşsa → tüm kiosklar için (boş = sınırsız hedef)
-        # - hedef_kiosklar doluysa → yalnız bu kiosk için atanmış olanlar
+        # - hiç hedef yoksa → tüm kiosklar için (boş = sınırsız hedef)
+        # - hedef varsa → kioskun eczanesi eczane/il/ilçe/bölge hedefinden biriyle eşleşiyorsa
+        from apps.campaigns.services.hedefleme import eczaneyi_hedefleyen, hedefsiz
+        alanlar = dict(eczane_alani="hedef_eczaneler", il_alani="hedef_iller",
+                       ilce_alani="hedef_ilceler", bolge_alani="hedef_bolgeler")
+        hedef_q = hedefsiz(**alanlar)
+        if kiosk.eczane_id:
+            hedef_q |= eczaneyi_hedefleyen(kiosk.eczane, **alanlar)
         barkod_logolar_qs = (
             BarkodLogo.objects
             .filter(aktif=True, bitis_zamani__gt=now)
-            .filter(
-                models.Q(hedef_kiosklar__isnull=True) |
-                models.Q(hedef_kiosklar=kiosk)
-            )
+            .filter(hedef_q)
             .distinct()
             .order_by("olusturulma_tarihi", "id")
         )

@@ -6,7 +6,8 @@ Eczacı (JWT, yalnız kendi eczanesinin oturumu):
 - ``v2/urun-kutulari/oturumlar/{oturum_id}/``          POST → kutuları seçer/döndürür
 - ``v2/urun-kutulari/oturumlar/{oturum_id}/gosterim/`` POST {urun} → görünür gösterim
 - ``v2/urun-kutulari/oturumlar/{oturum_id}/tiklama/``  POST {urun} → tıklama
-Eczacı yanıtları sponsor, kampanya ve sayaç bilgisi içermez.
+Eczacı yanıtları sponsor, kampanya ve sayaç bilgisi içermez; ürünün etken maddeleri ve
+kiosk önerisiyle eşleşenler (``eslesti``) döner.
 """
 from __future__ import annotations
 
@@ -38,7 +39,7 @@ class UrunKutusuKampanyasiViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = UrunKutusuKampanyasi.objects.prefetch_related(
-            "target_pharmacies", "target_iller", "target_ilceler__il",
+            "target_pharmacies", "target_iller", "target_ilceler__il", "target_bolgeler",
             Prefetch("urunler", queryset=SponsorUrun.objects.prefetch_related("etken_maddeler")),
         )
         search = self.request.query_params.get("search")
@@ -81,6 +82,7 @@ class UrunKutusuOturumView(APIView):
                 "gorsel_url": media_proxy_url(row.urun.object_key, request)
                 if row.urun.object_key else row.urun.gorsel_url,
                 "sira": row.sira,
+                "etken_maddeler": urun_kutusu.urun_etken_maddeleri(row.urun, oturum),
             }
             for row in rows
         ]})

@@ -17,16 +17,17 @@ from ..models import PharmacyCampaign, PharmacyCampaignGosterim
 # Gecikmeli bildirimlere pay bırakılır, anormal değerler kırpılır.
 MAX_BILDIRIM_ADEDI = 60
 
+PANEL_HEDEF_ALANLARI = dict(eczane_alani="target_pharmacies", il_alani="target_iller",
+                            ilce_alani="target_ilceler", bolge_alani="target_bolgeler")
+
 
 def eczane_panel_kampanyalari(eczane, now=None):
     """Eczaneyi hedefleyen yayındaki Eczacı Ekran Sponsorluk kampanyaları (feed kuralı)."""
+    from .hedefleme import eczaneyi_hedefleyen
     now = now or timezone.now()
     return (
         PharmacyCampaign.objects.filter(is_active=True, start_at__lte=now, end_at__gte=now)
-        .filter(
-            Q(target_pharmacies__id=eczane.pk) | Q(target_iller__id=eczane.il_id)
-            | Q(target_ilceler__id=eczane.ilce_id)
-        )
+        .filter(eczaneyi_hedefleyen(eczane, **PANEL_HEDEF_ALANLARI))
         .distinct()
     )
 
@@ -78,4 +79,36 @@ def gosterim_ozeti(campaign_ids) -> dict:
     return {
         str(r["campaign_id"]): {k: r[k] or 0 for k in ("toplam", "serit", "bekleme", "son_7_gun")}
         for r in rows
+    }
+
+def panel_raporu(campaign) -> dict:
+    """Admin gösterim raporu: özet, günlük (şerit/bekleme) ve en çok gösterim alan 10 eczane."""
+    from datetime import timedelta
+
+    rows = PharmacyCampaignGosterim.objects.filter(campaign=campaign)
+    serit = Q(yer=PharmacyCampaignGosterim.Yer.SERIT)
+    bekleme = Q(yer=PharmacyCampaignGosterim.Yer.BEKLEME)
+    toplamlar = rows.aggregate(
+        toplam=Sum("sayi"), serit=Sum("sayi", filter=serit), bekleme=Sum("sayi", filter=bekleme),
+        son_7_gun=Sum("sayi", filter=Q(gun__gte=timezone.localdate() - timedelta(days=6))),
+    )
+    gunluk = (
+        rows.values("gun").annotate(toplam=Sum("sayi"), serit=Sum("sayi", filter=serit),
+                                    bekleme=Sum("sayi", filter=bekleme)).order_by("gun")
+    )
+    eczaneler = (
+        rows.values("eczane_id", "eczane__ad", "eczane__il__ad")
+        .annotate(toplam=Sum("sayi"), serit=Sum("sayi", filter=serit), bekleme=Sum("sayi", filter=bekleme))
+        .order_by("-toplam", "eczane__ad")
+    )
+    return {
+        "ozet": {
+            **{k: v or 0 for k, v in toplamlar.items()},
+            "eczane_sayisi": rows.values("eczane_id").distinct().count(),
+        },
+        "gunluk": [{"gun": str(r["gun"]), "toplam": r["toplam"] or 0, "serit": r["serit"] or 0,
+                    "bekleme": r["bekleme"] or 0} for r in gunluk],
+        "eczaneler": [{"eczane_id": r["eczane_id"], "ad": r["eczane__ad"], "il": r["eczane__il__ad"],
+                       "toplam": r["toplam"] or 0, "serit": r["serit"] or 0, "bekleme": r["bekleme"] or 0}
+                      for r in eczaneler[:10]],
     }

@@ -29,7 +29,9 @@ class BarkodLogoViewSet(ModelViewSet):
     serializer_class = BarkodLogoSerializer
 
     def get_queryset(self):
-        return BarkodLogo.objects.prefetch_related("hedef_kiosklar").order_by(
+        return BarkodLogo.objects.prefetch_related(
+            "hedef_eczaneler", "hedef_iller", "hedef_ilceler__il", "hedef_bolgeler",
+        ).order_by(
             "olusturulma_tarihi", "id"
         )
 

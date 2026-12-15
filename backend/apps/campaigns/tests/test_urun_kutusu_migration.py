@@ -50,6 +50,9 @@ def test_onceden_kurulan_panel_tablolari_yeniden_olusturulmaz():
     kayit = UrunKutusuKampanyasi.objects.create(
         name="Panel", start_at=now, end_at=now + timedelta(days=30), gosterim_sayisi=12,
     )
+    # Panelden sonra gelen migration'lar (sponsorluk hedeflemesi) birleştirme öncesinde
+    # yoktu; o durumu taklit etmek için önce bunlar geri alınır.
+    MigrationExecutor(connection).migrate([PANEL, ("barkod_logo", "0003_proxy_presigned_media_urls")])
     recorder = MigrationExecutor(connection).recorder
     # Birleştirmeden önce yalnız panel migration'ı kaydediliyordu.
     assert PANEL in recorder.applied_migrations()

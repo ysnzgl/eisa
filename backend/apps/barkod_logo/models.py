@@ -62,13 +62,12 @@ class BarkodLogo(BaseModel):
         ),
     )
 
-    # Hedef kiosk ilişkisi — boş bırakılırsa hiçbir kioska gönderilmez
-    hedef_kiosklar = models.ManyToManyField(
-        "pharmacies.Kiosk",
-        blank=True,
-        related_name="barkod_logolar",
-        help_text="Bu logoyu alacak kiosklar. Boş bırakılırsa hiçbir kioska dağıtılmaz.",
-    )
+    # Hedefleme (diğer sponsorluklarla aynı): kiosk, eczanesi seçilen eczanelerden
+    # biriyse ya da il/ilçe/bölge eşleşirse logoyu alır. Hiç hedef yoksa tüm kiosklar.
+    hedef_eczaneler = models.ManyToManyField("pharmacies.Eczane", blank=True, related_name="barkod_logolar")
+    hedef_iller = models.ManyToManyField("lookups.Il", blank=True, related_name="barkod_logolar")
+    hedef_ilceler = models.ManyToManyField("lookups.Ilce", blank=True, related_name="barkod_logolar")
+    hedef_bolgeler = models.ManyToManyField("campaigns.Bolge", blank=True, related_name="barkod_logolar")
 
     class Meta:
         db_table = "barkod_logolar"

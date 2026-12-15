@@ -1,5 +1,17 @@
 # AI Changelog — Dokümantasyon ve Kod Değişiklikleri
 
+## 2026-12-15
+
+### [Ürün Kutucuğu] Önerilen etken maddeyle eşleşme vurgusu
+
+**Değişiklik:** Eczacı kutu yanıtı ürünün etken maddelerini `eslesti` bayrağıyla döner (`urun_etken_maddeleri`). Eşleşen kutu turkuaz çerçeve ve görsel altında beyaz "✓ etken madde" etiketiyle belirginleşir; büyütülmüş görünümde tüm etken maddeler çip olarak, eşleşenler işaretli ve önde gösterilir.
+**Doğrulama:** Backend eşleşme testi, Web Vitest, production build ve Playwright görsel akış (kutular ve büyük görünüm) başarılı.
+
+### [Eczane Paneli Sponsorluk] Eczacı Ekran şeridi üste alındı; gösterim raporu eklendi
+
+**Değişiklik:** `PharmacistCampaignDisplay` şeridi sayfa içeriğinin üstünde (`order: -1`; DOM sırası ve içerik kaydırması değişmedi), gösterim yeri etiketi "Üst şerit". Eczacı Ekran listesine ürün kutucuğundaki gibi **Gösterim raporu** butonu: `GET pharmacy-campaigns/{id}/rapor/` (özet, günlük şerit/bekleme, ilk 10 eczane), grafik, tablolar ve Excel. Günlük grafik iki rapor için ortak `GunlukGosterimGrafigi.vue` bileşenine taşındı.
+**Doğrulama:** Backend rapor testi eklendi; Web Vitest, production build ve Playwright görsel akış (masaüstü/mobil şerit konumu, rapor penceresi) başarılı.
+
 ## 2026-12-14
 
 ### Eczane paneli ve ürün kutusu geçişi

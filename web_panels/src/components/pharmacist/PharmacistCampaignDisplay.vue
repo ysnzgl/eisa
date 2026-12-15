@@ -211,7 +211,7 @@ const hasContent = computed(() => !!current.value);
 </script>
 
 <template>
-  <!-- Alt şerit: kampanya yoksa tamamen gizli (boşluk yok) -->
+  <!-- Üst şerit: kampanya yoksa tamamen gizli (boşluk yok) -->
   <div v-if="hasContent" class="pharm-strip">
     <img
       :src="current.media_url"
@@ -245,12 +245,14 @@ const hasContent = computed(() => !!current.value);
 </template>
 
 <style scoped>
-/* Alt şerit — flex çocuk olarak sayfa içeriğine eklenir */
+/* Üst şerit — flex çocuk; DOM'da sayfa içeriğinden sonra gelir, order ile üste alınır
+   (.admin-main--pharmacist > :first-child kaydırma kuralı sayfa içeriğinde kalır). */
 .pharm-strip {
+  order: -1;
   flex-shrink: 0;
   height: 288px;
   background: #111827;
-  border-top: 2px solid #B1121B;
+  border-bottom: 2px solid #B1121B;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -13,18 +13,19 @@
  *
  * Route: /admin/urun-sponsorluklari (SuperAdmin)
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { toast } from 'vue-sonner';
 import * as XLSX from 'xlsx';
 import { http, humanError } from '../../services/api';
 import { uploadMedia } from '../../services/dooh';
-import { getIlceler, getIller } from '../../services/lookups';
 import {
   createUrunKutusuKampanyasi, deleteUrunKutusuKampanyasi, getUrunKutusuRaporu,
   listUrunKutusuKampanyalari, updateUrunKutusuKampanyasi,
 } from '../../services/urunSponsorluk';
 import EisaMultiLookup from '../../components/shared/EisaMultiLookup.vue';
 import DateRangePicker from '../../components/shared/DateRangePicker.vue';
+import HedeflemeSecici from '../../components/shared/HedeflemeSecici.vue';
+import GunlukGosterimGrafigi from '../../components/shared/GunlukGosterimGrafigi.vue';
 import { useConfirm } from '../../composables/useConfirm.js';
 
 const { confirm } = useConfirm();
@@ -66,6 +67,7 @@ function hedeflemeMetni(c) {
     c.target_pharmacies?.length && `${c.target_pharmacies.length} eczane`,
     c.target_iller?.length && `${c.target_iller.length} il`,
     c.target_ilceler?.length && `${c.target_ilceler.length} ilçe`,
+    c.target_bolgeler?.length && `${c.target_bolgeler.length} bölge`,
   ].filter(Boolean).join(' · ') || '—';
 }
 
@@ -101,38 +103,20 @@ const ozet = computed(() => {
   };
 });
 
-// ─── Lookup listeleri (hedefleme + etken madde) ───────────────────────────────
-const iller = ref([]);
-const ilceEtiketleri = reactive(new Map());
-const ilceIl = ref('');
-const eczaneler = ref([]);
+// ─── Etken madde kataloğu (ürün adımı) ────────────────────────────────────────
 const etkenMaddeler = ref([]);
 const lookupYukleniyor = ref(false);
+const ilceDetaylari = ref([]);
 
 async function lookupYukle() {
-  if (iller.value.length && etkenMaddeler.value.length) return;
+  if (etkenMaddeler.value.length) return;
   lookupYukleniyor.value = true;
   try {
-    const [il, ecz, em] = await Promise.all([
-      getIller(), http.get('/api/pharmacies/'), http.get('/api/products/ingredients/'),
-    ]);
-    iller.value = (Array.isArray(il) ? il : []).map((x) => ({ id: x.id, label: x.ad }));
-    const eczList = Array.isArray(ecz.data) ? ecz.data : (ecz.data?.results ?? []);
-    eczaneler.value = eczList.map((e) => ({ id: e.id, label: e.ad, sub: [e.il_adi, e.ilce_adi].filter(Boolean).join(' / ') }));
-    const emList = Array.isArray(em.data) ? em.data : (em.data?.results ?? []);
-    etkenMaddeler.value = emList.filter((x) => x.aktif !== false).map((x) => ({ id: Number(x.id), label: x.ad }));
+    const { data } = await http.get('/api/products/ingredients/');
+    const liste = Array.isArray(data) ? data : (data?.results ?? []);
+    etkenMaddeler.value = liste.filter((x) => x.aktif !== false).map((x) => ({ id: Number(x.id), label: x.ad }));
   } catch { /* global toast */ } finally { lookupYukleniyor.value = false; }
 }
-
-watch(ilceIl, async (ilId) => {
-  if (!ilId) return;
-  try {
-    const ilAdi = iller.value.find((x) => x.id === Number(ilId))?.label || '';
-    for (const ilce of await getIlceler(ilId)) ilceEtiketleri.set(ilce.id, { id: ilce.id, label: ilce.ad, sub: ilAdi });
-  } catch { /* global toast */ }
-});
-const ilceSecenekleri = computed(() => [...ilceEtiketleri.values()]);
-
 // ─── Modal / form ─────────────────────────────────────────────────────────────
 const modalAcik = ref(false);
 const duzenlenenId = ref(null);
@@ -148,7 +132,7 @@ const bosForm = () => {
   const bit = new Date(); bit.setMonth(bit.getMonth() + 1);
   return {
     name: '', sponsor_adi: '', is_active: true, start_at: yerelTarih(bas), end_at: yerelTarih(bit),
-    target_pharmacies: [], target_iller: [], target_ilceler: [], urunler: [yeniUrun()],
+    target_pharmacies: [], target_iller: [], target_ilceler: [], target_bolgeler: [], urunler: [yeniUrun()],
   };
 };
 const form = reactive(bosForm());
@@ -162,12 +146,12 @@ function yeniAc() {
 
 function duzenleAc(c) {
   duzenlenenId.value = c.id;
-  for (const x of c.hedef_ilce_detaylari || []) ilceEtiketleri.set(x.id, { id: x.id, label: x.ad, sub: x.il_adi });
+  ilceDetaylari.value = c.hedef_ilce_detaylari || [];
   Object.assign(form, bosForm(), {
     name: c.name, sponsor_adi: c.sponsor_adi || '', is_active: c.is_active,
     start_at: c.start_at?.slice(0, 16) ?? '', end_at: c.end_at?.slice(0, 16) ?? '',
     target_pharmacies: [...(c.target_pharmacies || [])], target_iller: [...(c.target_iller || [])],
-    target_ilceler: [...(c.target_ilceler || [])],
+    target_ilceler: [...(c.target_ilceler || [])], target_bolgeler: [...(c.target_bolgeler || [])],
     urunler: (c.urunler || []).map((u) => ({ ...yeniUrun(), id: u.id, ad: u.ad, gorsel_url: u.gorsel_url, object_key: u.object_key || '', etken_maddeler: [...(u.etken_maddeler || [])], aktif: u.aktif })),
   });
   adim.value = 1; adimHatasiMetni.value = ''; modalAcik.value = true;
@@ -230,8 +214,8 @@ function adimHatasi(n) {
     if (form.urunler.some((u) => !u.ad.trim())) return 'Her ürünün adı olmalı.';
     if (!form.urunler.some((u) => u.aktif)) return 'En az bir ürün aktif olmalı.';
   }
-  if (n === 3 && !form.target_pharmacies.length && !form.target_iller.length && !form.target_ilceler.length) {
-    return 'En az bir hedef seçin: eczane, il veya ilçe.';
+  if (n === 3 && !form.target_pharmacies.length && !form.target_iller.length && !form.target_ilceler.length && !form.target_bolgeler.length) {
+    return 'En az bir hedef seçin: bölge, il, ilçe veya eczane.';
   }
   return '';
 }
@@ -250,6 +234,7 @@ function payload() {
     name: form.name.trim(), sponsor_adi: form.sponsor_adi.trim(), is_active: form.is_active,
     start_at: form.start_at, end_at: form.end_at,
     target_pharmacies: form.target_pharmacies, target_iller: form.target_iller, target_ilceler: form.target_ilceler,
+    target_bolgeler: form.target_bolgeler,
     urunler: form.urunler.map((u) => ({
       ...(u.id ? { id: u.id } : {}), ad: u.ad.trim(), gorsel_url: u.gorsel_url,
       object_key: u.object_key || null, etken_maddeler: u.etken_maddeler, aktif: u.aktif,
@@ -301,18 +286,18 @@ async function sil(c) {
 
 // ─── Rapor ───────────────────────────────────────────────────────────────────
 const rapor = reactive({ acik: false, yukleniyor: false, kampanya: null, veri: null });
-const vurgulananGun = ref(null);
 
 async function raporAc(c) {
   Object.assign(rapor, { acik: true, yukleniyor: true, kampanya: c, veri: null });
-  vurgulananGun.value = null;
   try {
     const { data } = await getUrunKutusuRaporu(c.id);
     rapor.veri = data;
   } catch { rapor.acik = false; } finally { rapor.yukleniyor = false; }
 }
 
-const grafikTavan = computed(() => Math.max(...(rapor.veri?.gunluk || []).map((g) => g.gosterim), 1));
+const grafikGunleri = computed(() => (rapor.veri?.gunluk || []).map((g) => ({
+  gun: g.gun, deger: g.gosterim, satirlar: [`${sayi(g.gosterim)} gösterim`, `${sayi(g.tiklama)} tıklama`],
+})));
 const gunEtiketi = (g) => new Date(`${g}T00:00:00`).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' });
 
 function raporExcel() {
@@ -488,30 +473,14 @@ onMounted(yenile);
               </button>
             </section>
 
-            <!-- 3. Hedefleme (Eczacı Ekran Sponsorluk ile aynı kural) -->
-            <section v-if="adim === 3" class="eisa-form-grid">
-              <p class="us-note eisa-form-row-full"><i class="fa-solid fa-circle-info fa-fw"></i><span>Seçilen eczanelerde, illerde veya ilçelerde (herhangi biriyle eşleşen) eczacılara gösterilir. En az bir hedef seçin.</span></p>
-              <div class="eisa-form-row eisa-form-row-full">
-                <span class="eisa-field-label">Eczaneler</span>
-                <EisaMultiLookup v-model="form.target_pharmacies" :options="eczaneler" :loading="lookupYukleniyor" placeholder="Eczane, il veya ilçe ara…" :max-visible="12" />
-              </div>
-              <div class="eisa-form-row eisa-form-row-full">
-                <span class="eisa-field-label">İller</span>
-                <EisaMultiLookup v-model="form.target_iller" :options="iller" :loading="lookupYukleniyor" placeholder="İl ara…" />
-              </div>
-              <div class="eisa-form-row">
-                <label class="eisa-field-label" for="us-ilce-il">İlçe listesi için il</label>
-                <select id="us-ilce-il" v-model="ilceIl" class="eisa-field">
-                  <option value="">Seçiniz…</option>
-                  <option v-for="il in iller" :key="il.id" :value="il.id">{{ il.label }}</option>
-                </select>
-              </div>
-              <div class="eisa-form-row">
-                <span class="eisa-field-label">İlçeler</span>
-                <EisaMultiLookup v-model="form.target_ilceler" :options="ilceSecenekleri" placeholder="İlçe ara…" />
-              </div>
+            <!-- 3. Hedefleme (tüm sponsorluklarda ortak kural) -->
+            <section v-if="adim === 3">
+              <HedeflemeSecici
+                v-model:eczaneler="form.target_pharmacies" v-model:iller="form.target_iller"
+                v-model:ilceler="form.target_ilceler" v-model:bolgeler="form.target_bolgeler"
+                :ilce-detaylari="ilceDetaylari" bos-aciklama="En az bir hedef seçin."
+              />
             </section>
-
             <!-- 4. Özet -->
             <section v-if="adim === 4" class="us-ozet">
               <div>
@@ -576,14 +545,7 @@ onMounted(yenile);
 
               <section class="us-rapor-bolum">
                 <h4 class="us-section-title">Günlük gösterim</h4>
-                <div v-if="rapor.veri.gunluk.length" class="us-grafik" role="img" :aria-label="`Günlük gösterim grafiği, ${rapor.veri.gunluk.length} gün`">
-                  <div v-for="(g, i) in rapor.veri.gunluk" :key="g.gun" class="us-grafik-sutun" @mouseenter="vurgulananGun = i" @mouseleave="vurgulananGun = null">
-                    <span class="us-grafik-bar" :style="{ height: `${(g.gosterim / grafikTavan) * 100}%` }"></span>
-                    <div v-if="vurgulananGun === i" class="us-grafik-ipucu"><strong>{{ gunEtiketi(g.gun) }}</strong><span>{{ sayi(g.gosterim) }} gösterim</span><span>{{ sayi(g.tiklama) }} tıklama</span></div>
-                  </div>
-                </div>
-                <div v-if="rapor.veri.gunluk.length" class="us-grafik-eksen"><span>{{ gunEtiketi(rapor.veri.gunluk[0].gun) }}</span><span>{{ gunEtiketi(rapor.veri.gunluk[rapor.veri.gunluk.length - 1].gun) }}</span></div>
-                <p v-else class="us-muted">Henüz gösterim yok.</p>
+                <GunlukGosterimGrafigi :gunler="grafikGunleri" />
               </section>
 
               <section class="us-rapor-bolum">
@@ -734,12 +696,7 @@ onMounted(yenile);
 .us-rapor-kpis strong { font-size: 1.1rem; color: #111827; }
 .us-rapor-kpis small { font-size: .72rem; color: #6B7280; }
 .us-rapor-bolum { margin-top: 1.25rem; }
-.us-grafik { position: relative; display: flex; align-items: flex-end; gap: 2px; height: 160px; margin-top: .75rem; padding-top: 1.5rem; border-bottom: 1px solid #CBD5E1; }
-.us-grafik-sutun { position: relative; flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 0; }
-.us-grafik-sutun:hover { background: rgba(148,163,184,.12); }
-.us-grafik-bar { display: block; width: 100%; max-width: 28px; margin: 0 auto; min-height: 1px; border-radius: 4px 4px 0 0; background: #0D9488; }
-.us-grafik-ipucu { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 2; display: flex; flex-direction: column; gap: .1rem; padding: .4rem .55rem; border-radius: 8px; background: #111827; color: #fff; font-size: .7rem; white-space: nowrap; pointer-events: none; }
-.us-grafik-eksen { display: flex; justify-content: space-between; font-size: .7rem; color: #6B7280; margin-top: .25rem; }
+
 .us-rapor-bolum summary { cursor: pointer; margin-bottom: .5rem; }
 
 @media (max-width: 760px) {

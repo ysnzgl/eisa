@@ -781,6 +781,9 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 - Request: `{ "kayitlar": [{ "campaign": "uuid", "yer": "SERIT|BEKLEME", "sayi": 3 }] }` → `{ "kaydedilen": n }`
 - Yalnız eczaneyi hedefleyen yayındaki kampanyalar sayılır; geçersiz kayıt yok sayılır; tek kayıtta en fazla 60. Admin listesi (`GET pharmacy-campaigns/`) `gosterim: { toplam, serit, bekleme, son_7_gun }` döner.
 
+**GET /api/campaigns/v2/pharmacy-campaigns/{id}/rapor/** (JWT SuperAdmin) *(2026-12-15)*
+- `{ ozet: { toplam, serit, bekleme, son_7_gun, eczane_sayisi }, gunluk: [{ gun, toplam, serit, bekleme }], eczaneler: [{ eczane_id, ad, il, toplam, serit, bekleme }] (ilk 10) }`
+
 **GET/POST/PATCH/DELETE /api/campaigns/v2/urun-kutusu-kampanyalari/** (JWT SuperAdmin)
 - Request: `{ name, sponsor_adi, start_at, end_at, is_active, target_pharmacies: [id], target_iller: [id], target_ilceler: [id], urunler: [{ id?, ad, gorsel_url, object_key?, etken_maddeler: [id], aktif }] }`
 - Doğrulama: en az bir hedef (Eczacı Ekran Sponsorluk ile aynı), en az 1 aktif ve en fazla 10 ürün, bitiş > başlangıç. `urunler` gönderilirse liste tam değiştirilir; gösterim kaydı olan ürün silinmez, pasife alınır.
@@ -789,7 +792,7 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 - `GET {id}/rapor/` → `{ ozet, gunluk: [{gun, gosterim, tiklama}], urunler: [{urun_id, ad, secilme, gosterim, eslesme, tiklama}], kirilim: {ESLESME, DAGITIM}, eczaneler: [ilk 10] }`
 
 **POST /api/campaigns/v2/urun-kutulari/oturumlar/{oturum_id}/** (JWT Eczacı, yalnız kendi eczanesinin oturumu; aksi 404)
-- İlk çağrıda seçer, sonra aynı seçimi döner: `{ "urunler": [{ "id": "uuid", "ad": "...", "gorsel_url": "...", "sira": 1 }] }` (en fazla 5). Sponsor/kampanya/sayaç bilgisi dönmez.
+- İlk çağrıda seçer, sonra aynı seçimi döner: `{ "urunler": [{ "id": "uuid", "ad": "...", "gorsel_url": "...", "sira": 1, "etken_maddeler": [{ "id": 3, "ad": "Magnezyum", "eslesti": true }] }] }` (en fazla 5; `eslesti` = kioskun bu oturumda önerdiği etken maddeyle eşleşme, eşleşenler önce). Sponsor/kampanya/sayaç bilgisi dönmez.
 - `.../gosterim/` ve `.../tiklama/` `{ "urun": "uuid" }` → `{ "kaydedildi": true|false }` (tekrarlar `false`); seçilmemiş ürün 404.
 
 ---

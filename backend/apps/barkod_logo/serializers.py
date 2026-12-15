@@ -149,18 +149,9 @@ def validate_barkod_logo_png(uploaded_file) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class BarkodLogoSerializer(serializers.ModelSerializer):
-    hedef_kiosk_idleri = serializers.PrimaryKeyRelatedField(
-        source="hedef_kiosklar",
-        many=True,
-        read_only=True,
-    )
-    hedef_kiosk_idleri_write = serializers.ListField(
-        child=serializers.IntegerField(),
-        write_only=True,
-        required=False,
-        default=list,
-        help_text="Hedef kiosk PK'larının listesi.",
-    )
+    """Hedefleme diğer sponsorluklarla aynı (eczane/il/ilçe/bölge); hedef yoksa tüm kiosklar."""
+
+    hedef_ilce_detaylari = serializers.SerializerMethodField()
 
     class Meta:
         model = BarkodLogo
@@ -174,8 +165,11 @@ class BarkodLogoSerializer(serializers.ModelSerializer):
             "bitis_zamani",
             "aktif",
             "gunluk_baski_limiti",
-            "hedef_kiosk_idleri",
-            "hedef_kiosk_idleri_write",
+            "hedef_eczaneler",
+            "hedef_iller",
+            "hedef_ilceler",
+            "hedef_bolgeler",
+            "hedef_ilce_detaylari",
             "olusturulma_tarihi",
         ]
         read_only_fields = ["id", "olusturulma_tarihi"]
@@ -206,23 +200,8 @@ class BarkodLogoSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Günlük baskı limiti pozitif bir tam sayı olmalıdır.")
         return value
 
-    def _sync_hedef_kiosklar(self, instance, kiosk_ids):
-        from apps.pharmacies.models import Kiosk
-        if kiosk_ids is not None:
-            kiosklar = Kiosk.objects.filter(pk__in=kiosk_ids)
-            instance.hedef_kiosklar.set(kiosklar)
-
-    def create(self, validated_data):
-        kiosk_ids = validated_data.pop("hedef_kiosk_idleri_write", [])
-        instance = super().create(validated_data)
-        self._sync_hedef_kiosklar(instance, kiosk_ids)
-        return instance
-
-    def update(self, instance, validated_data):
-        kiosk_ids = validated_data.pop("hedef_kiosk_idleri_write", None)
-        instance = super().update(instance, validated_data)
-        self._sync_hedef_kiosklar(instance, kiosk_ids)
-        return instance
+    def get_hedef_ilce_detaylari(self, obj):
+        return [{"id": x.pk, "ad": x.ad, "il_id": x.il_id, "il_adi": x.il.ad} for x in obj.hedef_ilceler.all()]
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -116,8 +116,14 @@ function mapItemToRow(it) {
     start_date: it.start_date || '',
     end_date: it.end_date || '',
     is_active: it.is_active !== false,
+    // Kampanya hedeflemesiyle gelen atama: kaldırılamaz, pasif yapılabilir / özel plan verilebilir.
+    otomatik: !!it.otomatik,
+    plan_ozel: !!it.plan_ozel,
   };
 }
+
+/** Hedeflemeyle bu kioska atanması gereken ama kapasite yetmediği için atanamayanlar. */
+const otomatikSorunlar = ref([]);
 
 async function loadSponsorships(kioskId) {
   sponLoading.value = true;
@@ -127,6 +133,7 @@ async function loadSponsorships(kioskId) {
     const { data } = await getKioskSponsorships(kioskId);
     kioskSummary.value = data.kiosk || null;
     rows.value = (data.items || []).map(mapItemToRow);
+    otomatikSorunlar.value = data.otomatik_atama_sorunlari || [];
     savedSnapshot.value = JSON.stringify(rows.value);
     addCampaignId.value = null;
     refreshPreview();
@@ -159,6 +166,10 @@ function addRow() {
 }
 
 function removeRow(idx) {
+  if (rows.value[idx]?.otomatik) {
+    toast.warning('Hedeflemeyle atanan sponsorluk kaldırılamaz; pasif yapabilir veya kampanya hedeflemesini değiştirebilirsiniz.');
+    return;
+  }
   rows.value.splice(idx, 1);
   refreshPreview();
 }
@@ -219,6 +230,7 @@ async function save() {
     const { data } = await putKioskSponsorships(selectedKioskId.value, rows.value.map(rowToPayload));
     kioskSummary.value = data.kiosk || kioskSummary.value;
     rows.value = (data.items || []).map(mapItemToRow);
+    otomatikSorunlar.value = data.otomatik_atama_sorunlari || [];
     savedSnapshot.value = JSON.stringify(rows.value);
     toast.success('Sponsorluklar kaydedildi.');
     loadKiosks();
@@ -230,7 +242,7 @@ async function save() {
       toast.error(cap.detail);
       // State kirli kalır — kullanıcı düzeltsin.
     } else {
-      toast.error(e?.response?.data?.detail || 'Kaydetme başarısız.');
+      toast.error(e?.response?.data?.detail || e?.response?.data?.error || 'Kaydetme başarısız.');
     }
   } finally { saving.value = false; }
 }
@@ -561,6 +573,11 @@ onMounted(loadKiosks);
                 </ul>
               </div>
 
+              <div v-if="otomatikSorunlar.length" class="ks-conflict ks-conflict--uyari">
+                <strong><i class="fa-solid fa-triangle-exclamation"></i> Hedeflemeyle atanamayan sponsorluk</strong>
+                <span>Bu kiosk {{ otomatikSorunlar.map((s) => s.campaign_name).join(', ') }} hedefinde ama döngü kapasitesi dolu. Kapasite açılınca otomatik atanır.</span>
+              </div>
+
               <div v-if="!rows.length" class="ks-empty">
                 Bu kioska henüz sponsorluk atanmamış. Yukarıdan ekleyin.
               </div>
@@ -583,6 +600,10 @@ onMounted(loadKiosks);
                     <td>
                       <strong>{{ row.campaign_name }}</strong>
                       <span v-if="row.advertiser_name" class="cell-muted">{{ row.advertiser_name }}</span>
+                      <span v-if="row.otomatik" class="ks-kaynak" title="Kampanya hedeflemesiyle (eczane/il/ilçe/bölge) otomatik atandı">
+                        <span class="eisa-pill eisa-pill-info">Hedefleme</span>
+                        <span v-if="row.plan_ozel" class="cell-muted">özel plan</span>
+                      </span>
                     </td>
                     <td class="ks-window">
                       <input type="time" v-model="row.window_start" class="eisa-field ks-time" />
@@ -624,7 +645,8 @@ onMounted(loadKiosks);
                       <span v-else class="cell-muted">—</span>
                     </td>
                     <td>
-                      <button class="eisa-icon-btn danger" title="Kaldır" @click="removeRow(idx)">
+                      <button class="eisa-icon-btn danger" :disabled="row.otomatik"
+                        :title="row.otomatik ? 'Hedeflemeyle atandı; kaldırmak yerine pasif yapın' : 'Kaldır'" @click="removeRow(idx)">
                         <i class="fa-solid fa-trash"></i>
                       </button>
                     </td>
@@ -856,6 +878,8 @@ onMounted(loadKiosks);
 
 <style scoped>
 .ks-layout { display: grid; grid-template-columns: 320px 1fr; gap: 1rem; align-items: start; }
+.ks-kaynak { display: flex; align-items: center; gap: .35rem; margin-top: .25rem; }
+.ks-conflict--uyari { display: flex; flex-direction: column; gap: .25rem; background: #FFFBEB; border-color: #FDE68A; color: #92400E; }
 .ks-list { padding: .75rem; max-height: calc(100vh - 180px); display: flex; flex-direction: column; }
 .ks-list-search { display: flex; flex-direction: column; gap: .5rem; margin-bottom: .5rem; }
 .ks-filter { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; color: #4B5563; cursor: pointer; }

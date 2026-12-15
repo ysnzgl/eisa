@@ -93,6 +93,22 @@ def _on_sponsorship_delete(sender, instance: KioskSponsorship, **kwargs) -> None
 # ── Kiosk — yeni kiosk veya aktiflik degisikligi ────────────────────────────────
 
 _KIOSK_TRIGGER_FIELDS = {"aktif"}
+_KIOSK_HEDEF_ALANLARI = {"aktif", "eczane", "eczane_id"}
+
+
+@receiver(post_save, sender="pharmacies.Kiosk")
+def kiosk_hedeflerini_planla(sender, instance, created: bool = False, update_fields=None, **kwargs) -> None:
+    """Yeni/taşınan/aktifliği değişen kioskta hedefli kiosk sponsorluklarını eşitle.
+
+    UoW güncellemeleri post_save üretmediği için taşıma ve kiosk güncelleme akışları
+    bu fonksiyonu doğrudan da çağırır.
+    """
+    if not created and update_fields is not None and not (set(update_fields) & _KIOSK_HEDEF_ALANLARI):
+        return
+    from apps.campaigns.services.hedef_atama import kiosk_hedeflerini_uygula
+
+    kiosk_id = instance.pk
+    transaction.on_commit(lambda: kiosk_hedeflerini_uygula(kiosk_id))
 
 
 @receiver(post_save, sender="pharmacies.Kiosk")

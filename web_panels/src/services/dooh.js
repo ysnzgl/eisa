@@ -61,6 +61,10 @@ export const bulkActionCampaignsV2 = (action, ids) =>
   http.post('/api/campaigns/v2/campaigns/bulk-action/', { action, ids });
 
 /** Bir sponsorluğa atanmış kioskların salt-okunur listesi. */
+/** Hedefteki ama döngü kapasitesi yetmediği için otomatik atanamayan kiosklar. */
+export const getCampaignOtomatikAtamaSorunlari = (campaignId) =>
+  http.get(`/api/campaigns/v2/campaigns/${campaignId}/otomatik-atama-sorunlari/`);
+
 export const getCampaignKiosks = (campaignId) =>
   http.get(`/api/campaigns/v2/campaigns/${campaignId}/kiosks/`);
 

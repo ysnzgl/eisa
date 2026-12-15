@@ -133,6 +133,17 @@ class Campaign(BaseModel):
     bolge = models.ForeignKey(
         Bolge, null=True, blank=True, on_delete=models.PROTECT, related_name="kampanyalar"
     )
+    # Hedefleme: herhangi biri eşleşen eczanenin aktif kiosklarına varsayılan plan
+    # otomatik atanır (``services/hedef_atama.py``). Hedef yoksa atama yalnız elle yapılır.
+    hedef_eczaneler = models.ManyToManyField("pharmacies.Eczane", blank=True, related_name="hedef_kiosk_kampanyalari")
+    hedef_iller = models.ManyToManyField("lookups.Il", blank=True, related_name="hedef_kiosk_kampanyalari")
+    hedef_ilceler = models.ManyToManyField("lookups.Ilce", blank=True, related_name="hedef_kiosk_kampanyalari")
+    hedef_bolgeler = models.ManyToManyField(Bolge, blank=True, related_name="hedef_kiosk_kampanyalari")
+    # Hedefle atanan kiosklara uygulanan varsayılan yayın planı.
+    plan_baslangic_dakika = models.PositiveSmallIntegerField(default=0)
+    plan_bitis_dakika = models.PositiveSmallIntegerField(default=1440)
+    plan_adet = models.PositiveIntegerField(null=True, blank=True)
+    plan_gunleri = models.JSONField(null=True, blank=True)
 
     class Meta:
         db_table = "dooh_campaigns"
@@ -306,6 +317,10 @@ class KioskSponsorship(BaseModel):
     start_date = models.DateField(null=True, blank=True)
     end_date = models.DateField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
+    # Kampanya hedeflemesiyle oluşturuldu; kiosk hedeften çıkınca kaldırılır.
+    otomatik = models.BooleanField(default=False)
+    # Otomatik atamada kampanya planı yerine bu kiosk için özel plan kullanılıyor.
+    plan_ozel = models.BooleanField(default=False)
 
     class Meta:
         db_table = "dooh_kiosk_sponsorships"
@@ -669,6 +684,10 @@ class PharmacyCampaign(BaseModel):
         "lookups.Ilce", blank=True, related_name="pharmacy_campaigns",
         help_text="Hedef ilceler (bu ilceye bagli tum eczaneleri kapsar).",
     )
+    target_bolgeler = models.ManyToManyField(
+        Bolge, blank=True, related_name="pharmacy_campaigns",
+        help_text="Hedef sponsorluk bölgeleri (bölge kapsamındaki tüm eczaneler).",
+    )
 
     class Meta:
         db_table = "pharmacy_campaigns"
@@ -691,7 +710,7 @@ class PharmacyCampaignGosterim(models.Model):
     """
 
     class Yer(models.TextChoices):
-        SERIT = "SERIT", "Alt şerit"
+        SERIT = "SERIT", "Üst şerit"
         BEKLEME = "BEKLEME", "Bekleme ekranı"
 
     campaign = models.ForeignKey(PharmacyCampaign, on_delete=models.CASCADE, related_name="gosterimler")
@@ -735,6 +754,7 @@ class UrunKutusuKampanyasi(BaseModel):
     )
     target_iller = models.ManyToManyField("lookups.Il", blank=True, related_name="urun_kutusu_kampanyalari")
     target_ilceler = models.ManyToManyField("lookups.Ilce", blank=True, related_name="urun_kutusu_kampanyalari")
+    target_bolgeler = models.ManyToManyField(Bolge, blank=True, related_name="urun_kutusu_kampanyalari")
     # Takip sayaçları (F() ile artırılır)
     uygun_oturum_sayisi = models.PositiveIntegerField(
         default=0, help_text="Kampanyanın aday olduğu QR oturumu sayısı (eşit pay hesabı).",
@@ -810,3 +830,21 @@ class OturumSponsorUrun(BaseModel):
             models.UniqueConstraint(fields=("oturum", "sira"), name="uniq_oturum_sponsor_sira"),
         ]
         indexes = [models.Index(fields=("kampanya", "gosterim_zamani"))]
+
+class OtomatikAtamaSorunu(models.Model):
+    """Hedefleme kioska otomatik atanamadı (ör. döngü kapasitesi dolu).
+
+    Eşitleme her çalıştığında yeniden denenir; atama yapılınca veya kiosk hedeften
+    çıkınca kayıt silinir.
+    """
+
+    campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name="otomatik_atama_sorunlari")
+    kiosk = models.ForeignKey("pharmacies.Kiosk", on_delete=models.CASCADE, related_name="otomatik_atama_sorunlari")
+    detay = models.JSONField(default=list, blank=True)
+    son_deneme = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "dooh_otomatik_atama_sorunlari"
+        constraints = [
+            models.UniqueConstraint(fields=("campaign", "kiosk"), name="uniq_otomatik_atama_sorunu"),
+        ]

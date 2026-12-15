@@ -21,12 +21,23 @@ const rapor = {
   eczaneler: [{ eczane_id: 1, ad: 'Merkez Eczanesi', il: 'Kayseri', gosterim: 820, tiklama: 12 }],
 };
 const panelKampanyasi = { id: 'p1', name: 'Kış Kampanyası', media_url: gorsel('#4338CA', 'Panel'), start_at: '2026-12-01T00:00:00+03:00', end_at: '2027-01-31T00:00:00+03:00', duration_seconds: 15, is_active: true, target_pharmacies: [1], target_iller: [], target_ilceler: [], gosterim: { toplam: 18420, serit: 17100, bekleme: 1320, son_7_gun: 2310 } };
+const panelRaporu = {
+  ozet: { toplam: 18420, serit: 17100, bekleme: 1320, son_7_gun: 2310, eczane_sayisi: 3 },
+  gunluk: Array.from({ length: 13 }, (_, i) => ({ gun: `2026-12-${String(i + 1).padStart(2, '0')}`, toplam: 1200 + ((i * 131) % 500), serit: 1100 + ((i * 131) % 450), bekleme: 100 + ((i * 131) % 50) })),
+  eczaneler: [{ eczane_id: 1, ad: 'Merkez Eczanesi', il: 'Kayseri', toplam: 9800, serit: 9100, bekleme: 700 }, { eczane_id: 2, ad: 'Hayat Eczanesi', il: 'Kayseri', toplam: 8620, serit: 8000, bekleme: 620 }],
+};
 const session = { id: 41, qr_kodu: 'ABCDEFGH', status: 1, durum: 'COMPLETED', tamamlandi: true, oturum_tipi: 'SIKAYET', kategori_adi: 'Uyku', eczane_adi: 'Merkez Eczanesi', kiosk_ad: 'Kiosk 1',
   onerilen_etken_maddeler: [{ id: 3, ad: 'Magnezyum' }], onerilen_etken_madde_detaylari: [{ id: 3, ad: 'Magnezyum', source: 'RECOMMENDED', satildi: false }], olusturulma_tarihi: '2026-12-13T10:00:00+03:00' };
 const kutular = [
   urun('u1', 'Magnezyum 30 Tablet', '#0D9488'), urun('u2', 'B12 Damla 10 ml', '#4338CA'), urun('u3', 'Melatonin 3 mg', '#B45309'),
   urun('u4', 'Omega-3 1000 mg', '#B1121B'), urun('u5', 'D3 Vitamini 1000 IU', '#334155'),
-].map((u, i) => ({ id: u.id, ad: u.ad, gorsel_url: u.gorsel_url, sira: i + 1 }));
+].map((u, i) => ({ id: u.id, ad: u.ad, gorsel_url: u.gorsel_url, sira: i + 1, etken_maddeler: [
+  [{ id: 3, ad: 'Magnezyum', eslesti: true }, { id: 9, ad: 'B6 Vitamini', eslesti: false }],
+  [{ id: 4, ad: 'B12', eslesti: false }, { id: 10, ad: 'Folik Asit', eslesti: false }],
+  [{ id: 5, ad: 'Melatonin', eslesti: true }, { id: 3, ad: 'Magnezyum', eslesti: true }],
+  [],
+  [{ id: 7, ad: 'D3 Vitamini', eslesti: false }, { id: 8, ad: 'K2 Vitamini', eslesti: false }],
+][i] }));
 
 async function fixtures(page, role) {
   await page.addInitScript((r) => { localStorage.setItem('eisa_role', r); localStorage.setItem('eisa_user_id', '1'); localStorage.setItem('eisa_pharmacy_id', '1'); }, role);
@@ -38,7 +49,9 @@ async function fixtures(page, role) {
     let data = [];
     if (path === '/api/auth/csrf/') data = { csrfToken: 'test-csrf' };
     else if (path === '/api/campaigns/v2/urun-kutusu-kampanyalari/') data = request.method() === 'GET' ? [kampanya] : { ...kampanya, id: 'c2' };
+    else if (path === '/api/campaigns/v2/pharmacy-campaigns/p1/rapor/') data = panelRaporu;
     else if (path.endsWith('/rapor/')) data = rapor;
+    else if (path === '/api/campaigns/v2/pharmacy-campaigns/feed/') data = [{ id: panelKampanyasi.id, name: panelKampanyasi.name, media_url: panelKampanyasi.media_url, duration_seconds: 15 }];
     else if (path === '/api/campaigns/v2/pharmacy-campaigns/') data = [panelKampanyasi];
     else if (path === '/api/lookups/iller/') data = [{ id: 38, ad: 'Kayseri' }];
     else if (path === '/api/products/ingredients/') data = [{ id: 3, ad: 'Magnezyum', aktif: true }, { id: 4, ad: 'Melatonin', aktif: true }];
@@ -81,7 +94,7 @@ test('admin ürün kutucuğu tanım adımları ve takip raporu', async ({ page }
 
   await page.getByRole('button', { name: 'Rapor', exact: true }).click();
   await expect(page.getByRole('dialog').getByText('Gösterim Raporu')).toBeVisible();
-  await page.locator('.us-grafik-sutun').nth(5).hover();
+  await page.locator('.gg-sutun').nth(5).hover();
   await capture(page, info, 'urun-kutusu-rapor.png');
 });
 
@@ -90,6 +103,13 @@ test('Eczacı Ekran Sponsorluk listesinde gösterim sayısı', async ({ page }, 
   await page.goto('/admin/pharmacy-campaigns');
   await expect(page.getByText('18.420', { exact: true })).toBeVisible();
   await capture(page, info, 'eczaci-ekran-gosterim.png');
+  await page.getByRole('button', { name: 'Gösterim raporu', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Hayat Eczanesi', { exact: true })).toBeVisible();
+  await page.locator('.gg-sutun').nth(4).hover();
+  await capture(page, info, 'eczaci-ekran-rapor.png');
+  await dialog.getByRole('button', { name: 'Kapat', exact: true }).first().click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test('eczacı QR detayında 5 sponsorlu kutu, gösterim ve tıklama', async ({ page }, info) => {
@@ -101,8 +121,16 @@ test('eczacı QR detayında 5 sponsorlu kutu, gösterim ve tıklama', async ({ p
   await kutu.first().scrollIntoViewIfNeeded();
   await expect.poll(() => istekler.some((p) => p.endsWith('/gosterim/'))).toBeTruthy();
   await capture(page, info, 'eczaci-qr-kutular.png');
-  await kutu.nth(1).click();
+  await expect(page.locator('.sk-kutu--eslesme')).toHaveCount(2);
+  await kutu.nth(2).click();
   await expect(page.locator('.sk-buyuk')).toBeVisible();
+  await expect(page.locator('.sk-buyuk .sk-cip--eslesme')).toHaveCount(2);
+  await capture(page, info, 'eczaci-qr-buyuk-etken.png');
+  await page.locator('.sk-buyuk .eisa-modal-close').click();
+  await kutu.nth(3).click();
+  await expect(page.locator('.sk-buyuk--tek')).toBeVisible();
+  await expect(page.locator('.sk-buyuk .sk-icerik')).toHaveCount(0);
+  await capture(page, info, 'eczaci-qr-buyuk-tek.png');
   await expect.poll(() => istekler.some((p) => p.endsWith('/tiklama/'))).toBeTruthy();
   await page.locator('.sk-buyuk .eisa-modal-close').click();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -112,4 +140,20 @@ test('eczacı QR detayında 5 sponsorlu kutu, gösterim ve tıklama', async ({ p
   expect(modal.x + modal.width).toBeLessThanOrEqual(391);
   await page.waitForTimeout(400); // mobil menü kapanış geçişi
   await capture(page, info, 'eczaci-qr-kutular-mobil.png');
+});
+test('Eczacı Ekran Sponsorluk şeridi sayfa içeriğinin üstünde', async ({ page }, info) => {
+  await fixtures(page, 'pharmacist');
+  await page.goto('/pharmacist/qr');
+  const serit = page.locator('.pharm-strip');
+  await expect(serit).toBeVisible();
+  const seritKutu = await serit.boundingBox();
+  const baslik = await page.locator('.eisa-page-title, h1').first().boundingBox();
+  expect(seritKutu.y + seritKutu.height).toBeLessThanOrEqual(baslik.y);
+  await capture(page, info, 'eczaci-ekran-serit-ustte.png');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  const mobilSerit = await serit.boundingBox();
+  const mobilBaslik = await page.locator('.eisa-page-title, h1').first().boundingBox();
+  expect(mobilSerit.y + mobilSerit.height).toBeLessThanOrEqual(mobilBaslik.y);
+  await capture(page, info, 'eczaci-ekran-serit-ustte-mobil.png');
 });

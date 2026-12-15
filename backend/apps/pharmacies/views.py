@@ -424,10 +424,19 @@ class EczaneViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         instance: Eczane = serializer.instance
         serializer.validated_data.pop("sozlesme", None)
+        konum_degisti = any(
+            k in serializer.validated_data and serializer.validated_data[k] != getattr(instance, k)
+            for k in ("il", "ilce", "aktif")
+        )
         for k, v in serializer.validated_data.items():
             setattr(instance, k, v)
         with UnitOfWork(user=self.request.user) as uow:
             uow.update(instance)
+        if konum_degisti:
+            # İl/ilçe değişince hedefli kiosk sponsorlukları kiosklara yeniden eşitlenir.
+            from apps.campaigns.services.hedef_atama import eczane_hedeflerini_uygula
+            eczane_id = instance.pk
+            transaction.on_commit(lambda: eczane_hedeflerini_uygula(eczane_id))
         kayit_birak(
             eylem=DenetimLogu.Eylem.GUNCELLE,
             aktor=self.request.user,
@@ -499,6 +508,8 @@ class KioskViewSet(viewsets.ModelViewSet):
             setattr(instance, k, v)
         with UnitOfWork(user=self.request.user) as uow:
             uow.update(instance)
+        from apps.campaigns.signals import kiosk_hedeflerini_planla
+        kiosk_hedeflerini_planla(Kiosk, instance, update_fields=set(serializer.validated_data))
         kayit_birak(
             eylem=DenetimLogu.Eylem.GUNCELLE,
             aktor=self.request.user,
@@ -766,6 +777,8 @@ class KioskViewSet(viewsets.ModelViewSet):
             from apps.campaigns.signals import _on_kiosk_save
             kiosk._old_eczane_id = old_pharmacy.id
             _on_kiosk_save(Kiosk, kiosk, created=False, update_fields={"eczane_id", "eczane_kiosk_no"})
+            from apps.campaigns.signals import kiosk_hedeflerini_planla
+            kiosk_hedeflerini_planla(Kiosk, kiosk, update_fields={"eczane_id"})
         kayit_birak(
             eylem=DenetimLogu.Eylem.GUNCELLE, aktor=request.user, hedef=kiosk,
             ozet=f"Kiosk taşındı: {old_pharmacy.ad} -> {target.ad}", kiosk_mac=kiosk.mac_adresi,

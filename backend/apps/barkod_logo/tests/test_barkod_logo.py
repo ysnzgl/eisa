@@ -261,12 +261,12 @@ class TestBarkodLogoAPI:
             ad="Logo A", media_url="http://x/a.png", checksum="sha256:aaa",
             baslangic_zamani=now, bitis_zamani=now + timedelta(days=30), aktif=True,
         )
-        logo1.hedef_kiosklar.add(kiosk)
+        logo1.hedef_eczaneler.add(eczane)
         logo2 = BarkodLogo.objects.create(
             ad="Logo B", media_url="http://x/b.png", checksum="sha256:bbb",
             baslangic_zamani=now, bitis_zamani=now + timedelta(days=30), aktif=True,
         )
-        logo2.hedef_kiosklar.add(kiosk2)
+        logo2.hedef_eczaneler.add(eczane2)
 
         # Kiosk1 catalog isteği
         admin_client.credentials(
@@ -286,7 +286,7 @@ class TestBarkodLogoAPI:
             ad="Pasif Logo", media_url="http://x/c.png", checksum="sha256:ccc",
             baslangic_zamani=now, bitis_zamani=now + timedelta(days=30), aktif=False,
         )
-        logo.hedef_kiosklar.add(kiosk)
+        logo.hedef_eczaneler.add(kiosk.eczane)
         admin_client.credentials(
             HTTP_AUTHORIZATION=f"AppKey {kiosk.uygulama_anahtari}",
             HTTP_X_KIOSK_MAC=kiosk.mac_adresi,
@@ -304,7 +304,7 @@ class TestBarkodLogoAPI:
             bitis_zamani=now - timedelta(days=1),
             aktif=True,
         )
-        logo.hedef_kiosklar.add(kiosk)
+        logo.hedef_eczaneler.add(kiosk.eczane)
         admin_client.credentials(
             HTTP_AUTHORIZATION=f"AppKey {kiosk.uygulama_anahtari}",
             HTTP_X_KIOSK_MAC=kiosk.mac_adresi,
@@ -322,7 +322,7 @@ class TestBarkodLogoAPI:
             bitis_zamani=now + timedelta(days=35),
             aktif=True,
         )
-        logo.hedef_kiosklar.add(kiosk)
+        logo.hedef_eczaneler.add(kiosk.eczane)
         admin_client.credentials(
             HTTP_AUTHORIZATION=f"AppKey {kiosk.uygulama_anahtari}",
             HTTP_X_KIOSK_MAC=kiosk.mac_adresi,
@@ -339,7 +339,7 @@ class TestBarkodLogoAPI:
             baslangic_zamani=now, bitis_zamani=now + timedelta(days=30),
             aktif=True, gunluk_baski_limiti=10,
         )
-        logo.hedef_kiosklar.add(kiosk)
+        logo.hedef_eczaneler.add(kiosk.eczane)
         admin_client.credentials(
             HTTP_AUTHORIZATION=f"AppKey {kiosk.uygulama_anahtari}",
             HTTP_X_KIOSK_MAC=kiosk.mac_adresi,
@@ -360,12 +360,12 @@ class TestBarkodLogoAPI:
         assert r.status_code == 405
 
     def test_bos_hedef_kiosk_tum_kiosklara_dagitilir(self, db, kiosk, admin_client):
-        """Hedef kiosk seçilmemiş logo → tüm kiosklara (boş = sınırsız hedef)."""
+        """Hedef seçilmemiş logo → tüm kiosklara (boş = sınırsız hedef)."""
         now = timezone.now()
         logo = BarkodLogo.objects.create(
             ad="Tüm Kiosklar", media_url="http://x/all.png", checksum="sha256:all",
             baslangic_zamani=now, bitis_zamani=now + timedelta(days=30), aktif=True,
-            # hedef_kiosklar boş — hiç M2M kaydı yok
+            # hedef yok — hiç M2M kaydı yok
         )
         admin_client.credentials(
             HTTP_AUTHORIZATION=f"AppKey {kiosk.uygulama_anahtari}",
@@ -590,7 +590,6 @@ class TestBarkodLogoYetki:
             "baslangic_zamani": now.isoformat(),
             "bitis_zamani": (now + timedelta(days=30)).isoformat(),
             "aktif": True,
-            "hedef_kiosk_idleri_write": [],
         }, format="json")
         assert r.status_code == 201
 

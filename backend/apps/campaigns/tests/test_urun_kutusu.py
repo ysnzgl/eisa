@@ -159,7 +159,7 @@ def test_eczaci_api_secim_gosterim_tiklama_tekil_sayilir(eczaci, eczane, kiosk):
     res = api.post(f"/api/campaigns/v2/urun-kutulari/oturumlar/{o.pk}/")
     assert res.status_code == 200
     urun = res.data["urunler"][0]
-    assert set(urun) == {"id", "ad", "gorsel_url", "sira"}
+    assert set(urun) == {"id", "ad", "gorsel_url", "sira", "etken_maddeler"}
     assert "Gizli Sponsor" not in str(res.data)
     base = f"/api/campaigns/v2/urun-kutulari/oturumlar/{o.pk}"
     assert api.post(f"{base}/gosterim/", {"urun": urun["id"]}, format="json").data == {"kaydedildi": True}
@@ -168,6 +168,15 @@ def test_eczaci_api_secim_gosterim_tiklama_tekil_sayilir(eczaci, eczane, kiosk):
     assert api.post(f"{base}/tiklama/", {"urun": urun["id"]}, format="json").data == {"kaydedildi": False}
     k.refresh_from_db()
     assert (k.secilme_sayisi, k.gosterim_sayisi, k.tiklama_sayisi) == (1, 1, 1)
+
+
+def test_eczaciya_etken_maddeler_ve_eslesenler_doner(eczaci, eczane, kiosk, em):
+    kampanya("A", eczane, etken=[em["Demir"], em["Magnezyum"], em["B12"]])
+    o = oturum(eczane, kiosk, [em["Magnezyum"], em["B12"]])
+    urun = client_for(eczaci).post(f"/api/campaigns/v2/urun-kutulari/oturumlar/{o.pk}/").data["urunler"][0]
+    assert [(e["ad"], e["eslesti"]) for e in urun["etken_maddeler"]] == [
+        ("B12", True), ("Magnezyum", True), ("Demir", False),
+    ]
 
 
 def test_tiklama_gosterimi_de_kaydeder(eczane, kiosk):
@@ -296,6 +305,25 @@ def test_panel_gosterimi_toplanir_uygunsuz_kayit_yok_sayilir(eczaci, eczane, sup
     liste = client_for(superadmin).get("/api/campaigns/v2/pharmacy-campaigns/").data
     satir = next(r for r in (liste["results"] if isinstance(liste, dict) else liste) if r["id"] == str(c.pk))
     assert satir["gosterim"] == {"toplam": 65, "serit": 64, "bekleme": 1, "son_7_gun": 65}
+
+
+def test_panel_gosterim_raporu(eczaci, eczane, superadmin):
+    c = panel_kampanyasi(eczane)
+    diger = Eczane.objects.create(ad="Diğer", il=eczane.il, ilce=eczane.ilce)
+    c.target_pharmacies.add(diger)
+    client_for(eczaci).post("/api/campaigns/v2/pharmacy-campaigns/gosterim/", {"kayitlar": [
+        {"campaign": str(c.pk), "yer": "SERIT", "sayi": 7}, {"campaign": str(c.pk), "yer": "BEKLEME", "sayi": 2},
+    ]}, format="json")
+    PharmacyCampaignGosterim.objects.create(
+        campaign=c, eczane=diger, gun=timezone.localdate() - dt.timedelta(days=10), yer="SERIT", sayi=4,
+    )
+    api = client_for(superadmin)
+    rapor = api.get(f"/api/campaigns/v2/pharmacy-campaigns/{c.pk}/rapor/").data
+    assert rapor["ozet"] == {"toplam": 13, "serit": 11, "bekleme": 2, "son_7_gun": 9, "eczane_sayisi": 2}
+    assert [g["toplam"] for g in rapor["gunluk"]] == [4, 9]
+    assert rapor["gunluk"][1] == {"gun": str(timezone.localdate()), "toplam": 9, "serit": 7, "bekleme": 2}
+    assert [e["ad"] for e in rapor["eczaneler"]] == [eczane.ad, "Diğer"]
+    assert client_for(eczaci).get(f"/api/campaigns/v2/pharmacy-campaigns/{c.pk}/rapor/").status_code == 403
 
 
 def test_panel_gosterimi_yalniz_eczaci_bildirebilir(superadmin, eczane):

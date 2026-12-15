@@ -20,8 +20,11 @@ class SahteGozlemci {
 }
 
 const urunler = [
-  { id: 'u1', ad: 'Magnezyum 30 Tablet', gorsel_url: 'https://cdn.test/1.png', sira: 1 },
-  { id: 'u2', ad: 'B12 Damla', gorsel_url: 'https://cdn.test/2.png', sira: 2 },
+  { id: 'u1', ad: 'Magnezyum 30 Tablet', gorsel_url: 'https://cdn.test/1.png', sira: 1,
+    etken_maddeler: [{ id: 3, ad: 'Magnezyum', eslesti: true }, { id: 9, ad: 'B6', eslesti: false }] },
+  { id: 'u2', ad: 'B12 Damla', gorsel_url: 'https://cdn.test/2.png', sira: 2,
+    etken_maddeler: [{ id: 4, ad: 'B12', eslesti: false }] },
+  { id: 'u3', ad: 'Kolajen', gorsel_url: 'https://cdn.test/3.png', sira: 3, etken_maddeler: [] },
 ];
 
 async function kur(props = { oturumId: 41 }) {
@@ -45,9 +48,41 @@ describe('eczacı sponsorlu ürün kutuları', () => {
     const wrapper = await kur();
     expect(getOturumUrunKutulari).toHaveBeenCalledWith(41);
     const kutular = wrapper.findAll('.sk-kutu');
-    expect(kutular).toHaveLength(2);
+    expect(kutular).toHaveLength(3);
     expect(kutular[0].text()).toContain('Sponsorlu');
     expect(kutular[0].text()).toContain('Magnezyum 30 Tablet');
+    wrapper.unmount();
+  });
+
+  it('önerilen etken maddeyle eşleşen ürünü vurgular, eşleşmeyeni vurgulamaz', async () => {
+    const wrapper = await kur();
+    const [eslesen, diger] = wrapper.findAll('.sk-kutu');
+    expect(eslesen.classes()).toContain('sk-kutu--eslesme');
+    expect(eslesen.find('.sk-eslesme').text()).toBe('Magnezyum');
+    expect(eslesen.attributes('aria-label')).toContain('önerilen etken maddeyle eşleşiyor: Magnezyum');
+    expect(diger.classes()).not.toContain('sk-kutu--eslesme');
+    expect(diger.find('.sk-eslesme').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('büyük görünümde tüm etken maddeleri, eşleşenleri işaretli gösterir', async () => {
+    const wrapper = await kur();
+    await wrapper.findAll('.sk-kutu')[0].trigger('click');
+    const cipler = [...document.body.querySelectorAll('.sk-buyuk .sk-cip')];
+    expect(cipler.map((c) => c.textContent.replace('(önerilenle eşleşiyor)', '').trim())).toEqual(['Magnezyum', 'B6']);
+    expect(cipler[0].classList.contains('sk-cip--eslesme')).toBe(true);
+    expect(cipler[1].classList.contains('sk-cip--eslesme')).toBe(false);
+    expect(document.body.querySelector('.sk-icerik-not')).not.toBeNull();
+    wrapper.unmount();
+  });
+
+  it('etken maddesi olmayan üründe büyük görünüm yalnız görseldir', async () => {
+    const wrapper = await kur();
+    await wrapper.findAll('.sk-kutu')[2].trigger('click');
+    const pencere = document.body.querySelector('.sk-buyuk');
+    expect(pencere.classList.contains('sk-buyuk--tek')).toBe(true);
+    expect(pencere.querySelector('.sk-icerik')).toBeNull();
+    expect(pencere.querySelector('img').getAttribute('alt')).toBe('Kolajen');
     wrapper.unmount();
   });
 

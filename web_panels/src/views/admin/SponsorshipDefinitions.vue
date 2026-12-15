@@ -5,7 +5,10 @@
  * Basitleştirilmiş 3 adımlı drawer:
  *   1) Bilgiler : ad, sponsor, başlangıç/bitiş, durum
  *   2) Medya    : creative yükle (bekleme + işlem ekranı medyası, süre)
- *   3) Kiosklar : atanmış kioskların salt-okunur listesi + "Kiosklara Ata"
+ *   3) Hedefleme: eczane/il/ilçe/bölge hedefi + varsayılan yayın planı. Hedefteki
+ *                 aktif kiosklara plan otomatik atanır; bölgeye/ile yeni eklenen
+ *                 kiosklar otomatik başlar. Atanmış kiosklar (Otomatik/Elle) +
+ *                 kapasite nedeniyle atanamayanlar + elle "Kiosklara Ata".
  *
  * Hedefleme / frekans / simülasyon / aktivasyon adımları kaldırıldı; atama artık
  * cihaz (kiosk) bazlıdır (bkz. Kiosk Sponsorluk ekranı).
@@ -17,12 +20,13 @@ import { toast } from 'vue-sonner';
 import {
   listCampaignsV2, createCampaignV2, updateCampaignV2,
   bulkActionCampaignsV2, createCreative, uploadMedia,
-  getCampaignKiosks, assignKiosksToCampaign, listSponsorshipKiosks,
+  getCampaignKiosks, assignKiosksToCampaign, listSponsorshipKiosks, getCampaignOtomatikAtamaSorunlari,
   listSponsorshipTariffs, listSponsorshipRegions,
 } from '../../services/dooh.js';
 import EisaDeleteConfirm from '../../components/shared/EisaDeleteConfirm.vue';
 import EisaMultiLookup from '../../components/shared/EisaMultiLookup.vue';
 import DateRangePicker from '../../components/shared/DateRangePicker.vue';
+import HedeflemeSecici from '../../components/shared/HedeflemeSecici.vue';
 import { useConfirm } from '../../composables/useConfirm.js';
 import {
   WEEKDAYS, weekdaysText, isVideoUrl, extractCapacityError,
@@ -103,7 +107,7 @@ const stats = computed(() => ({
 const drawerOpen = ref(false);
 const editingId  = ref(null);
 const step       = ref(1);
-const STEP_LABELS = ['Bilgiler', 'Medya', 'Kiosklar'];
+const STEP_LABELS = ['Bilgiler', 'Medya', 'Hedefleme'];
 const saving     = ref(false);
 const stepError  = ref('');
 
@@ -116,13 +120,29 @@ const emptyForm = () => ({
   status: 'ACTIVE',
   sponsorluk_tarifesi: '', bolge: '',
   creatives: [],
+  hedef_eczaneler: [], hedef_iller: [], hedef_ilceler: [], hedef_bolgeler: [],
+  plan_baslangic: '08:00', plan_bitis: '19:00', plan_adet: 10, plan_gunleri: [],
 });
 const form = reactive(emptyForm());
+const ilceDetaylari = ref([]);
+
+const seciliTarife = computed(() => tariffs.value.find((x) => String(x.id) === String(form.sponsorluk_tarifesi)));
+/** Bölge tarifesinin bölgesi kaydedilince hedef bölgelere otomatik eklenir. */
+const tarifeBolgesiHedefte = computed(() => seciliTarife.value?.tur === 'BOLGE' && !!form.bolge);
+const hedefVar = computed(() => tarifeBolgesiHedefte.value || [form.hedef_eczaneler, form.hedef_iller,
+  form.hedef_ilceler, form.hedef_bolgeler].some((x) => x.length));
+
+function togglePlanGunu(v) {
+  const i = form.plan_gunleri.indexOf(v);
+  if (i >= 0) form.plan_gunleri.splice(i, 1); else form.plan_gunleri.push(v);
+}
 
 function openCreate() {
   editingId.value = null;
   Object.assign(form, emptyForm());
+  ilceDetaylari.value = [];
   assignedKiosks.value = [];
+  otomatikSorunlar.value = [];
   step.value = 1; stepError.value = ''; drawerOpen.value = true;
 }
 
@@ -136,6 +156,10 @@ async function openEdit(c) {
     status: c.status,
     sponsorluk_tarifesi: c.sponsorluk_tarifesi || '',
     bolge: c.bolge || '',
+    hedef_eczaneler: [...(c.hedef_eczaneler ?? [])], hedef_iller: [...(c.hedef_iller ?? [])],
+    hedef_ilceler: [...(c.hedef_ilceler ?? [])], hedef_bolgeler: [...(c.hedef_bolgeler ?? [])],
+    plan_baslangic: c.plan_baslangic || '08:00', plan_bitis: c.plan_bitis === '24:00' ? '00:00' : (c.plan_bitis || '19:00'),
+    plan_adet: c.plan_adet ?? 10, plan_gunleri: [...(c.plan_gunleri ?? [])],
     creatives: (c.creatives ?? []).map((cr) => ({
       id: cr.id, name: cr.name || 'Mevcut medya',
       duration_seconds: cr.duration_seconds,
@@ -145,6 +169,7 @@ async function openEdit(c) {
       active_object_key: cr.active_object_key || '',
     })),
   });
+  ilceDetaylari.value = c.hedef_ilce_detaylari ?? [];
   step.value = 1; stepError.value = ''; drawerOpen.value = true;
   loadAssignedKiosks(c.id);
 }
@@ -163,6 +188,11 @@ function validateStep(n) {
     if (selectedTariff?.tur === 'BOLGE' && !form.bolge) return 'Bölge tarifesinde bölge seçimi zorunlu.';
   }
   if (n === 2 && !form.creatives.length) return 'En az bir medya yükleyin.';
+  if (n === 3 && hedefVar.value) {
+    const bitis = form.plan_bitis === '00:00' ? '24:00' : form.plan_bitis;
+    if (!form.plan_baslangic || !bitis || bitis <= form.plan_baslangic) return 'Plan bitiş saati başlangıçtan sonra olmalı.';
+    if (!Number.isInteger(Number(form.plan_adet)) || Number(form.plan_adet) < 1) return 'Hedefli sponsorlukta günlük gösterim adedi zorunlu.';
+  }
   return null;
 }
 
@@ -220,23 +250,40 @@ function buildCampaignPayload() {
     status: form.status,
     sponsorluk_tarifesi: Number(form.sponsorluk_tarifesi),
     bolge: form.bolge ? Number(form.bolge) : null,
+    hedef_eczaneler: form.hedef_eczaneler, hedef_iller: form.hedef_iller,
+    hedef_ilceler: form.hedef_ilceler, hedef_bolgeler: form.hedef_bolgeler,
+    plan_baslangic: form.plan_baslangic, plan_bitis: form.plan_bitis === '00:00' ? '24:00' : form.plan_bitis,
+    plan_adet: hedefVar.value ? Number(form.plan_adet) : (form.plan_adet ? Number(form.plan_adet) : null),
+    plan_gunleri: form.plan_gunleri.length ? [...form.plan_gunleri] : null,
   };
 }
 
+function hedefAtamaBildir(ozet) {
+  if (!ozet || !ozet.kiosk) return;
+  const parcalar = [];
+  if (ozet.eklenen) parcalar.push(`${ozet.eklenen} kioska otomatik atandı`);
+  if (ozet.kaldirilan) parcalar.push(`${ozet.kaldirilan} kiosktan kaldırıldı`);
+  if (ozet.guncellenen) parcalar.push(`${ozet.guncellenen} kioskta plan güncellendi`);
+  if (parcalar.length) toast.info(`Hedefleme: ${parcalar.join(', ')}.`);
+  if (ozet.sorunlu) toast.warning(`${ozet.sorunlu} kiosk döngü kapasitesi dolu olduğu için atanamadı; Hedefleme adımında listelenir.`);
+}
+
 async function save() {
-  for (let n = 1; n <= 2; n++) { const e = validateStep(n); if (e) { stepError.value = e; step.value = n; return; } }
+  for (let n = 1; n <= 3; n++) { const e = validateStep(n); if (e) { stepError.value = e; step.value = n; return; } }
   saving.value = true; stepError.value = '';
   try {
     const payload = buildCampaignPayload();
     let cId;
+    let kayit;
     if (editingId.value) {
-      await updateCampaignV2(editingId.value, payload);
+      ({ data: kayit } = await updateCampaignV2(editingId.value, payload));
       cId = editingId.value;
     } else {
-      const { data } = await createCampaignV2(payload);
-      cId = data.id;
+      ({ data: kayit } = await createCampaignV2(payload));
+      cId = kayit.id;
       editingId.value = cId;
     }
+    hedefAtamaBildir(kayit?.hedef_atama);
     for (const cr of form.creatives) {
       if (cr.id) continue;
       const { data: created } = await createCreative({
@@ -259,7 +306,8 @@ async function save() {
     const cap = extractCapacityError(e);
     const apiErrors = e?.response?.data;
     stepError.value = cap?.detail || apiErrors?.sponsorluk_tarifesi?.[0]
-      || apiErrors?.bolge?.[0] || apiErrors?.detail || 'Kayıt başarısız.';
+      || apiErrors?.bolge?.[0] || apiErrors?.plan_adet?.[0] || apiErrors?.plan_bitis?.[0]
+      || apiErrors?.plan_baslangic?.[0] || apiErrors?.detail || 'Kayıt başarısız.';
   } finally { saving.value = false; }
 }
 
@@ -284,12 +332,14 @@ async function confirmDelete() {
 // ─── Kiosklar sekmesi (atama özeti) ───────────────────────────────────────────
 const assignedKiosks = ref([]);
 const assignedLoading = ref(false);
+const otomatikSorunlar = ref([]);
 async function loadAssignedKiosks(id) {
   assignedLoading.value = true;
   try {
-    const { data } = await getCampaignKiosks(id);
-    assignedKiosks.value = Array.isArray(data) ? data : (data?.results ?? []);
-  } catch { assignedKiosks.value = []; } finally { assignedLoading.value = false; }
+    const [kiosklar, sorunlar] = await Promise.all([getCampaignKiosks(id), getCampaignOtomatikAtamaSorunlari(id)]);
+    assignedKiosks.value = Array.isArray(kiosklar.data) ? kiosklar.data : (kiosklar.data?.results ?? []);
+    otomatikSorunlar.value = Array.isArray(sorunlar.data) ? sorunlar.data : [];
+  } catch { assignedKiosks.value = []; otomatikSorunlar.value = []; } finally { assignedLoading.value = false; }
 }
 
 // Kiosklara Ata modalı
@@ -619,45 +669,88 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
                 <p v-if="saving" class="sd-uploading"><i class="fa-solid fa-spinner fa-spin fa-fw"></i><span>Yükleniyor…</span></p>
               </section>
 
-              <!-- 3. Kiosklar -->
-              <section v-if="step === 3">
-                <div class="sd-kiosk-head">
-                  <div>
-                    <h4 class="sd-section-title">Atanmış Kiosklar</h4>
-                    <p class="sd-section-sub">{{ editingId ? `${assignedKiosks.length} kiosk atanmış` : 'Atama için önce sponsorluğu kaydedin.' }}</p>
+              <!-- 3. Hedefleme + kiosklar -->
+              <section v-if="step === 3" class="sd-hedef">
+                <div>
+                  <h4 class="sd-section-title">Hedefleme</h4>
+                  <p class="sd-section-sub">Hedefteki eczanelerin aktif kiosklarına varsayılan plan otomatik atanır; bölgeye/ile yeni eklenen kiosklar otomatik başlar.</p>
+                  <HedeflemeSecici
+                    v-model:eczaneler="form.hedef_eczaneler" v-model:iller="form.hedef_iller"
+                    v-model:ilceler="form.hedef_ilceler" v-model:bolgeler="form.hedef_bolgeler"
+                    :ilce-detaylari="ilceDetaylari"
+                    :bos-aciklama="tarifeBolgesiHedefte ? '' : 'Hedef seçilmezse kiosklara yalnız elle (Kiosklara Ata) atanır.'"
+                  />
+                  <p v-if="tarifeBolgesiHedefte" class="sd-note sd-note--vurgu"><i class="fa-solid fa-map-location-dot fa-fw"></i><span>Bölge tarifesinin bölgesi kaydedilince hedef bölgelere otomatik eklenir; eczane katkı payı bu tarife bölgesinden hesaplanır.</span></p>
+                </div>
+
+                <div v-if="hedefVar" class="sd-plan">
+                  <span class="sd-fieldset-title"><i class="fa-regular fa-clock fa-fw"></i>Varsayılan yayın planı <small>(hedefle atanan her kiosk için)</small></span>
+                  <div class="sd-assign-row">
+                    <label class="sd-assign-field"><span class="eisa-field-label">Başlangıç</span>
+                      <input v-model="form.plan_baslangic" type="time" class="eisa-field" />
+                    </label>
+                    <label class="sd-assign-field"><span class="eisa-field-label">Bitiş <small>(00:00 = gün sonu)</small></span>
+                      <input v-model="form.plan_bitis" type="time" class="eisa-field" />
+                    </label>
+                    <label class="sd-assign-field"><span class="eisa-field-label">Günlük gösterim *</span>
+                      <input v-model.number="form.plan_adet" type="number" min="1" class="eisa-field" />
+                    </label>
                   </div>
-                  <button class="eisa-btn eisa-btn-cta" :disabled="!editingId" @click="openAssign">
-                    <i class="fa-solid fa-plus fa-fw"></i><span>Kiosklara Ata</span>
-                  </button>
+                  <span class="eisa-field-label sd-plan-gun">Günler <small>(boş = her gün)</small></span>
+                  <div class="ks-weekdays">
+                    <button v-for="w in WEEKDAYS" :key="w.value" type="button" class="ks-chip" :title="w.full"
+                      :class="{ 'ks-chip--on': form.plan_gunleri.includes(w.value) }" @click="togglePlanGunu(w.value)">{{ w.label }}</button>
+                  </div>
+                  <p class="sd-note"><i class="fa-solid fa-circle-info fa-fw"></i><span>Döngü kapasitesi dolu kiosklara atama yapılmaz; aşağıda listelenir ve kapasite açılınca otomatik yeniden denenir. Tek bir kioskun planı Kiosk Sponsorluk ekranından değiştirilebilir.</span></p>
                 </div>
-                <div v-if="!editingId" class="sd-empty sd-empty--boxed">
-                  <i class="fa-solid fa-floppy-disk"></i><span>Önce sponsorluğu kaydedin.</span>
+
+                <div v-if="editingId && otomatikSorunlar.length" class="sd-uyari" role="status">
+                  <strong><i class="fa-solid fa-triangle-exclamation fa-fw"></i>Kapasite dolu olduğu için atanamayan {{ otomatikSorunlar.length }} kiosk</strong>
+                  <span>{{ otomatikSorunlar.map((s) => [s.kiosk_name, s.eczane_adi].filter(Boolean).join(' — ')).join(', ') }}</span>
                 </div>
-                <div v-else-if="assignedLoading" class="sd-empty"><i class="fa-solid fa-spinner fa-spin"></i><span>Yükleniyor…</span></div>
-                <div v-else-if="assignedKiosks.length" class="eisa-table-wrap sd-assigned-wrap">
-                  <table class="eisa-table sd-assigned">
-                    <thead><tr><th>Kiosk</th><th>Pencere</th><th class="sd-col-num">Sayı</th><th>Günler</th><th>Aktif</th></tr></thead>
-                    <tbody>
-                      <tr v-for="a in assignedKiosks" :key="a.id">
-                        <td>
-                          <div class="sd-name-meta">
-                            <strong class="sd-name">{{ a.kiosk_name }}</strong>
-                            <span class="sd-sub"><i class="fa-solid fa-prescription-bottle-medical fa-fw"></i>{{ [a.eczane_adi, a.il_adi, a.ilce_adi].filter(Boolean).join(' · ') || '—' }}</span>
-                          </div>
-                        </td>
-                        <td><span class="sd-date"><i class="fa-regular fa-clock fa-fw"></i>{{ a.window_start }}–{{ a.window_end }}</span></td>
-                        <td class="sd-col-num"><strong>{{ a.count }}</strong></td>
-                        <td class="sd-nowrap">{{ weekdaysText(a.active_weekdays) }}</td>
-                        <td><span class="eisa-pill" :class="a.is_active ? 'eisa-pill-success' : 'eisa-pill-muted'"><span class="sd-dot"></span>{{ a.is_active ? 'Evet' : 'Hayır' }}</span></td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-                <div v-else class="sd-empty sd-empty--boxed">
-                  <i class="fa-solid fa-display"></i><span>Bu sponsorluk henüz hiçbir kioska atanmamış.</span>
+
+                <div>
+                  <div class="sd-kiosk-head">
+                    <div>
+                      <h4 class="sd-section-title">Atanmış Kiosklar</h4>
+                      <p class="sd-section-sub">{{ editingId ? `${assignedKiosks.length} kiosk atanmış · ${assignedKiosks.filter((a) => a.otomatik).length} hedeflemeyle` : 'Kaydedince hedefteki kiosklara atanır.' }}</p>
+                    </div>
+                    <button class="eisa-btn" :disabled="!editingId" @click="openAssign">
+                      <i class="fa-solid fa-plus fa-fw"></i><span>Elle Kiosk Ata</span>
+                    </button>
+                  </div>
+                  <div v-if="!editingId" class="sd-empty sd-empty--boxed">
+                    <i class="fa-solid fa-floppy-disk"></i><span>Önce sponsorluğu kaydedin.</span>
+                  </div>
+                  <div v-else-if="assignedLoading" class="sd-empty"><i class="fa-solid fa-spinner fa-spin"></i><span>Yükleniyor…</span></div>
+                  <div v-else-if="assignedKiosks.length" class="eisa-table-wrap sd-assigned-wrap">
+                    <table class="eisa-table sd-assigned">
+                      <thead><tr><th>Kiosk</th><th>Kaynak</th><th>Pencere</th><th class="sd-col-num">Sayı</th><th>Günler</th><th>Aktif</th></tr></thead>
+                      <tbody>
+                        <tr v-for="a in assignedKiosks" :key="a.id">
+                          <td>
+                            <div class="sd-name-meta">
+                              <strong class="sd-name">{{ a.kiosk_name }}</strong>
+                              <span class="sd-sub"><i class="fa-solid fa-prescription-bottle-medical fa-fw"></i>{{ [a.eczane_adi, a.il_adi, a.ilce_adi].filter(Boolean).join(' · ') || '—' }}</span>
+                            </div>
+                          </td>
+                          <td>
+                            <span class="eisa-pill" :class="a.otomatik ? 'eisa-pill-info' : 'eisa-pill-muted'">{{ a.otomatik ? 'Hedefleme' : 'Elle' }}</span>
+                            <span v-if="a.plan_ozel" class="sd-sub sd-ozel">özel plan</span>
+                          </td>
+                          <td><span class="sd-date"><i class="fa-regular fa-clock fa-fw"></i>{{ a.window_start }}–{{ a.window_end }}</span></td>
+                          <td class="sd-col-num"><strong>{{ a.count }}</strong></td>
+                          <td class="sd-nowrap">{{ weekdaysText(a.active_weekdays) }}</td>
+                          <td><span class="eisa-pill" :class="a.is_active ? 'eisa-pill-success' : 'eisa-pill-muted'"><span class="sd-dot"></span>{{ a.is_active ? 'Evet' : 'Hayır' }}</span></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div v-else class="sd-empty sd-empty--boxed">
+                    <i class="fa-solid fa-display"></i><span>Bu sponsorluk henüz hiçbir kioska atanmamış.</span>
+                  </div>
                 </div>
               </section>
-
               <p v-if="stepError" class="sd-error"><i class="fa-solid fa-circle-exclamation fa-fw"></i><span>{{ stepError }}</span></p>
             </div>
 
@@ -894,6 +987,13 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
 .sd-uploading { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: .4rem; margin: 0; font-size: .8rem; color: #6B7280; }
 
 /* ── Kiosklar adımı ───────────────────────────────────────────── */
+.sd-hedef { display: flex; flex-direction: column; gap: 1.25rem; }
+.sd-plan { display: flex; flex-direction: column; gap: .5rem; padding: .9rem 1rem; border: 1px solid #E5EBF1; border-radius: 12px; background: #FAFBFC; }
+.sd-plan-gun { margin-top: .25rem; }
+.sd-note--vurgu { color: #4338CA; margin-top: .5rem; }
+.sd-note--vurgu i { color: #4338CA; }
+.sd-uyari { display: flex; flex-direction: column; gap: .25rem; padding: .7rem .85rem; border-radius: 10px; background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E; font-size: .8rem; }
+.sd-ozel { display: block; margin-top: .15rem; }
 .sd-kiosk-head { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin-bottom: .85rem; }
 .sd-section-title { margin: 0; font-size: .95rem; font-weight: 700; color: #111827; }
 .sd-section-sub { margin: .15rem 0 0; font-size: .76rem; color: #6B7280; }

@@ -114,7 +114,7 @@ class Migration(migrations.Migration):
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('gun', models.DateField()),
-                ('yer', models.CharField(choices=[('SERIT', 'Alt şerit'), ('BEKLEME', 'Bekleme ekranı')], max_length=8)),
+                ('yer', models.CharField(choices=[('SERIT', 'Üst şerit'), ('BEKLEME', 'Bekleme ekranı')], max_length=8)),
                 ('sayi', models.PositiveIntegerField(default=0)),
                 ('campaign', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='gosterimler', to='campaigns.pharmacycampaign')),
                 ('eczane', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='panel_kampanya_gosterimleri', to='pharmacies.eczane')),

@@ -36,13 +36,12 @@ def _hash(*parts) -> int:
 
 def eczane_kampanyalari(eczane, now=None):
     """Eczaneyi hedefleyen yayındaki kampanyalar (Eczacı Ekran Sponsorluk ile aynı kural)."""
+    from .hedefleme import eczaneyi_hedefleyen
+    from .panel_gosterim import PANEL_HEDEF_ALANLARI
     now = now or timezone.now()
     return (
         UrunKutusuKampanyasi.objects.filter(is_active=True, start_at__lte=now, end_at__gte=now)
-        .filter(
-            Q(target_pharmacies__id=eczane.pk) | Q(target_iller__id=eczane.il_id)
-            | Q(target_ilceler__id=eczane.ilce_id)
-        )
+        .filter(eczaneyi_hedefleyen(eczane, **PANEL_HEDEF_ALANLARI))
         .distinct()
     )
 
@@ -95,8 +94,19 @@ def _yerlestir(adaylar: list[_Aday]) -> list[tuple[_Aday, str]]:
 
 def _mevcut(oturum_id):
     return list(
-        OturumSponsorUrun.objects.filter(oturum_id=oturum_id).select_related("urun").order_by("sira")
+        OturumSponsorUrun.objects.filter(oturum_id=oturum_id).select_related("urun")
+        .prefetch_related("urun__etken_maddeler").order_by("sira")
     )
+
+
+def urun_etken_maddeleri(urun: SponsorUrun, oturum: OturumLogu) -> list[dict]:
+    """Ürünün etken maddeleri; kioskun bu oturumda önerdikleriyle eşleşenler önce ve işaretli."""
+    ids, names = _recommended_ingredient_identity(oturum.onerilen_etken_maddeler)
+    items = [
+        {"id": em.pk, "ad": em.ad, "eslesti": em.pk in ids or em.ad.strip().casefold() in names}
+        for em in urun.etken_maddeler.all()
+    ]
+    return sorted(items, key=lambda x: (not x["eslesti"], x["ad"].casefold()))
 
 
 def kutulari_getir(oturum: OturumLogu, now=None) -> list[OturumSponsorUrun]:

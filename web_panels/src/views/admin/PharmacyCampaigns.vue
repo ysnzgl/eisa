@@ -3,12 +3,13 @@
  * Eczacı Paneli Kampanyaları — Admin CRUD
  * Kiosk playlist/scheduler sisteminden bağımsız basit kampanya yönetimi.
  */
-import { ref, reactive, onMounted, watch } from 'vue';
+import { ref, reactive, computed, onMounted } from 'vue';
+import * as XLSX from 'xlsx';
 import { http } from '../../services/api';
 import { uploadMedia } from '../../services/dooh';
-import { getIller, getIlceler } from '../../services/lookups';
 import { toast } from 'vue-sonner';
-import EisaLookup from '../../components/shared/EisaLookup.vue';
+import HedeflemeSecici from '../../components/shared/HedeflemeSecici.vue';
+import GunlukGosterimGrafigi from '../../components/shared/GunlukGosterimGrafigi.vue';
 import { useConfirm } from '../../composables/useConfirm.js';
 
 const { confirm } = useConfirm();
@@ -19,19 +20,8 @@ const saving          = ref(false);
 const formOpen        = ref(false);
 const editingId       = ref(null);
 
-// Lookup listeleri — EisaLookup için { id, label, sub? } formatında
-const iller           = ref([]);
-const ilceler         = ref([]);
-const eczaneler       = ref([]);
-const illerLoading    = ref(false);
-const ilcelerLoading  = ref(false);
-const eczanelerLoading = ref(false);
-
-// Tek-seçim pickerlar — seçilince listeye eklenir, sonra null'a döner
-const pickedIlId     = ref(null);
-const pickedIlceId   = ref(null);
-const pickedEczaneId = ref(null);
-
+// Düzenlemede seçili ilçelerin etiketleri (HedeflemeSecici için)
+const ilceDetaylari = ref([]);
 const ALLOWED_DURATIONS = [15, 30, 60];
 
 const empty = () => ({
@@ -45,6 +35,7 @@ const empty = () => ({
   target_pharmacies: [],
   target_iller: [],
   target_ilceler: [],
+  target_bolgeler: [],
 });
 const form = reactive(empty());
 const previewUrl = ref('');
@@ -61,86 +52,14 @@ async function load() {
   } finally { loading.value = false; }
 }
 
-async function loadIller() {
-  if (iller.value.length) return;
-  illerLoading.value = true;
-  try {
-    const data = await getIller();
-    iller.value = (Array.isArray(data) ? data : []).map((il) => ({ id: il.id, label: il.ad }));
-  } catch { toast.error('İl listesi yüklenemedi.'); }
-  finally { illerLoading.value = false; }
-}
-
-async function refreshIlceler() {
-  const ilIds = form.target_iller.map((x) => x.id);
-  if (!ilIds.length) { ilceler.value = []; return; }
-  ilcelerLoading.value = true;
-  try {
-    const results = await Promise.all(ilIds.map((id) => getIlceler(id)));
-    const flat = results.flat();
-    ilceler.value = flat.map((ilce) => ({
-      id: ilce.id,
-      label: ilce.ad,
-      sub: iller.value.find((il) => il.id === ilce.il_id)?.label ?? '',
-    }));
-    // Artık geçersiz ilçeleri temizle
-    const validIds = new Set(ilceler.value.map((x) => x.id));
-    form.target_ilceler = form.target_ilceler.filter((x) => validIds.has(x.id));
-  } catch { toast.error('İlçe listesi yüklenemedi.'); }
-  finally { ilcelerLoading.value = false; }
-}
-
-async function loadEczaneler() {
-  if (eczaneler.value.length) return;
-  eczanelerLoading.value = true;
-  try {
-    const { data } = await http.get('/api/pharmacies/');
-    const list = Array.isArray(data) ? data : (data?.results ?? []);
-    eczaneler.value = list.map((e) => ({
-      id: e.id,
-      label: e.ad,
-      sub: [e.il_adi, e.ilce_adi].filter(Boolean).join(' / '),
-    }));
-  } catch { toast.error('Eczane listesi yüklenemedi.'); }
-  finally { eczanelerLoading.value = false; }
-}
-
-onMounted(async () => {
-  await load();
-  loadIller();
-  loadEczaneler();
-});
-
-// İl seçimi değişince ilçe listesini yenile
-watch(() => form.target_iller.length, refreshIlceler);
-
-// EisaLookup seçimi → listeye ekle, picker'ı sıfırla
-watch(pickedIlId, (id) => {
-  if (!id) return;
-  const opt = iller.value.find((x) => x.id === id);
-  if (opt && !form.target_iller.some((x) => x.id === id)) form.target_iller.push(opt);
-  pickedIlId.value = null;
-});
-watch(pickedIlceId, (id) => {
-  if (!id) return;
-  const opt = ilceler.value.find((x) => x.id === id);
-  if (opt && !form.target_ilceler.some((x) => x.id === id)) form.target_ilceler.push(opt);
-  pickedIlceId.value = null;
-});
-watch(pickedEczaneId, (id) => {
-  if (!id) return;
-  const opt = eczaneler.value.find((x) => x.id === id);
-  if (opt && !form.target_pharmacies.some((x) => x.id === id)) form.target_pharmacies.push(opt);
-  pickedEczaneId.value = null;
-});
-
+onMounted(load);
 // ── Form aç/kapat ─────────────────────────────────────────────────────────────
 
 function openCreate() {
   editingId.value = null;
   Object.assign(form, empty());
   previewUrl.value = '';
-  pickedIlId.value = null; pickedIlceId.value = null; pickedEczaneId.value = null;
+  ilceDetaylari.value = [];
   formOpen.value = true;
 }
 
@@ -154,27 +73,15 @@ async function openEdit(c) {
     end_at:   c.end_at?.slice(0, 16) ?? '',
     duration_seconds: ALLOWED_DURATIONS.includes(c.duration_seconds) ? c.duration_seconds : 15,
     is_active: c.is_active,
-    target_pharmacies: (c.target_pharmacies ?? []).map((id) => {
-      const opt = eczaneler.value.find((e) => e.id === id);
-      return opt ?? { id, label: String(id) };
-    }),
-    target_iller: (c.target_iller ?? []).map((id) => {
-      const opt = iller.value.find((il) => il.id === id);
-      return opt ?? { id, label: String(id) };
-    }),
-    target_ilceler: [],
+    target_pharmacies: [...(c.target_pharmacies ?? [])],
+    target_iller: [...(c.target_iller ?? [])],
+    target_ilceler: [...(c.target_ilceler ?? [])],
+    target_bolgeler: [...(c.target_bolgeler ?? [])],
   });
+  ilceDetaylari.value = c.hedef_ilce_detaylari ?? [];
   previewUrl.value = c.media_url || '';
-  pickedIlId.value = null; pickedIlceId.value = null; pickedEczaneId.value = null;
   formOpen.value = true;
-
-  // İlçeleri yükle, sonra seçilenleri set et
-  if ((c.target_ilceler ?? []).length) {
-    await refreshIlceler();
-    form.target_ilceler = ilceler.value.filter((x) => (c.target_ilceler ?? []).includes(x.id));
-  }
 }
-
 function closeForm() { formOpen.value = false; }
 
 async function onPickFile(ev) {
@@ -191,9 +98,6 @@ async function onPickFile(ev) {
   } finally { saving.value = false; ev.target.value = ''; }
 }
 
-function removePharmacy(idx) { form.target_pharmacies.splice(idx, 1); }
-function removeIl(idx)       { form.target_iller.splice(idx, 1); }
-function removeIlce(idx)     { form.target_ilceler.splice(idx, 1); }
 
 // ── Kayıt ─────────────────────────────────────────────────────────────────────
 
@@ -204,8 +108,8 @@ async function save() {
   if (new Date(form.end_at) <= new Date(form.start_at)) {
     toast.warning('Bitiş tarihi başlangıçtan sonra olmalıdır.'); return;
   }
-  if (!form.target_pharmacies.length && !form.target_iller.length && !form.target_ilceler.length) {
-    toast.warning('En az bir hedef seçin: eczane, il veya ilçe.'); return;
+  if (!form.target_pharmacies.length && !form.target_iller.length && !form.target_ilceler.length && !form.target_bolgeler.length) {
+    toast.warning('En az bir hedef seçin: bölge, il, ilçe veya eczane.'); return;
   }
 
   const payload = {
@@ -216,9 +120,10 @@ async function save() {
     end_at:   new Date(form.end_at).toISOString(),
     duration_seconds: Number(form.duration_seconds),
     is_active: form.is_active,
-    target_pharmacies: form.target_pharmacies.map((p) => p.id),
-    target_iller:      form.target_iller.map((x) => x.id),
-    target_ilceler:    form.target_ilceler.map((x) => x.id),
+    target_pharmacies: form.target_pharmacies,
+    target_iller:      form.target_iller,
+    target_ilceler:    form.target_ilceler,
+    target_bolgeler:   form.target_bolgeler,
   };
 
   saving.value = true;
@@ -262,10 +167,44 @@ function targetSummary(c) {
   if (c.target_pharmacies?.length) parts.push(`${c.target_pharmacies.length} eczane`);
   if (c.target_iller?.length)      parts.push(`${c.target_iller.length} il`);
   if (c.target_ilceler?.length)    parts.push(`${c.target_ilceler.length} ilçe`);
+  if (c.target_bolgeler?.length)   parts.push(`${c.target_bolgeler.length} bölge`);
   return parts.join(', ') || '—';
 }
 
 const fmtSayi = (v) => Number(v || 0).toLocaleString('tr-TR');
+
+// ── Gösterim raporu (söz verilmez; yalnız takip) ──────────────────────────────
+const rapor = reactive({ acik: false, yukleniyor: false, kampanya: null, veri: null });
+
+async function raporAc(c) {
+  Object.assign(rapor, { acik: true, yukleniyor: true, kampanya: c, veri: null });
+  try {
+    const { data } = await http.get(`/api/campaigns/v2/pharmacy-campaigns/${c.id}/rapor/`);
+    rapor.veri = data;
+  } catch { rapor.acik = false; } finally { rapor.yukleniyor = false; }
+}
+
+const grafikGunleri = computed(() => (rapor.veri?.gunluk || []).map((g) => ({
+  gun: g.gun, deger: g.toplam,
+  satirlar: [`${fmtSayi(g.toplam)} gösterim`, `Üst şerit ${fmtSayi(g.serit)}`, `Bekleme ekranı ${fmtSayi(g.bekleme)}`],
+})));
+const gunEtiketi = (g) => new Date(`${g}T00:00:00`).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' });
+
+function raporExcel() {
+  const v = rapor.veri;
+  const c = rapor.kampanya;
+  if (!v || !c) return;
+  const wb = XLSX.utils.book_new();
+  const sayfa = (adi, satirlar) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(satirlar), adi);
+  sayfa('Özet', [
+    ['Kampanya', c.name], ['Başlangıç', fmtDate(c.start_at)], ['Bitiş', fmtDate(c.end_at)],
+    ['Toplam gösterim', v.ozet.toplam], ['Üst şerit', v.ozet.serit], ['Bekleme ekranı', v.ozet.bekleme],
+    ['Son 7 gün', v.ozet.son_7_gun], ['Gösterilen eczane', v.ozet.eczane_sayisi],
+  ]);
+  sayfa('Günlük', [['Gün', 'Toplam', 'Üst şerit', 'Bekleme ekranı'], ...v.gunluk.map((g) => [g.gun, g.toplam, g.serit, g.bekleme])]);
+  sayfa('Eczaneler', [['Eczane', 'İl', 'Toplam', 'Üst şerit', 'Bekleme ekranı'], ...v.eczaneler.map((e) => [e.ad, e.il, e.toplam, e.serit, e.bekleme])]);
+  XLSX.writeFile(wb, `eczaci-ekran-${c.name.replace(/[^\p{L}\p{N}]+/gu, '-')}.xlsx`);
+}
 </script>
 
 <template>
@@ -316,7 +255,7 @@ const fmtSayi = (v) => Number(v || 0).toLocaleString('tr-TR');
               <td class="cell-muted">{{ fmtDate(c.end_at) }}</td>
               <td class="cell-muted">{{ c.duration_seconds }} sn</td>
               <td class="cell-muted small">{{ targetSummary(c) }}</td>
-              <td class="ph-num-col" :title="`Alt şerit ${fmtSayi(c.gosterim?.serit)} · Bekleme ekranı ${fmtSayi(c.gosterim?.bekleme)}`">
+              <td class="ph-num-col" :title="`Üst şerit ${fmtSayi(c.gosterim?.serit)} · Bekleme ekranı ${fmtSayi(c.gosterim?.bekleme)}`">
                 <strong>{{ fmtSayi(c.gosterim?.toplam) }}</strong>
                 <span class="cell-muted small ph-son7">son 7 gün {{ fmtSayi(c.gosterim?.son_7_gun) }}</span>
               </td>
@@ -327,6 +266,9 @@ const fmtSayi = (v) => Number(v || 0).toLocaleString('tr-TR');
               </td>
               <td>
                 <div class="cell-actions">
+                  <button class="eisa-icon-btn" title="Gösterim raporu" aria-label="Gösterim raporu" @click="raporAc(c)">
+                    <i class="fa-solid fa-chart-column"></i>
+                  </button>
                   <button class="eisa-icon-btn" title="Düzenle" @click="openEdit(c)">
                     <i class="fa-solid fa-pen"></i>
                   </button>
@@ -340,6 +282,62 @@ const fmtSayi = (v) => Number(v || 0).toLocaleString('tr-TR');
         </table>
       </div>
     </div>
+
+    <!-- Gösterim raporu -->
+    <Teleport to="body">
+      <div v-if="rapor.acik" class="eisa-modal-backdrop">
+        <div class="eisa-modal ph-rapor" role="dialog" aria-modal="true" :aria-label="`${rapor.kampanya?.name} gösterim raporu`">
+          <div class="eisa-modal-header">
+            <div class="ph-rapor-head">
+              <span class="ph-rapor-icon"><i class="fa-solid fa-chart-column"></i></span>
+              <div><h3 class="eisa-modal-title">Gösterim Raporu</h3><p class="ph-rapor-sub">{{ rapor.kampanya?.name }}</p></div>
+            </div>
+            <button class="eisa-modal-close" aria-label="Kapat" @click="rapor.acik = false"><i class="fa-solid fa-xmark"></i></button>
+          </div>
+          <div class="eisa-modal-body">
+            <div v-if="rapor.yukleniyor" class="ph-loading"><i class="fa-solid fa-spinner fa-spin"></i> Yükleniyor…</div>
+            <template v-else-if="rapor.veri">
+              <div class="ph-rapor-kpis">
+                <div><span>Toplam gösterim</span><strong>{{ fmtSayi(rapor.veri.ozet.toplam) }}</strong><small>{{ fmtSayi(rapor.veri.ozet.eczane_sayisi) }} eczanede</small></div>
+                <div><span>Üst şerit</span><strong>{{ fmtSayi(rapor.veri.ozet.serit) }}</strong><small>sayfa üstündeki şerit</small></div>
+                <div><span>Bekleme ekranı</span><strong>{{ fmtSayi(rapor.veri.ozet.bekleme) }}</strong><small>90 sn işlem yapılmayınca</small></div>
+                <div><span>Son 7 gün</span><strong>{{ fmtSayi(rapor.veri.ozet.son_7_gun) }}</strong><small>toplam gösterim</small></div>
+              </div>
+
+              <section class="ph-rapor-bolum">
+                <h4 class="ph-rapor-baslik">Günlük gösterim</h4>
+                <GunlukGosterimGrafigi :gunler="grafikGunleri" />
+              </section>
+
+              <section class="ph-rapor-bolum">
+                <h4 class="ph-rapor-baslik">En çok gösterim alan 10 eczane</h4>
+                <div class="eisa-table-wrap"><table class="eisa-table">
+                  <thead><tr><th>Eczane</th><th>İl</th><th class="ph-num-col">Üst şerit</th><th class="ph-num-col">Bekleme</th><th class="ph-num-col">Toplam</th></tr></thead>
+                  <tbody>
+                    <tr v-for="e in rapor.veri.eczaneler" :key="e.eczane_id"><td>{{ e.ad }}</td><td>{{ e.il }}</td><td class="ph-num-col">{{ fmtSayi(e.serit) }}</td><td class="ph-num-col">{{ fmtSayi(e.bekleme) }}</td><td class="ph-num-col"><strong>{{ fmtSayi(e.toplam) }}</strong></td></tr>
+                    <tr v-if="!rapor.veri.eczaneler.length"><td colspan="5" class="cell-muted">Henüz gösterim yok.</td></tr>
+                  </tbody>
+                </table></div>
+              </section>
+
+              <section v-if="rapor.veri.gunluk.length" class="ph-rapor-bolum">
+                <details>
+                  <summary class="ph-rapor-baslik">Günlük tablo</summary>
+                  <div class="eisa-table-wrap"><table class="eisa-table">
+                    <thead><tr><th>Gün</th><th class="ph-num-col">Üst şerit</th><th class="ph-num-col">Bekleme</th><th class="ph-num-col">Toplam</th></tr></thead>
+                    <tbody><tr v-for="g in rapor.veri.gunluk" :key="g.gun"><td>{{ gunEtiketi(g.gun) }}</td><td class="ph-num-col">{{ fmtSayi(g.serit) }}</td><td class="ph-num-col">{{ fmtSayi(g.bekleme) }}</td><td class="ph-num-col">{{ fmtSayi(g.toplam) }}</td></tr></tbody>
+                  </table></div>
+                </details>
+              </section>
+            </template>
+          </div>
+          <div class="eisa-modal-footer">
+            <button class="eisa-btn eisa-btn-ghost" :disabled="!rapor.veri" @click="raporExcel"><i class="fa-solid fa-file-excel fa-fw"></i><span>Excel</span></button>
+            <button class="eisa-btn" @click="rapor.acik = false">Kapat</button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
 
     <!-- Form Modal -->
     <Teleport to="body">
@@ -400,67 +398,14 @@ const fmtSayi = (v) => Number(v || 0).toLocaleString('tr-TR');
                 </label>
               </div>
 
-              <!-- Hedef: İl -->
+              <!-- Hedefleme: tüm sponsorluklarda ortak kural -->
               <div class="eisa-form-row eisa-form-row-full">
-                <label class="eisa-field-label">Hedef İller</label>
-                <EisaLookup
-                  v-model="pickedIlId"
-                  :options="iller"
-                  :loading="illerLoading"
-                  placeholder="İl ara…"
+                <HedeflemeSecici
+                  v-model:eczaneler="form.target_pharmacies" v-model:iller="form.target_iller"
+                  v-model:ilceler="form.target_ilceler" v-model:bolgeler="form.target_bolgeler"
+                  :ilce-detaylari="ilceDetaylari" bos-aciklama="En az bir hedef seçin."
                 />
-                <div v-if="form.target_iller.length" class="ph-chip-list">
-                  <span v-for="(x, i) in form.target_iller" :key="x.id" class="ph-chip ph-chip--il">
-                    <i class="fa-solid fa-map"></i> {{ x.label }}
-                    <button type="button" class="chip-remove" @click="removeIl(i)">×</button>
-                  </span>
-                </div>
-              </div>
-
-              <!-- Hedef: İlçe -->
-              <div class="eisa-form-row eisa-form-row-full">
-                <label class="eisa-field-label">Hedef İlçeler
-                  <span class="ph-field-note">(il seçilince çıkar)</span>
-                </label>
-                <EisaLookup
-                  v-model="pickedIlceId"
-                  :options="ilceler"
-                  :loading="ilcelerLoading"
-                  placeholder="İlçe ara…"
-                />
-                <p v-if="!form.target_iller.length" class="muted small" style="margin-top:.3rem">
-                  İlçe seçmek için önce en az bir il ekleyin.
-                </p>
-                <div v-else-if="form.target_ilceler.length" class="ph-chip-list">
-                  <span v-for="(x, i) in form.target_ilceler" :key="x.id" class="ph-chip ph-chip--ilce">
-                    <i class="fa-solid fa-map-pin"></i> {{ x.label }}<span v-if="x.sub" class="ph-chip-sub">, {{ x.sub }}</span>
-                    <button type="button" class="chip-remove" @click="removeIlce(i)">×</button>
-                  </span>
-                </div>
-              </div>
-
-              <!-- Hedef: Eczane -->
-              <div class="eisa-form-row eisa-form-row-full">
-                <label class="eisa-field-label">Hedef Eczaneler</label>
-                <EisaLookup
-                  v-model="pickedEczaneId"
-                  :options="eczaneler"
-                  :loading="eczanelerLoading"
-                  placeholder="Eczane ara…"
-                />
-                <div v-if="form.target_pharmacies.length" class="ph-chip-list">
-                  <span v-for="(p, i) in form.target_pharmacies" :key="p.id" class="ph-chip ph-chip--eczane">
-                    <i class="fa-solid fa-house-medical"></i> {{ p.label || p.id }}
-                    <span v-if="p.sub" class="ph-chip-sub">, {{ p.sub }}</span>
-                    <button type="button" class="chip-remove" @click="removePharmacy(i)">×</button>
-                  </span>
-                </div>
-                <p v-else class="muted small" style="margin-top:.35rem">Henüz eczane seçilmedi.</p>
-              </div>
-              <p class="muted small ph-target-note">
-                En az bir il, ilçe veya eczane seçilmelidir.
-              </p>
-            </div>
+              </div>            </div>
           </div>
           <div class="eisa-modal-footer">
             <button class="eisa-btn eisa-btn-ghost" @click="closeForm">İptal</button>
@@ -477,6 +422,24 @@ const fmtSayi = (v) => Number(v || 0).toLocaleString('tr-TR');
 <style scoped>
 .ph-num-col { text-align: right; white-space: nowrap; }
 .ph-son7 { display: block; }
+
+/* Gösterim raporu — Teleport edilen modal .eisa-page token'larını miras almaz. */
+.ph-rapor { --border: #D9E1EA; --surface: #FFFFFF; --faint: #F8FAFC; --text: #111827; --muted: #6B7280; --accent: #B1121B; max-width: 920px; width: 95%; max-height: 92vh; }
+.ph-rapor .eisa-table-wrap { min-height: 0; }
+.ph-rapor-head { display: flex; align-items: center; gap: .75rem; min-width: 0; }
+.ph-rapor-icon { width: 36px; height: 36px; border-radius: 10px; background: #FEF2F2; color: #B1121B; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.ph-rapor-sub { margin: .1rem 0 0; font-size: .76rem; color: #6B7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 520px; }
+.ph-rapor-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; margin-bottom: 1rem; }
+.ph-rapor-kpis div { display: flex; flex-direction: column; gap: .1rem; padding: .7rem .8rem; border: 1px solid #E5EBF1; border-radius: 12px; }
+.ph-rapor-kpis span { font-size: .68rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #6B7280; }
+.ph-rapor-kpis strong { font-size: 1.1rem; color: #111827; }
+.ph-rapor-kpis small { font-size: .72rem; color: #6B7280; }
+.ph-rapor-bolum { margin-top: 1.25rem; }
+.ph-rapor-baslik { margin: 0; font-size: .95rem; font-weight: 700; color: #111827; }
+.ph-rapor-bolum summary { cursor: pointer; margin-bottom: .5rem; }
+@media (max-width: 760px) {
+  .ph-rapor-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .ph-camp-root { padding: 1.5rem; }
 .ph-desc { font-size: .875rem; color: #6B7280; margin: 0 0 1rem; }
 .ph-loading { text-align: center; padding: 2rem; color: #6B7280; }
@@ -521,23 +484,6 @@ const fmtSayi = (v) => Number(v || 0).toLocaleString('tr-TR');
   right: 6px;
 }
 
-/* Chip'ler */
-.ph-chip-list { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
-.ph-chip {
-  display: inline-flex; align-items: center; gap: .3rem;
-  border-radius: 999px;
-  padding: .2rem .65rem; font-size: .78rem; font-weight: 500;
-  border: 1px solid;
-}
-.ph-chip--il     { background: #FEF2F2; color: #B1121B; border-color: #FECACA; }
-.ph-chip--ilce   { background: #f0fdf4; color: #166534; border-color: #A7F3D0; }
-.ph-chip--eczane { background: #faf5ff; color: #7c3aed; border-color: #e9d5ff; }
-.ph-chip-sub { opacity: .7; font-weight: 400; }
-.chip-remove { background: none; border: none; cursor: pointer; padding: 0; color: inherit; opacity: .7; line-height: 1; margin-left: .1rem; }
-.chip-remove:hover { opacity: 1; }
-
-.ph-field-note { font-weight: 400; color: #9CA3AF; font-size: .7rem; margin-left: .4rem; }
-.ph-target-note { margin-top: .5rem; color: #9CA3AF; }
 
 .upload {
   display: flex; align-items: center; gap: .5rem;
