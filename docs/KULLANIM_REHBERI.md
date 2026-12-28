@@ -19,6 +19,12 @@ Kiosk bekleme ekranındaki e-ISA logosuna yaklaşık 10 saniye basılı tutun. A
 - Kart ayrıca cihaz adı, eczane, marka, model, ekran boyutu, garanti süresi, MAC adresi, disk doluluk yüzdesi ve boş/ toplam disk alanı, bellek, çalışma süresi, işletim sistemi, uygulama sürümü ve Device ID gösterir.
 - Bilgiler merkezi envanterden veya cihazın kendisinden alınır. Seri numarası cihazın kendisinden DMI/dmidecode/disk seri yöntemiyle alınır ve provision sırasında ilk kayıtta envantere yazılır. Zaten kayıtlı kiosklarda seri numarası sonraki ping ile boş envanter kayıtlarına tamamlanır; merkezde aynı seri numarasıyla fiziksel cihaz kaydı varsa marka/model/kiosk eşleşmesi güncellenir.
 
+## Kullanılmamış cihazı silme
+
+**Cihaz Tanımları** ekranında satırdaki çöp kutusuna basın. Onay penceresindeki seri numarasını kontrol edip **Sil** düğmesine basın. Bu işlem kalıcıdır.
+
+Yalnızca süper yönetici silebilir. Kiosk ile eşleşmiş, provizyon almış veya sözleşmede kullanılmış cihazlarda çöp kutusu pasiftir. Nedenini görmek için simgenin üzerine gelin. Yalnızca eczane atanmış olması silmeyi engellemez.
+
 ## Kiosk ile cihazı eşleştirme
 
 1. **Cihaz Tanımları** ekranında seri numarasını ve eczaneyi kontrol edin. Kayıt yoksa cihazı ekleyin. Stoktaki cihaz ilk eşleştirmede seçtiğiniz eczaneye atanır.

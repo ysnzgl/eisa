@@ -2,6 +2,10 @@
 
 ## 2026-12-28
 
+### Kullanılmamış cihazları silme
+
+Cihaz Tanımları ekranına onaylı silme, engel açıklaması ve API kontrolü eklendi. Sözleşme geçmişi için `pharmacies.0021_cihaz_sozlesme_gecmisi` geçişi gereklidir.
+
 ### Kiosk, provizyon ve sözleşme envanteri
 
 Kiosk kartlarına mevcut cihaz eşleştirmesi, iki provizyon ekranına ortak envanter seçimi ve cihaz tanımlarına sözleşme bağlantıları eklendi. Aktif sözleşme ile çelişen taşıma engellenir. Mevcut bire bir ilişki kullanılır, şema değişmedi.

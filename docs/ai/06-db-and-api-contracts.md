@@ -1,5 +1,11 @@
 # DB and API Contracts
 
+## Envanterden cihaz silme
+
+`DELETE /api/pharmacies/cihazlar/{id}/` süper yöneticiye açıktır. İşlem cihaz satırını kilitler, ilişkileri tekrar kontrol eder ve silmeyi denetim kaydına yazar. Başarıda 204, engel varsa 409 döner. Liste yanıtında `silme_engeli` boşsa silme açıktır. Kiosk bağlantısı, onaylanmış provizyonda seri eşleşmesi ve geçmiş sözleşme kullanımı silmeyi engeller.
+
+`pharmacies.0021_cihaz_sozlesme_gecmisi` mevcut plan ilişkilerini işaretler. Sonraki eklemelerde `m2m_changed` işleminin `post_add` aşamasında bayrak kalıcı olarak ayarlanır. Geçişten önce kaldırılan ilişkiler bu taramaya dahil edilemez.
+
 ## Kiosk ve provizyon cihaz kimliği
 
 `POST /api/pharmacies/kiosks/` için `fiziksel_cihaz_id` zorunludur. Mevcut kiosk `POST /api/pharmacies/cihazlar/{id}/eslestir/` ile bağlanır. Kiosk ve provizyon yanıtları aynı `fiziksel_cihaz` özetini içerir. Provizyonda `bildirilen_seri` seçilen kayıtla çelişirse onay geri alınır.
