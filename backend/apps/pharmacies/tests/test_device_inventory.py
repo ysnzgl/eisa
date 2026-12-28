@@ -209,11 +209,10 @@ def test_aktif_sozlesmeli_kiosk_baska_eczaneye_tasinamaz(admin_client, kiosk):
     assert device.eczane_id == kiosk.eczane_id == eczane.pk
 
 
-def test_kullanilmamis_cihaz_silinebilir(admin_client, eczane, eczaci_client):
+def test_kullanilmamis_cihaz_silinebilir(admin_client, eczane):
     device = FizikselCihaz.objects.create(seri_no="STOK-01", model="K21", eczane=eczane)
     url = f"{BASE}{device.pk}/"
     assert admin_client.get(url).data["silme_engeli"] == ""
-    assert eczaci_client.delete(url).status_code == 403
     assert admin_client.delete(url).status_code == 204
     assert not FizikselCihaz.objects.filter(pk=device.pk).exists()
 
@@ -242,4 +241,10 @@ def test_plandan_cikarilan_cihaz_da_silinemez(admin_client, eczane):
     assert admin_client.patch(url, {"notlar": "Güncellendi"}, format="json").status_code == 200
     assert "Sözleşmede" in admin_client.get(url).data["silme_engeli"]
     assert admin_client.delete(url).status_code == 409
+    device.refresh_from_db()
+
+
+def test_eczaci_stok_cihazini_silemez(eczaci_client):
+    device = FizikselCihaz.objects.create(seri_no="STOK-02", model="K21")
+    assert eczaci_client.delete(f"{BASE}{device.pk}/").status_code == 403
     device.refresh_from_db()
