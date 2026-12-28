@@ -103,7 +103,7 @@ def test_v2_fixed_contract_tables_and_separate_money_free_delivery(v2):
     assert v2.cihaz_planlari.get().toplam_tutar == Decimal('50500.00')
     delivery, missing = contract_preview_html(v2, 'EK2')
     assert not missing
-    assert '14:30' in delivery and 'Ali Teknik' in delivery and 'V2-TEST-001' in delivery
+    assert '14:30' not in delivery and 'Teslim yeri' not in delivery and 'Ali Teknik' in delivery and 'V2-TEST-001' in delivery
     assert '2.500' not in delivery and '50.500' not in delivery and '3.900' not in delivery
     assert v2.baslangic_tarihi.strftime('%d.%m.%Y') in delivery
 
@@ -151,6 +151,7 @@ def test_deleted_contract_excluded_from_pharmacy_billing_and_updates(v2, pharmac
     _, client = pharmacist
     code = _send(v2, client, sms)
     url = f'/api/abonelik/sozlesmeler/{v2.pk}/'
+    services.faturala_ayri(sozlesme_id=v2.pk, bugun=services.add_months(v2.baslangic_tarihi.replace(day=15), 1))
     previous = list(v2.faturalar.values_list('pk', 'tutar', 'durum'))
     assert previous
     assert client.delete(url).status_code == 403
@@ -242,10 +243,11 @@ def test_v2_constraints(v2, admin_client, data):
 def test_billing_starts_at_activation_plus_deferral(v2):
     assert not Fatura.objects.filter(sozlesme=v2, tip='KULLANIM_BEDELI').exists()
     start = v2.kullanim_bedeli_baslangic
-    services.faturala_ayri(bugun=start - dt.timedelta(days=1), sozlesme_id=v2.pk)
+    issue = services.aylik_kesim_tarihi(start)
+    services.faturala_ayri(bugun=issue - dt.timedelta(days=1), sozlesme_id=v2.pk)
     assert not Fatura.objects.filter(sozlesme=v2, tip='KULLANIM_BEDELI').exists()
-    services.faturala_ayri(bugun=start, sozlesme_id=v2.pk)
-    assert Fatura.objects.get(sozlesme=v2, tip='KULLANIM_BEDELI').hizmet_baslangic == start
+    services.faturala_ayri(bugun=issue, sozlesme_id=v2.pk)
+    assert Fatura.objects.filter(sozlesme=v2, tip='KULLANIM_BEDELI').earliest('hizmet_baslangic').hizmet_baslangic == start
     plan = v2.cihaz_planlari.get()
     assert services.cihaz_donem_tarihi(plan, 1).day == 15
     assert sum(Fatura.objects.filter(cihaz_plani=plan).values_list('matrah', flat=True)) == Decimal('50500.00')
@@ -264,14 +266,15 @@ def test_client_ip_uses_only_trusted_proxy_chain(settings, peer, forwarded, expe
     assert get_client_ip(request) == expected
 
 
-def test_contract_downloads_only_as_word(v2, pharmacist):
+def test_contract_downloads_as_word_and_pdf(v2, pharmacist):
     _, client = pharmacist
     url = f'/api/abonelik/sozlesmelerim/{v2.pk}/belge-olustur/?belge_turu=EK2'
     r = client.get(url)
     assert r.status_code == 200, getattr(r, 'data', None)
     assert r['Content-Type'].endswith('wordprocessingml.document')
     assert b''.join(r.streaming_content).startswith(b'PK')
-    assert client.get(url + '&dosya_tipi=pdf').status_code == 400
+    response = client.get(url + '&dosya_tipi=pdf')
+    assert response.status_code == 200 and b''.join(response.streaming_content).startswith(b'%PDF-')
 
 
 def test_releasing_next_version_does_not_replace_existing_text(v2, monkeypatch):

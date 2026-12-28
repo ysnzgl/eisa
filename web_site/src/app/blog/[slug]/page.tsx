@@ -21,6 +21,8 @@ import { Section } from "@/components/ui/Section";
 import { getBlogListe, getBlogYazisi, getSite, mediaUrl, ogGorselleri, siteUrl } from "@/lib/api";
 import type { BlogOzet } from "@/lib/types";
 import { tarihFormatla } from "@/lib/utils";
+import { env } from "@/lib/env";
+import { htmlMedyaUrlOlustur } from "@/lib/media";
 
 export const revalidate = 3600;
 export const dynamicParams = true;
@@ -184,7 +186,7 @@ export default async function BlogYazisiSayfasi({ params }: { params: Promise<Pa
         <article
           className="prose-eisa mx-auto"
           // İçerik backend'de nh3 ile sanitize edilir (CONTRACT §5).
-          dangerouslySetInnerHTML={{ __html: yazi.icerik_html || "" }}
+          dangerouslySetInnerHTML={{ __html: htmlMedyaUrlOlustur(env.mediaBaseUrl, yazi.icerik_html || "") }}
         />
 
         {yazi.etiketler?.length ? (

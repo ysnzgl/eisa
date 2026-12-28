@@ -18,6 +18,7 @@ const html = ref('');
 const loading = ref(false);
 const dondurulmus = ref(false);
 const belgeSeti = ref(false);
+const belgeSurumu = ref('');
 const belgeTuru = ref('EK1');
 const eksikAlanlar = ref([]);
 const error = ref('');
@@ -58,6 +59,7 @@ async function fetchMetin() {
     html.value = data.html || '';
     dondurulmus.value = !!data.dondurulmus;
     belgeSeti.value = !!data.belge_seti;
+    belgeSurumu.value = data.belge_surumu || '';
     eksikAlanlar.value = data.eksik_alanlar || [];
     if (belgeTuru.value === 'EK1') {
       if (belgeHash.value !== (data.belge_hash || '')) resetApproval();
@@ -111,71 +113,47 @@ function approve() {
   emit('approve', { kod: smsKod.value, belge_hash: belgeHash.value, onemli_hukumler_okundu: true });
 }
 
-const PRINT_CSS = `
-  body { font-family: 'Figtree', Arial, sans-serif; font-size: 10pt; color: #1F2937; line-height: 1.5; padding: 24px; }
-  .sz-contract h1 { font-size: 13pt; text-align: center; margin: 0 0 4px; }
-  .sz-contract h2 { font-size: 10.5pt; margin: 14px 0 4px; border-bottom: 1px solid #ddd; padding-bottom: 2px; }
-  .sz-contract h3 { font-size: 10pt; margin: 10px 0 4px; }
-  .sz-head { text-align: center; border-bottom: 2px solid #1F2937; padding-bottom: 8px; margin-bottom: 14px; }
-  .sz-no { font-size: 8.5pt; color: #6B7280; }
-  .sz-table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 9pt; }
-  .sz-table th, .sz-table td { border: 1px solid #ddd; padding: 3px 6px; text-align: left; }
-  .sz-imza { margin-top: 24px; padding-top: 12px; border-top: 1px dashed #ccc; }
-  .sz-imza--onayli { background: #F0FDF4; border: 1px solid #86EFAC; border-radius: 8px; padding: 12px; }
-  .sz-onay-baslik { color: #065F46; font-weight: 700; font-size: 11pt; }
-  .sz-imza-not { font-size: 8pt; color: #6B7280; }
-`;
-
-function yazdir() {
-  // Ana sayfanın gerçek URL'i kullanılır (about:blank footer olmaz).
-  // Geçici bir print container + print-only stylesheet ile sadece sözleşme yazdırılır.
-  const style = document.createElement('style');
-  style.setAttribute('data-sz-print', '');
-  style.textContent = `
-    @media print {
-      body > *:not(#sz-print-root) { display: none !important; }
-      #sz-print-root { display: block !important; }
-      @page { margin: 14mm; }
-    }
-    #sz-print-root { display: none; }
-    ${PRINT_CSS}
-  `;
-  const root = document.createElement('div');
-  root.id = 'sz-print-root';
-  root.innerHTML = `<div class="sz-contract">${html.value}</div>`;
-  document.body.appendChild(style);
-  document.body.appendChild(root);
-
-  const cleanup = () => {
-    style.remove();
-    root.remove();
-    window.removeEventListener('afterprint', cleanup);
-  };
-  window.addEventListener('afterprint', cleanup);
-  setTimeout(() => {
-    window.print();
-    setTimeout(cleanup, 1000);
-  }, 100);
+const pdfUrl = ref('');
+function closePdf() {
+  if (pdfUrl.value) URL.revokeObjectURL(pdfUrl.value);
+  pdfUrl.value = '';
+}
+watch([belgeTuru, () => props.sozlesme?.id], closePdf);
+onBeforeUnmount(closePdf);
+async function yazdir(kind) {
+  const current = requestNumber;
+  downloading.value = true;
+  smsHata.value = '';
+  try {
+    const { data } = await downloadGeneratedContract(props.sozlesme.id, kind, props.role, 'pdf');
+    if (current !== requestNumber) return;
+    closePdf();
+    pdfUrl.value = URL.createObjectURL(data);
+  } catch { smsHata.value = 'PDF hazırlanamadı. Lütfen belgeyi kontrol edin.'; }
+  finally { downloading.value = false; }
 }
 </script>
 
 <template>
   <div class="sozlesme-matbu">
     <div class="matbu-toolbar">
-      <div v-if="official" class="eisa-header-actions matbu-document-tabs"><button class="eisa-btn eisa-btn--sm" :class="belgeTuru === 'EK1' ? 'eisa-btn-cta' : 'eisa-btn-ghost'" @click="belgeTuru = 'EK1'">Ana Sözleşme ve Ek-1</button><button class="eisa-btn eisa-btn--sm" :class="belgeTuru === 'EK2' ? 'eisa-btn-cta' : 'eisa-btn-ghost'" @click="belgeTuru = 'EK2'">Ek-2 Teslim Tutanağı</button></div>
+      <div class="eisa-header-actions matbu-document-tabs"><button class="eisa-btn eisa-btn--sm" :class="belgeTuru === 'EK1' ? 'eisa-btn-cta' : 'eisa-btn-ghost'" @click="belgeTuru = 'EK1'">Ana Sözleşme ve Ek-1</button><button class="eisa-btn eisa-btn--sm" :class="belgeTuru === 'EK2' ? 'eisa-btn-cta' : 'eisa-btn-ghost'" @click="belgeTuru = 'EK2'">Ek-2 Teslim Tutanağı</button></div>
       <span v-if="dondurulmus" class="eisa-pill eisa-pill-success" style="margin-right:auto;">
         <i class="fa-solid fa-lock"></i> Onaylı — değişmez metin
       </span>
-      <span v-if="sozlesme.metin_tarihi" class="matbu-note">Sürüm {{ sozlesme.sozlesme_surumu }} · {{ sozlesme.metin_tarihi }}</span>
+      <span v-if="belgeSurumu || sozlesme.metin_tarihi" class="matbu-note">Sürüm {{ belgeSurumu || sozlesme.sozlesme_surumu }}</span>
       <a v-if="sozlesme.islak_imza_url" :href="getIslakImzaUrl(sozlesme.id)" target="_blank" rel="noopener" class="eisa-btn eisa-btn-ghost">İmzalı Sözleşme / Ek-1</a>
       <a v-if="sozlesme.ek2_islak_imza_url" :href="getIslakImzaUrl(sozlesme.id, 'EK2')" target="_blank" rel="noopener" class="eisa-btn eisa-btn-ghost">İmzalı Ek-2</a>
       <button v-if="official" class="eisa-btn eisa-btn-ghost" :disabled="loading || downloading || !!error" @click="download"><i class="fa-solid fa-file-word"></i>{{ downloading ? 'Hazırlanıyor…' : 'Word İndir' }}</button>
-      <button class="eisa-btn eisa-btn-ghost" :disabled="loading || !!error" @click="yazdir">
+      <button class="eisa-btn eisa-btn-ghost" :disabled="loading || downloading || !!error || (!official && belgeTuru === 'EK2')" @click="yazdir(belgeTuru)">
         <i class="fa-solid fa-print"></i> Yazdır / PDF
       </button>
+      <button v-if="official" class="eisa-btn eisa-btn-ghost" :disabled="loading || downloading" @click="yazdir('TUM')">Tümünü yazdır / PDF</button>
+      <template v-if="pdfUrl"><a :href="pdfUrl" target="_blank" rel="noopener">PDF’yi aç</a><button class="eisa-btn eisa-btn-ghost" @click="closePdf">Metne dön</button></template>
     </div>
 
-    <div v-if="loading" class="empty-row">Yükleniyor…</div>
+    <iframe v-if="pdfUrl" title="Yazdırılabilir sözleşme" :src="pdfUrl" style="width:100%;height:56vh;border:0"></iframe>
+    <div v-else-if="loading" class="empty-row">Yükleniyor…</div>
     <div v-else-if="error" class="eisa-error-banner" role="alert">{{ error }}<button class="eisa-btn eisa-btn-ghost eisa-btn--sm" @click="fetchMetin">Tekrar dene</button></div>
     <!-- Backend tarafından güvenli üretilen sözleşme HTML'i -->
     <div v-else class="matbu-body sz-contract" v-html="html"></div>
@@ -196,7 +174,7 @@ function yazdir() {
       </div>
     </div>
 
-    <div v-if="!official && showApproveButton && !sozlesme?.eczaci_onay_tarihi" class="matbu-footer">
+    <div v-if="!official && belgeTuru === 'EK1' && showApproveButton && !sozlesme?.eczaci_onay_tarihi" class="matbu-footer">
       <p class="matbu-note">
         Bu sözleşmeyi yukarıdaki tüm maddeleriyle okudum, anladım ve kabul ediyorum.
       </p>
@@ -211,11 +189,13 @@ function yazdir() {
 <style scoped>
 .sozlesme-matbu { font-family: 'Figtree', sans-serif; }
 .matbu-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:.5rem; padding:.5rem 0 .75rem; }
-.matbu-document-tabs { margin-right:auto; }
+.matbu-toolbar .matbu-document-tabs { display:flex; flex-wrap:wrap; gap:.4rem; margin-right:auto; }
 .matbu-missing { margin-top:.8rem; padding:.7rem .9rem; border:1px solid var(--border-default); border-radius:var(--radius-badge); color:var(--text-secondary); font-size:.78rem; }
 .matbu-missing summary { cursor:pointer; }
 .matbu-body :deep(.sz-official-document) { max-width:900px; margin:0 auto; padding:1rem; background:var(--surface-card); }
-.matbu-body :deep(.sz-official-document td) { overflow-wrap:anywhere; vertical-align:top; }
+.matbu-body :deep(.sz-official-document img) { max-width:100%; max-height:100mm; margin:auto; }
+.matbu-body :deep(.sz-official-document table) { width:100%; border-collapse:collapse; }
+.matbu-body :deep(.sz-official-document td),.matbu-body :deep(.sz-official-document th) { border:1px solid #c9d5df; padding:4px; overflow-wrap:anywhere; vertical-align:top; }
 .matbu-body { padding: 0 .25rem; max-height: 55vh; overflow-y: auto; font-size: .85rem; line-height: 1.55; color: #374151; }
 .matbu-footer { border-top:1px dashed #E5E7EB; padding-top:1rem; margin-top:1rem; text-align:center; }
 .matbu-note { font-size:.82rem; color:#6B7280; line-height:1.5; margin-bottom:.75rem; }
@@ -235,4 +215,5 @@ function yazdir() {
 .matbu-body :deep(.sz-onay-baslik) { color:#065F46; font-weight:700; font-size:.95rem; }
 .matbu-body :deep(.sz-onay-bekliyor) { color:#92400E; font-weight:600; }
 .matbu-body :deep(.sz-imza-not) { font-size:.72rem; color:#6B7280; }
+.matbu-body :deep(table[data-border="none"] td), .matbu-body :deep(table[data-border="none"] th) { border: none; background: transparent; }
 </style>

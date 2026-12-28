@@ -59,9 +59,10 @@ describe('Manuel fatura', () => {
     expect(wrapper.get('.lookup-selected').text()).toContain('Merkez Eczanesi · #42');
     await wrapper.get('[name="tip"]').setValue('birlesik');
     await wrapper.get('[name="donem"]').setValue('2027-03');
-    await wrapper.get('[name="kesim_tarihi"]').setValue('2027-03-15');
-    expect(wrapper.get('[name="kesim_tarihi"]').element.value).toBe('2027-03-15');
+    await wrapper.get('[name="kesim_ayi"]').setValue('2027-03');
+    expect(wrapper.get('[name="kesim_ayi"]').element.value).toBe('2027-03');
     expect(wrapper.get('[name="vade_tarihi"]').element.value).toBe('2027-03-25');
+    expect(wrapper.get('[name="vade_tarihi"]').attributes()).toHaveProperty('readonly');
     expect(wrapper.get('.manual-summary').text()).toContain('198,00');
     await wrapper.get('form[role="dialog"]').trigger('submit');
     await flushPromises();

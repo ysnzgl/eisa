@@ -16,31 +16,32 @@ pytestmark = pytest.mark.django_db
 
 def test_ay_sonu_gunu_oteleme_ve_kisa_ay_sonrasi_korunur(eczane):
     contract = Sozlesme.objects.create(eczane=eczane, sozlesme_tipi_ay=12,
-        baslangic_tarihi=dt.date(2026, 1, 31), oteleme_ay=1)
+        baslangic_tarihi=dt.date(2026, 1, 31), oteleme_ay=2)
     plan = CihazOdemePlani.objects.create(sozlesme=contract, pesin_fiyat=Decimal("100"),
         taksit_sayisi=3, oteleme_ay=1, baslangic_tarihi=dt.date(2026, 2, 28))
-    services.faturala_ayri(bugun=dt.date(2026, 2, 28), sozlesme_id=contract.pk)
-    assert services.faturala_ayri(bugun=dt.date(2026, 3, 28), sozlesme_id=contract.pk) == 0
-    assert services.faturala_ayri(bugun=dt.date(2026, 3, 31), sozlesme_id=contract.pk) == 2
-    assert set(Fatura.objects.filter(donem="2026-03").values_list("hizmet_baslangic", flat=True)) == {dt.date(2026, 3, 31)}
-    services.faturala_ayri(bugun=dt.date(2026, 4, 30), sozlesme_id=contract.pk)
+    assert services.faturala_ayri(bugun=dt.date(2026, 3, 14), sozlesme_id=contract.pk) == 0
+    assert services.faturala_ayri(bugun=dt.date(2026, 3, 15), sozlesme_id=contract.pk) == 3
+    assert services.faturala_ayri(bugun=dt.date(2026, 4, 15), sozlesme_id=contract.pk) == 2
+    assert Fatura.objects.get(cihaz_plani=plan, taksit_no=2).hizmet_baslangic == dt.date(2026, 3, 31)
+    services.faturala_ayri(bugun=dt.date(2026, 5, 15), sozlesme_id=contract.pk)
     assert sum(Fatura.objects.filter(cihaz_plani=plan).values_list("matrah", flat=True)) == Decimal("100.00")
+    assert all(f.kesim_tarihi.day == 15 and f.vade_tarihi.day == 25 for f in Fatura.objects.filter(sozlesme=contract))
 
 
-def test_gecmis_donemde_gercek_kesim_ve_vade_bugunden_hesaplanir(eczane):
+def test_gecmis_donemde_kesim_15_vade_25_kalir(eczane):
     contract = Sozlesme.objects.create(eczane=eczane, sozlesme_tipi_ay=12, baslangic_tarihi=dt.date(2026, 1, 8))
     services.faturala_ayri(bugun=dt.date(2026, 3, 10), sozlesme_id=contract.pk)
     invoices = Fatura.objects.filter(sozlesme=contract)
-    assert invoices.count() == 3
-    assert set(invoices.values_list("kesim_tarihi", flat=True)) == {dt.date(2026, 3, 10)}
-    assert set(invoices.values_list("vade_tarihi", flat=True)) == {dt.date(2026, 3, 20)}
+    assert invoices.count() == 1
+    assert set(invoices.values_list("kesim_tarihi", flat=True)) == {dt.date(2026, 2, 15)}
+    assert set(invoices.values_list("vade_tarihi", flat=True)) == {dt.date(2026, 2, 25)}
 
 
 def test_yeniden_hesaplamada_vergi_ve_tevkifat_kaybolmaz(eczane):
     contract = Sozlesme.objects.create(eczane=eczane, sozlesme_tipi_ay=12,
         baslangic_tarihi=dt.date(2026, 1, 8), aylik_kullanim_bedeli=Decimal("1000"),
         kdv_orani=20, tevkifat_orani="5/10")
-    services.faturala_ayri(bugun=dt.date(2026, 1, 8), sozlesme_id=contract.pk)
+    services.faturala_ayri(bugun=dt.date(2026, 2, 15), sozlesme_id=contract.pk)
     invoice = Fatura.objects.get(sozlesme=contract)
     data = preview(invoice)
     assert data["yeni_tutar"] == "1100.00"
@@ -61,7 +62,9 @@ def test_tum_olusturma_yollarinda_tahsis_snapshot_ve_ilk_fatura(admin_client, ec
     BolgeKapsam.objects.create(bolge=region, il=eczane.il)
     SponsorlukTarifesi.objects.create(kod="TR", ad="Test", tur="ECZANE", brut_bedel=100,
         gecerlilik_baslangic=today)
-    plan = {"tip": "TAHSIS", "adet": 1, "pesin_fiyat": "", "tahsis_bedeli": "",
+    from apps.pharmacies.models import FizikselCihaz
+    device = FizikselCihaz.objects.create(seri_no="TAHSIS-01", model="K21")
+    plan = {"tip": "TAHSIS", "cihazlar": [device.pk], "pesin_fiyat": "", "tahsis_bedeli": "",
             "donanim_degeri": "", "aylik_kira_bedeli": ""}
     payload = {"tur": "STANDART", "sozlesme_tipi_ay": 24, "baslangic_tarihi": str(today),
                "cihaz_planlari": [plan]}
@@ -81,6 +84,8 @@ def test_tum_olusturma_yollarinda_tahsis_snapshot_ve_ilk_fatura(admin_client, ec
     assert contract.bolge_snapshot["id"] == region.pk
     assert contract.sponsorluk_tarifeleri_snapshot == []  # V2 sözleşmesine sponsor fiyatı taşınmaz.
     assert contract.cihaz_planlari.get().tip == "TAHSIS"
+    assert not contract.faturalar.exists()
+    services.faturala_ayri(sozlesme_id=contract.pk, bugun=services.ilk_kullanim_vadesi(contract).replace(day=15))
     assert contract.faturalar.get().tip == Fatura.Tip.KULLANIM_BEDELI
 
 
@@ -113,9 +118,11 @@ def test_eski_sozlesmede_ceza_katsayisi_korunur(eczane, monkeypatch):
 
 @pytest.mark.parametrize("taksit", [0, 2, 4, 6])
 def test_pesin_iki_dort_taksit_ve_alti_taksit_reddi(admin_client, eczane, taksit):
+    from apps.pharmacies.models import FizikselCihaz
+    device = FizikselCihaz.objects.create(seri_no="PC-01", model="FHD kiosk", ekran_boyutu="15.6")
     r = admin_client.post("/api/abonelik/sozlesmeler/", {"eczane": eczane.pk,
         "sozlesme_tipi_ay": 24, "baslangic_tarihi": str(timezone.localdate()),
-        "cihaz_planlari": [{"tip": "SATILIK", "cihaz_bilgisi": "15.6 inç FHD kiosk", "taksit_sayisi": taksit}]}, format="json")
+        "cihaz_planlari": [{"tip": "SATILIK", "cihazlar": [device.pk], "taksit_sayisi": taksit}]}, format="json")
     if taksit == 6:
         assert r.status_code == 400 and "taksit_sayisi" in r.data
         return

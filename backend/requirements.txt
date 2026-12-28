@@ -19,3 +19,7 @@ pytest-django>=4.8
 pytest-cov>=5.0
 factory-boy>=3.3
 faker>=26.0
+
+python-docx==1.2.0
+reportlab==5.2.0
+pypdf==7.4.2

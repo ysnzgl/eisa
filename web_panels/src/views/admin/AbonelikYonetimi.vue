@@ -4,9 +4,10 @@
  * Sözleşme tipi 12/24/36 ay + kullanım bedeli öteleme (vade kaydırma) + cihaz taksit matrisi.
  */
 import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { http, humanError } from '../../services/api';
 import { useRoute } from 'vue-router';
 import { toast } from 'vue-sonner';
-import { contractDetails, CURRENT_CONTRACT_VERSION, isSmsContract } from '../../services/contractForm';
+import { contractDetails, contractPlans, missingDevicePlan, CURRENT_CONTRACT_VERSION, isSmsContract } from '../../services/contractForm';
 import {
   listSozlesmeler, createSozlesme, updateSozlesme, deleteSozlesme, restoreSozlesme, saveCihazPlanlari,
   listFaturalar, odeFaturaAdmin, uzatSozlesme, getSozlesmeGecmis,
@@ -16,6 +17,7 @@ import {
   uploadIslakImza, getIslakImzaUrl, getContractDataCheck, downloadGeneratedContract,
 } from '../../services/abonelik';
 import { getPharmacies } from '../../services/devices';
+import TeslimFormu from './TeslimFormu.vue';
 import SozlesmeForm from '../../components/shared/SozlesmeForm.vue';
 import EisaLookup from '../../components/shared/EisaLookup.vue';
 import EczanePicker from '../../components/shared/EczanePicker.vue';
@@ -36,11 +38,11 @@ async function downloadContract(kind) {
   try {
     const [{ data: check }, response] = await Promise.all([
       getContractDataCheck(editingId.value, kind),
-      downloadGeneratedContract(editingId.value, kind, 'admin'),
+      downloadGeneratedContract(editingId.value, kind, 'admin', 'pdf'),
     ]);
     const url = URL.createObjectURL(response.data);
     const link = document.createElement('a');
-    link.href = url; link.download = `sozlesme-${editingId.value}-${kind.toLowerCase()}.docx`;
+    link.href = url; link.download = `sozlesme-${editingId.value}-${kind.toLowerCase()}.pdf`;
     link.click(); URL.revokeObjectURL(url);
     if (check.eksik_alanlar?.length) {
       toast.warning(`Belge oluşturuldu. Elle tamamlanacak alanlar: ${check.eksik_alanlar.join(', ')}`);
@@ -256,7 +258,7 @@ const formOpen = ref(false);
 const editingId = ref(null);
 const saving = ref(false);
 const islakImzaDosya = ref(null);      // seçilen dosya (File obj)
-const ek2IslakImzaDosya = ref(null);
+const teslimHedefi = ref(null);
 const islakImzaYukleniyor = ref(false);
 const emptySozlesme = () => ({
   ...contractDetails(),
@@ -317,6 +319,30 @@ const cihazTaksitTutar = computed(() => {
 });
 
 // ── Yükleme ─────────────────────────────────────────────────────────────────
+const updates = ref({});
+const updating = ref(null);
+async function applyLatest(s) {
+  const update = updates.value[s.id];
+  if (updating.value || !update || update.review) return;
+  const ok = await confirm({
+    title: 'Yeni sözleşmeyi uygula',
+    message: `${s.eczane_ad} · SZ-${s.id} · ${update.specific ? 'Eczaneye özel' : 'Standart'} v${update.version}. ` +
+      (update.stage
+        ? (update.custom ? 'Özel metin sürüm geçmişinde korunacak. ' : '') +
+          'İnceleme için revizyon taslağı hazırlanacak. Mevcut belge siz onaylayana kadar geçerli kalacak.'
+        : 'Mevcut belge arşivlenip ekleriyle yenilenecek. Bekleyen SMS kodu geçersiz olacak.'),
+    confirmLabel: update.stage ? 'Revizyon taslağı hazırla' : 'Yeni sözleşmeyi uygula',
+    variant: 'cta',
+  });
+  if (!ok) return;
+  updating.value = s.id;
+  try {
+    const {data} = await http.post('/api/belgeler/', {action:'applyLatest', contract:s.id, update, overwrite:update.custom});
+    toast.success(data.staged ? 'Revizyon taslağı incelemeye hazır.' : 'Sözleşme ve ekleri güncellendi.');
+  } catch (e) { toast.error(humanError(e)); }
+  finally { await loadSozlesmeler(); updating.value = null; }
+}
+
 async function loadSozlesmeler() {
   loading.value = true;
   try {
@@ -325,6 +351,12 @@ async function loadSozlesmeler() {
     const rows = Array.isArray(data) ? data : (data?.results ?? []);
     sozlesmeler.value = rows.filter(s => !s.silinme_tarihi);
     silinenSozlesmeler.value = rows.filter(s => s.silinme_tarihi);
+    updates.value = {};
+    if (sozlesmeler.value.length) {
+      try {
+        updates.value = (await http.get('/api/belgeler/', {params: {...params, updates: 1}})).data || {};
+      } catch { toast.error('Sözleşme sürümleri kontrol edilemedi.'); }
+    }
   } catch (e) {
     toast.error(e?.response?.data?.detail || 'Sözleşmeler yüklenemedi.');
   } finally { loading.value = false; }
@@ -459,6 +491,7 @@ async function saveKarar() {
 
   if (kararForm.onayla && tip === 'YENI') {
     const f = kararSozlesme;
+    if (missingDevicePlan(f)) return toast.error(missingDevicePlan(f));
     if (!f.baslangic_tarihi) { toast.error('Başlangıç tarihi girin.'); return; }
     Object.assign(detail, {
       ...contractDetails(f),
@@ -474,7 +507,7 @@ async function saveKarar() {
       kdv_orani: Number(f.kdv_orani || 0),
       tevkifat_orani: f.tevkifat_orani || '',
       iptal_ceza_orani: String(f.iptal_ceza_orani || '0.00'),
-      cihaz_planlari: f.cihaz_planlari || [],
+      cihaz_planlari: contractPlans(f),
     });
   } else if (kararForm.onayla && tip === 'UZATMA') {
     detail.ek_ay = Number(kararForm.ek_ay || 0);
@@ -489,7 +522,7 @@ async function saveKarar() {
     kararTarget.value = null;
     await Promise.all([loadTalepler(), loadSozlesmeler(), loadFaturalar()]);
   } catch (e) {
-    toast.error(e?.response?.data?.ilk_fatura_odeme_tarihi?.[0] || e?.response?.data?.detail || 'İşlem başarısız.');
+    toast.error(e?.response?.data?.cihazlar?.toString() || e?.response?.data?.ilk_fatura_odeme_tarihi?.[0] || e?.response?.data?.detail || 'İşlem başarısız.');
   } finally { kararSaving.value = false; }
 }
 
@@ -580,6 +613,8 @@ function openEdit(s) {
 }
 
 async function saveSozlesme() {
+  const approved = isSmsContract(form.sozlesme_surumu) && form.eczaci_onay_tarihi;
+  if (!approved && missingDevicePlan(form)) return toast.error(missingDevicePlan(form));
   if (!form.eczane) { toast.error('Eczane seçin.'); return; }
   if (!form.baslangic_tarihi) { toast.error('Başlangıç tarihi girin.'); return; }
   saving.value = true;
@@ -593,15 +628,15 @@ async function saveSozlesme() {
       baslangic_tarihi: form.baslangic_tarihi,
       oteleme_ay: form.oteleme_ay,
       aylik_kullanim_bedeli: form.aylik_kullanim_bedeli,
-      cihaz_durumu: form.sozlesme_surumu === 'LEGACY' ? form.cihaz_durumu : (form.cihaz_planlari?.some((p) => p.tip === 'SATILIK') ? 'SATILIK' : 'TAHSIS'),
-      cihaz_kira_bedeli: form.sozlesme_surumu === 'LEGACY' ? (form.cihaz_kira_bedeli || '0.00') : '0.00',
+      cihaz_durumu: form.sozlesme_surumu?.startsWith('LEGACY') ? form.cihaz_durumu : (form.cihaz_planlari?.some((p) => p.tip === 'SATILIK') ? 'SATILIK' : 'TAHSIS'),
+      cihaz_kira_bedeli: form.sozlesme_surumu?.startsWith('LEGACY') ? (form.cihaz_kira_bedeli || '0.00') : '0.00',
       notlar: form.notlar,
       kdv_orani: Number(form.kdv_orani || 0),
       tevkifat_orani: form.tevkifat_orani || '',
       iptal_ceza_orani: String(form.iptal_ceza_orani || '0.00'),
       imza_tipi: form.imza_tipi || 'DIJITAL',
       gercek_imza_tarihi: isSmsContract(form.sozlesme_surumu) ? form.baslangic_tarihi : (form.gercek_imza_tarihi || null),
-      cihaz_planlari: form.cihaz_planlari || [],
+      cihaz_planlari: contractPlans(form),
     };
 
     let saved;
@@ -610,7 +645,7 @@ async function saveSozlesme() {
         isSmsContract(form.sozlesme_surumu) && form.eczaci_onay_tarihi ? { notlar: form.notlar, ilk_fatura_odeme_tarihi: payload.ilk_fatura_odeme_tarihi } : payload);
     } else {
       // Atomik: sözleşme + cihaz planları tek istekte (ya hep ya hiç).
-      saved = await createSozlesme({ ...payload, cihaz_planlari: form.cihaz_planlari || [] });
+      saved = await createSozlesme(payload);
     }
 
     const targetId = editingId.value ?? saved?.data?.id;
@@ -627,19 +662,11 @@ async function saveSozlesme() {
         islakImzaYukleniyor.value = false;
       }
     }
-    if (targetId && ek2IslakImzaDosya.value) {
-      islakImzaYukleniyor.value = true;
-      try {
-        const { data } = await uploadIslakImza(targetId, ek2IslakImzaDosya.value, 'EK2');
-        form.ek2_islak_imza_url = data.object_key;
-      } catch (e) { toast.error(e?.response?.data?.detail || 'Ek-2 yüklenemedi.'); }
-      finally { ek2IslakImzaDosya.value = null; islakImzaYukleniyor.value = false; }
-    }
     toast.success(editingId.value ? 'Sözleşme güncellendi.' : 'Sözleşme oluşturuldu.');
     closeForm();
     loadFaturalar();
   } catch (e) {
-    toast.error(e?.response?.data?.ilk_fatura_odeme_tarihi?.[0] || e?.response?.data?.detail || 'Kaydedilemedi.');
+    toast.error(e?.response?.data?.cihazlar?.toString() || e?.response?.data?.ilk_fatura_odeme_tarihi?.[0] || e?.response?.data?.detail || 'Kaydedilemedi.');
   } finally { saving.value = false; }
 }
 
@@ -1093,7 +1120,13 @@ function fmtDate(iso) {
           </thead>
           <tbody>
             <tr v-for="s in gorunenSozlesmeler" :key="s.id">
-              <td><strong>{{ s.eczane_ad }}</strong></td>
+              <td><strong>{{ s.eczane_ad }}</strong>
+                <button v-if="!s.silinme_tarihi && ((s.durum === 'AKTIF' && !s.suresi_doldu) || s.teslim_surumu || s.ek2_islak_imza_url)"
+                  class="delivery-action" @click="teslimHedefi = s">
+                  <i class="fa-solid fa-clipboard-check"></i>
+                  {{ s.ek2_islak_imza_url ? 'İmzalı tutanak' : s.teslim_surumu ? 'Teslim formu · v' + s.teslim_surumu : 'Teslim formu oluştur' }}
+                </button>
+              </td>
               <td><span class="eisa-pill" :class="turPill(s.tur)">{{ s.tur_display }}</span></td>
               <td>{{ s.tur === 'DEMO' ? `${s.toplam_gun} gün` : `${s.tip_display}${s.oteleme_ay ? ` (öteleme +${s.oteleme_ay} ay)` : ''}` }}</td>
               <td><span class="eisa-pill" :class="kalanPill(s)">{{ kalanLabel(s) }}</span></td>
@@ -1114,7 +1147,8 @@ function fmtDate(iso) {
               </td>
               <td v-else><span class="eisa-pill" :class="durumPill(s)">{{ durumLabel(s) }}</span></td>
               <td class="cell-muted" style="font-size:.75rem;">
-                <span v-if="s.imza_tipi === 'ISLAK'" class="eisa-pill eisa-pill-info" title="Islak imzalı sözleşme; eczacıdan dijital onay istenmez"><i class="fa-solid fa-signature" aria-hidden="true"></i> Islak imzalı</span>
+                <span v-if="s.sozlesme_surumu === 'LEGACY-ISLAK' && !s.islak_imza_url && !s.eczaci_onay_tarihi" class="eisa-pill">İmza bekliyor</span>
+                <span v-else-if="s.imza_tipi === 'ISLAK'" class="eisa-pill eisa-pill-info" title="Islak imzalı sözleşme; eczacıdan dijital onay istenmez"><i class="fa-solid fa-signature" aria-hidden="true"></i> Islak imzalı</span>
                 <span v-else-if="s.eczaci_onay_tarihi" class="eisa-pill eisa-pill-success" title="Eczacı dijital olarak onayladı"><i class="fa-solid fa-check" aria-hidden="true"></i> Onaylandı</span>
                 <span v-else class="eisa-pill eisa-pill-warning" title="Eczacının dijital onayı bekleniyor"><i class="fa-regular fa-clock" aria-hidden="true"></i> Onay bekliyor</span>
               </td>
@@ -1123,6 +1157,8 @@ function fmtDate(iso) {
                 <button class="eisa-icon-btn ay-icon-action" title="Sözleşmeyi geri al" aria-label="Sözleşmeyi geri al" :disabled="arsivIslemi" @click="changeArchive(s)"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i></button>
               </div></td>
               <td v-else class="cell-actions"><div class="ay-row-actions">
+                <router-link v-if="updates[s.id]?.review" class="eisa-btn eisa-btn-ghost" :to="{path:'/admin/belgeler',query:{sozlesme:s.id}}">Revizyonu incele</router-link>
+                <button v-else-if="updates[s.id]?.revision" class="eisa-btn eisa-btn-ghost" :disabled="!!updating" @click="applyLatest(s)">Yeni sözleşmeyi uygula</button>
                 <button v-if="s.tur === 'STANDART' && s.durum === 'AKTIF'" class="eisa-icon-btn ay-icon-action ay-icon-action--info" title="Manuel fatura ekle" aria-label="Manuel fatura ekle" @click="openManuelFatura(s.id)"><i class="fa-solid fa-file-invoice-dollar" aria-hidden="true"></i></button>
                 <button class="eisa-icon-btn ay-icon-action" title="Düzenle" aria-label="Düzenle" :disabled="s.durum === 'IPTAL'" @click="openEdit(s)"><i class="fa-solid fa-pen"></i></button>
                 <button class="eisa-icon-btn ay-icon-action" title="Sözleşmeyi Görüntüle" aria-label="Sözleşmeyi Görüntüle" @click="openMatbuAdmin(s)"><i class="fa-solid fa-file-contract" aria-hidden="true"></i></button>
@@ -1681,26 +1717,23 @@ function fmtDate(iso) {
               <div class="sf-section-header"><i class="fa-solid fa-signature"></i> İmza Tipi</div>
               <div class="eisa-form-grid sf-section-body">
                 <div v-if="editingId" class="eisa-form-row eisa-form-row-full">
-                  <span class="eisa-field-label">Sözleşme ve Teslim Belgeleri</span>
+                  <span class="eisa-field-label">Sözleşme Belgesi</span>
                   <div style="display:flex;flex-wrap:wrap;gap:.5rem;">
                     <button type="button" class="eisa-btn eisa-btn-ghost eisa-btn--sm" @click="downloadContract('EK1')">
-                      <i class="fa-solid fa-file-word"></i> Ana Sözleşme ve Ek-1'i İndir
-                    </button>
-                    <button type="button" class="eisa-btn eisa-btn-ghost eisa-btn--sm" @click="downloadContract('EK2')">
-                      <i class="fa-solid fa-file-pdf"></i> Ek-2 Teslim Tutanağı PDF
+                      <i class="fa-solid fa-file-pdf"></i> Ana Sözleşme ve Ek-1 PDF
                     </button>
                   </div>
-                  <span class="cell-muted" style="font-size:.78rem;">Eksik seri no, teslim personeli ve teslim saati belgede açıkça işaretlenir; 4, 5 ve 7. bölümler elle doldurulur.</span>
+                  <span class="cell-muted">Teslim tutanağı ve imzalı dosyası Sözleşmeler listesinden yönetilir.</span>
                 </div>
                 <label class="eisa-form-row">
                   <span class="eisa-field-label">İmza Tipi</span>
                   <select v-model="form.imza_tipi" class="eisa-field" :disabled="isSmsContract(form.sozlesme_surumu)">
-                    <option value="DIJITAL" :disabled="form.sozlesme_surumu === '2026-EK1'">SMS ile elektronik onay</option>
+                    <option value="DIJITAL" :disabled="['2026-EK1','LEGACY-ISLAK'].includes(form.sozlesme_surumu)">SMS ile elektronik onay</option>
                     <option value="ISLAK">Islak İmza (taranıp yüklenir)</option>
                   </select>
                 </label>
                 <label v-if="!isSmsContract(form.sozlesme_surumu)" class="eisa-form-row"><span class="eisa-field-label">Gerçek imza tarihi</span><input v-model="form.gercek_imza_tarihi" type="date" class="eisa-field" /></label>
-                <p v-else class="eisa-form-note">Ana sözleşme ve Ek-1 eczacının SMS koduyla onaylanır. Ek-2, Aktivasyon Tarihi’nde ıslak imzalanır.</p>
+                <p v-else class="eisa-form-note">Ana sözleşme ve Ek-1 eczacının SMS koduyla onaylanır. Ek-2 ayrı hazırlanır ve ıslak imzalanır.</p>
                 <label v-if="form.imza_tipi === 'ISLAK'" class="eisa-form-row eisa-form-row-full">
                   <span class="eisa-field-label">
                     Taranmış Belge
@@ -1725,19 +1758,6 @@ function fmtDate(iso) {
                     <span v-else-if="!islakImzaDosya" class="cell-muted" style="font-size:.78rem;">
                       Sözleşme kaydedildikten sonra belge RustFS'e yüklenir.
                     </span>
-                  </div>
-                </label>
-                <label class="eisa-form-row eisa-form-row-full">
-                  <span class="eisa-field-label">İmzalı Ek-2 Teslim Tutanağı</span>
-                  <div style="display:flex;flex-direction:column;gap:.4rem;">
-                    <label class="eisa-btn eisa-btn-ghost eisa-btn--sm" style="cursor:pointer;width:fit-content;">
-                      <i class="fa-solid fa-upload"></i>
-                      {{ ek2IslakImzaDosya ? ek2IslakImzaDosya.name : 'Ek-2 Dosyası Seç' }}
-                      <input type="file" accept=".pdf,.jpg,.jpeg,.png,.tiff" style="display:none;"
-                             @change="ek2IslakImzaDosya = $event.target.files[0]" />
-                    </label>
-                    <a v-if="form.ek2_islak_imza_url" :href="getIslakImzaUrl(editingId, 'EK2')"
-                       target="_blank" class="cell-muted">Yüklenen Ek-2'yi görüntüle</a>
                   </div>
                 </label>
                 <p v-if="form.imza_tipi === 'ISLAK'" class="eisa-reset-info eisa-form-row-full">
@@ -1791,6 +1811,8 @@ function fmtDate(iso) {
       </div>
     </Teleport>
 
+    <TeslimFormu v-if="teslimHedefi" :contract="teslimHedefi" @close="teslimHedefi = null" @saved="loadSozlesmeler" />
+
     <!-- ── Admin matbu sözleşme görüntüle ──────────────────────── -->
     <Teleport to="body">
       <div v-if="matbuAdminOpen" class="eisa-modal-backdrop">
@@ -1806,6 +1828,7 @@ function fmtDate(iso) {
             <SozlesmeMatbu v-if="matbuAdminSozlesme" :sozlesme="matbuAdminSozlesme" />
           </div>
           <div class="eisa-modal-footer">
+            <router-link v-if="matbuAdminSozlesme && !matbuAdminSozlesme.eczaci_onay_tarihi && isSmsContract(matbuAdminSozlesme.sozlesme_surumu)" class="eisa-btn eisa-btn-ghost" :to="{path:'/admin/belgeler',query:{sozlesme:matbuAdminSozlesme.id}}">Metni düzenle</router-link>
             <button class="eisa-btn eisa-btn-ghost" @click="closeMatbuAdmin">Kapat</button>
           </div>
         </div>
@@ -1999,6 +2022,8 @@ function fmtDate(iso) {
 .ay-reversal-reason { max-width:240px; overflow-wrap:anywhere; }
 .ay-billing-page .eisa-table td { vertical-align:middle; }
 .eisa-table td.cell-actions { display:table-cell; text-align:right; }
+.delivery-action { display:flex; align-items:center; gap:.35rem; font-size:.78rem; padding:.35rem 0; color:#076b67; font-weight:600; white-space:nowrap; background:none; border:none; cursor:pointer; }
+.delivery-action:hover { text-decoration:underline; }
 .ay-row-actions { display:flex; align-items:center; justify-content:flex-end; gap:.4rem; min-height:38px; white-space:nowrap; }
 .ay-actions-heading { text-align:right !important; }
 .ay-icon-action { width:36px; height:36px; border-radius:10px; box-shadow:0 1px 2px rgba(17,24,39,.03); }

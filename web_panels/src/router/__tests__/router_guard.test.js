@@ -79,11 +79,15 @@ describe('AdminLayout Web Sitesi menüsü', () => {
   it('editor yalnızca (sabit açık) Web Sitesi grubunu görür', () => {
     expect(layoutSrc).toMatch(/if \(isEditor\.value\) \{\s*return \[\{ key: 'web-sitesi',[^\]]*sabit: true, items: websiteNavItems \}\];/);
   });
-  it('superadmin menüsü mantıksal gruplara ayrılmış ve Web Sitesi altında yardım var', () => {
+  it('superadmin menüsü mantıksal gruplara ayrılmış; Yardım Merkezi her rolün menüsünde tek öğe', () => {
     for (const baslik of ['Eczane & Kiosk', 'Kiosk İçeriği', 'Kiosk Sponsorluk & Yayın', 'Eczane Paneli Sponsorluk', 'Destek & İletişim', 'Yönetim']) {
       expect(layoutSrc).toContain(`title: '${baslik}'`);
     }
-    expect(layoutSrc).toContain("'/admin/web-sitesi/yardim'");
+    for (const yol of ['/admin/yardim', '/admin/web-sitesi/yardim', '/pharmacist/yardim']) {
+      expect(layoutSrc).toContain(`{ to: '${yol}',`);
+    }
+    // Superadmin tüm konuları '/admin/yardim' altında bulur; Web Sitesi grubundaki yardım öğesi yalnız editörde görünür.
+    expect(layoutSrc).toContain("websiteNavItems.filter((i) => i.to !== '/admin/web-sitesi/yardim')");
     // "Sitede ara" panelde değil web sitesinde arar → Web Sitesi grubunun ilk öğesi
     expect(layoutSrc).toMatch(/const websiteNavItems = \[\s*(\/\/[^\n]*\s*)?\{ eylem: 'ara'/);
     expect(layoutSrc).not.toContain('class="nav-arama"');

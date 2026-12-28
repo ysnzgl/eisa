@@ -39,7 +39,7 @@ function toggleOption(opt) {
   if (!next.includes(value)) next.push(value);
   emit('update:modelValue', next.map((id) => Number(id)));
   query.value = '';
-  open.value = true;
+  open.value = props.options.some(option => !option.disabled && !next.includes(String(option.id)));
 }
 
 function removeSelected(id) {
@@ -85,6 +85,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleClickOutsi
           :placeholder="placeholder"
           autocomplete="off"
           @focus="open = true"
+          @keydown.esc.stop="open = false"
         />
       </div>
     </div>
@@ -96,6 +97,8 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleClickOutsi
           :key="opt.id"
           type="button"
           class="eisa-multi-lookup__item"
+          :disabled="opt.disabled"
+          :title="opt.disabled ? opt.sub : undefined"
           @click="toggleOption(opt)"
         >
           <span class="eisa-multi-lookup__item-label">{{ opt.label }}</span>
@@ -213,7 +216,16 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleClickOutsi
   color: #374151;
 }
 
-.eisa-multi-lookup__item:hover {
+.eisa-multi-lookup__item:disabled {
+  cursor: not-allowed;
+  color: #6b7280;
+  background: #f3f4f6;
+}
+.eisa-multi-lookup__item:disabled .eisa-multi-lookup__item-sub {
+  color: #854d0e;
+  white-space: normal;
+}
+.eisa-multi-lookup__item:not(:disabled):hover {
   background: #ECFDF5;
 }
 

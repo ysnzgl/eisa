@@ -70,6 +70,7 @@ export function mapKioskFromApi(k) {
     pharmacyId: k.eczane,
     pharmacyName: k.eczane_adi ?? '',
     mac: k.mac_adresi,
+    physicalDevice: k.fiziksel_cihaz ?? null,
     ad:k.ad,
     appKey: k.uygulama_anahtari,
     isActive: k.aktif !== false,
@@ -145,6 +146,7 @@ export async function createKiosk(data) {
   const { data: created } = await http.post('/api/pharmacies/kiosks/', {
     eczane: data.pharmacyId,
     mac_adresi: data.mac,
+    fiziksel_cihaz_id: data.physicalDeviceId,
     ad: data.ad,
     aktif: true,
   });
@@ -252,6 +254,8 @@ export function mapProvisioningRequestFromApi(r) {
   return {
     id: r.id,
     mac: r.mac_adresi,
+    physicalDevice: r.fiziksel_cihaz ?? null,
+    reportedSerial: r.bildirilen_seri || "",
     hostname: r.hostname ?? '',
     deviceMetadata: r.device_metadata ?? {},
     status: r.status,

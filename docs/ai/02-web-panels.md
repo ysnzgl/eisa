@@ -1,5 +1,30 @@
 # Web Panels — Vue 3 + Vite + Pinia + Tailwind CSS
 
+## Kiosk ve envanter eşleştirmesi
+
+`DeviceManagement.vue` ve `PendingDevices.vue` kayıtlı cihazı `PhysicalDeviceSelect.vue` üzerinden seçer. Eczane değiştiğinde seçim sıfırlanır. `physicalDevice` alanı kiosk ve provizyon kayıtlarındaki ortak cihaz özetidir. `reportedSerial` yalnızca donanımın bildirdiği seri numarasıdır.
+
+## Panel içi yardım (2026-12-28)
+
+Her ekranda yardım vardır ve içerik tek kaynaktan gelir: `src/data/yardim/`. Standart, şema ve yazım kuralları: [09-yardim-sistemi.md](09-yardim-sistemi.md).
+
+- **Eşleme:** `router/index.js` içindeki her ekran rotası `meta: { yardim: ['konu-anahtari', ...] }` bildirir. Ekran dosyalarına yardım kodu eklenmez.
+- **Ekran yardımı:** `components/yardim/YardimCekmecesi.vue` `AdminLayout` içinde tek kez bulunur. Sol menü altındaki **Yardım** düğmesi (≤1024px'te üst çubuktaki soru işareti) bulunulan rotanın konularını sağ çekmecede açar; çekmecede arama vardır ve seçilen konu aynı çekmecede açılır. Rolün göremediği veya konusu olmayan rotada "Yardım nasıl kullanılır?" gösterilir.
+- **Yardım Merkezi:** `views/YardimMerkezi.vue` — `/admin/yardim`, `/admin/web-sitesi/yardim` (editör), `/pharmacist/yardim`. Gruplu konu listesi, arama (Türkçe karakter/büyük-küçük harf duyarsız), yenilikler; seçili konu adresteki `#anahtar` ile tutulur. Eski `views/admin/web-sitesi/Yardim.vue` kaldırıldı; Web Sitesi konuları `data/yardim/webSitesi.js` içindedir. Superadmin menüsünde tek "Yardım Merkezi" öğesi vardır; Web Sitesi grubundaki öğe yalnız editörde görünür.
+- **Konu:** `ozet` + `nasil` (soru → adımlar) + `maddeler` + `ipuclari`; `roller` ile rol bazında filtrelenir. Kısıtlı paneldeki eczacı çekmeceyi kullanır, Yardım Merkezi bağlantısı gösterilmez.
+- **Yenilikler:** `data/yardim/yenilikler.js`. Görülmemiş kayıt varken Yardım düğmesinde kırmızı nokta çıkar; çekmece açılıp kapatılınca veya Yardım Merkezi açılınca görüldü sayılır (`localStorage: eisa-yardim-son-gorulen`, `composables/useYardimYenilikleri.js`).
+- **Zorunluluk:** yeni rota `meta.yardim` olmadan eklenirse `data/yardim/__tests__/yardim.test.js` kırılır. Kullanıcının gördüğü her değişiklikte ilgili konu güncellenir.
+
+## Teslim formu (2026-12-28)
+
+`AbonelikYonetimi.vue` eczane satırından `TeslimFormu.vue` açar. Teslim personelinin telefonu tam 10 rakamla sınırlıdır. Teslim tarihi alınır. Saat ve yer alanları kaldırıldı. İmzadan önceki kayıtlar sürümlenir. İmzalı tarama yüklendikten sonra form salt okunur.
+
+## Sözleşme ve Belgeler (2026-12-28)
+
+Süper yönetici rotası `/admin/belgeler` üzerinden `BelgeMerkezi.vue` açılır. `BelgeEditor.vue` Tiptap ile bölüm bazında düzenleme sağlar. İlk manuel kayıttan sonra 20 saniye hareketsizlikte yeni taslak sürümü kaydedilir. Kesin sayfa sonlarını PDF önizlemesinde kontrol edin.
+
+Yönetici ve eczacı için ortak `SozlesmeMatbu.vue` içinde Ek-2 sekmesi her zaman görünür. Saklanmış tutanak yoksa açıklama gösterilir. Yazdırma sunucunun ürettiği PDF üzerinden yapılır. [Yayın ve revizyon adımları](../belge-merkezi.md).
+
 ## Vade ve sözleşme arşivi (2026-12-13)
 
 Yeni eczane ve yeni sözleşme formlarındaki varsayılan vade aktivasyon + öteleme + 10 gündür. Elle seçilen tarih korunur. Geçmiş başlangıçlarda kullanım faturalarının adedi ve toplamı gösterilir. Abonelik Yönetimi'nde Silinenler filtresi belge görüntüleme ve geri almayı açar.
@@ -14,7 +39,7 @@ Yönetici **Abonelik ve Ödeme → Faturalar → PDF ekle** üzerinden dosyayı 
 
 ## Sözleşme v2 arayüzü (2026-12-13)
 
-`SozlesmeForm` yeni sürümde eczane/eczacı, SMS cep telefonu, banka/depozito, teslim personeli/saati ve taksit takvimi alanlarını içerir. Ek-1 sabit matrisine göre 24 ay + en fazla 6 ay öteleme, peşin/2/4 ay/tahsis kullanılır. Yönetici yeni kayıt, talep onayı ve eczane oluşturma aynı alanları iletir. `SozlesmeMatbu` eczacıya Bölüm J kutusu + SMS kodu, Ek-2 sekmesi ve PDF indirme sunar. Onaylı form salt okunur; imzalı Ek-2 ayrı yüklenir. [Akış](../abonelik-sozlesme-v2-2026-12-13.md).
+`SozlesmeForm` yeni sürümde eczane/eczacı, SMS cep telefonu, banka/depozito ve taksit takvimi alanlarını içerir. Ek-1 sabit matrisine göre 24 ay + en fazla 6 ay öteleme, peşin/2/4 ay/tahsis kullanılır. Yönetici yeni kayıt, talep onayı ve eczane oluşturma aynı alanları iletir. `SozlesmeMatbu` eczacıya Bölüm J kutusu + SMS kodu, Ek-2 sekmesi ve PDF indirme sunar. Onaylı form salt okunur; imzalı Ek-2 ayrı yüklenir. [Akış](../abonelik-sozlesme-v2-2026-12-13.md).
 
 ## Eczane Paneli Sponsorlukları (2026-12-13)
 
@@ -50,7 +75,7 @@ Kiosk sponsorluğundan ayrıdır; menüde **Eczane Paneli Sponsorluk** grubu (Ec
 ## When To Read This File
 
 - Frontend UI değişiklikleri için
-- Yeni admin paneli sayfası eklerken
+- Yeni admin paneli sayfası eklerken (yardım konusu zorunlu: 09-yardim-sistemi.md)
 - QR tarama akışı problemlerinde
 - Dashboard/analytics değişikliklerinde
 - Auth/RBAC sorunlarında
@@ -87,7 +112,8 @@ Kiosk sponsorluğundan ayrıdır; menüde **Eczane Paneli Sponsorluk** grubu (Ec
 
 - Ortak tema kısa adları (`--border`, `--faint`, `--accent` vb.) `styles.css` içinde `:root` üzerinde de tanımlıdır; `Teleport to="body"` modalları `.eisa-page` dışına çıktığında kenarlık/renklerini korur. `.eisa-input-group` dış çerçeveyi taşır; iç input kenarlıksızdır, odak göstergesi `:focus-within` ile gruba uygulanır.
 
-- `web_panels/src/router/index.js` — Route tanımları, RBAC guard
+- `web_panels/src/router/index.js` — Route tanımları, RBAC guard, rota başına `meta.yardim`
+- `web_panels/src/data/yardim/` — Panel içi yardım içeriği ve kaydı (`index.js`); `components/yardim/`, `views/YardimMerkezi.vue`
 - `web_panels/src/stores/auth.js` — Auth state management
 - `web_panels/src/services/api.js` — Backend API client
 - `web_panels/src/services/dooh.js` — DOOH sponsorluk/creative/playlist API client (sponsorship-kiosks: preview/copy/simulate, assign-kiosks, kiosk-health)
@@ -162,6 +188,7 @@ Kiosk sponsorluğundan ayrıdır; menüde **Eczane Paneli Sponsorluk** grubu (Ec
 - `/admin/destek` → `DestekYonetimi.vue` *(2026-08-15)* (Görüş ve Destek Yönetimi)
 - `/admin/is-takip` → `GorevYonetimi.vue` *(2026-09-13)* (Admin-only iş takibi; başlık/içerik/durum/atanan admin)
 - `/admin/abonelik` → `AbonelikYonetimi.vue` *(2026-10-01)* (Sözleşme/cihaz planı/fatura yönetimi; AdminLayout nav "Abonelik ve Ödeme")
+- `/admin/yardim` → `views/YardimMerkezi.vue` *(2026-12-28)* (Yardım Merkezi; aynı bileşen `/admin/web-sitesi/yardim` ve `/pharmacist/yardim` rotalarında)
 
 **Pharmacist routes (`/pharmacist/*`):**
 - `/pharmacist` → `Dashboard.vue`
@@ -332,7 +359,7 @@ window.EISA_API_BASE_URL = 'http://localhost:8000';
 - Axios interceptor response'daki `X-Correlation-ID` başlığını `window.__EISA_LAST_CORRELATION_ID__` üzerinde tutar.
 - Kritik hatalar `POST /api/analytics/client-events/` ile backend'e gönderilir (allow-list: level/event/message/stack/component/route/correlation_id/occurred_at).
 - Kullanıcı verisi, form içeriği, query string DEĞERLERİ gönderilmez. Sonsuz döngü koruması: kendi bildirim hatası tekrar loglanmaz.
-- Detay: [docs/operations/logging.md](../operations/logging.md).
+- Detay: [Backend loglama ayarları](01-backend.md#önemli-config--env-değerleri).
 
 ---
 

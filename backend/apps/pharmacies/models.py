@@ -262,6 +262,7 @@ class FizikselCihaz(BaseModel):
     """Yazılım provizyonundan önce seri numarasıyla kaydedilen fiziksel donanım."""
 
     seri_no = models.CharField(max_length=128, unique=True)
+    sozlesmede_kullanildi = models.BooleanField(default=False, editable=False)
     marka = models.CharField(max_length=100, blank=True, default="")
     model = models.CharField(max_length=150)
     ekran_boyutu = models.CharField(max_length=40, blank=True, default="")

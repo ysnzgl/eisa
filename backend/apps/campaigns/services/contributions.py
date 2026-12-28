@@ -10,6 +10,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.abonelik.models import Fatura, FaturaKalemi, Sozlesme
+from apps.abonelik.services import add_months
 from apps.announcements.models import Announcement
 from apps.pharmacies.models import Kiosk, KioskEczaneAtama
 
@@ -123,8 +124,12 @@ def hesapla_ve_kaydet(tahsilat: SponsorTahsilat) -> list[KatkiHakedis]:
             ):
                 continue
             for s in contracts[eczane_id]:
-                if s.kullanim_bedeli_baslangic <= gun < s.bitis_tarihi:
-                    if not any(_fatura_gunu_kapsar(f, gun) for f in invoices[s.pk]):
+                # Kampanya öncesinde kesilmiş katılım ayı faturaları hakedişini korur.
+                original_start = add_months(s.baslangic_tarihi, int(s.oteleme_ay))
+                original_start = min(original_start, s.kullanim_bedeli_baslangic)
+                covered = any(_fatura_gunu_kapsar(f, gun) for f in invoices[s.pk])
+                if original_start <= gun < s.bitis_tarihi and (covered or gun >= s.kullanim_bedeli_baslangic):
+                    if not covered:
                         raise ValueError(f"Eczane #{eczane_id}: {gun:%d.%m.%Y} hizmet gününü kapsayan abonelik faturası eksik.")
                     gunler[eczane_id] += 1
                     counted.add(kiosk_id)

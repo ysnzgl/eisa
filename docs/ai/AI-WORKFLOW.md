@@ -57,6 +57,16 @@
 5. 99-ai-changelog.md güncelle
 ```
 
+### Adım 5: Panel Yardımını Güncelleme (web_panels ekranı etkilendiyse)
+```
+1. 09-yardim-sistemi.md oku → şema ve yazım kuralları
+2. web_panels/src/data/yardim/ → ekranın konusunu yaz veya güncelle
+   (etiketleri ve adımları ekranın kaynağından doğrula)
+3. Yeni rota → router/index.js içinde meta.yardim ekle
+4. Kullanıcının fark edeceği değişiklik → yenilikler.js'e kayıt ekle
+5. npm --prefix web_panels test -- --run src/data/yardim src/components/yardim src/router
+```
+
 ---
 
 ## Bug Düzeltirken
@@ -82,7 +92,8 @@
 ```
 1. If docs wrong → fix docs (AI-RULES.md Rule 1: Code is Always Truth)
 2. If code fixed → update docs (AI-RULES.md Rule 3)
-3. Update changelog (AI-RULES.md Rule 4)
+3. Düzeltme panelde kullanıcının gördüğü bir davranışı değiştirdiyse → yardım konusunu güncelle (AI-RULES.md Rule 11)
+4. Update changelog (AI-RULES.md Rule 4)
 ```
 
 ---
@@ -147,6 +158,7 @@
 □ Test coverage yeterli mi?
 □ Changelog güncellendi mi?
 □ Dokümanlar güncel mi?
+□ Panel ekranı değiştiyse yardım konusu (data/yardim) ve gerekiyorsa yenilik kaydı güncel mi? (09-yardim-sistemi.md)
 ```
 
 ---
@@ -185,7 +197,8 @@ Key prohibitions:
 1. İlgili modül dokümanını güncelle
 2. Contract değiştiyse → 06-db-and-api-contracts.md
 3. Flow değiştiyse → 05-cross-project-flows.md
-4. 99-ai-changelog.md güncelle
+4. Panel ekranı değiştiyse → web_panels/src/data/yardim (09-yardim-sistemi.md)
+5. 99-ai-changelog.md güncelle
 ```
 
 ### Belirsiz Alan Tespit Edildiğinde

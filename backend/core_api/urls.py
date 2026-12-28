@@ -81,6 +81,7 @@ urlpatterns = [
     path("api/destek/", include("apps.destek.urls")),
     path("api/is-takip/", include("apps.gorevler.urls")),
     path("api/announcements/", include("apps.announcements.urls")),
+    path("api/belgeler/", include("apps.belgeler.urls")),
     path("api/abonelik/", include("apps.abonelik.urls")),
     path("api/sirket/", include("apps.sirket.urls")),
     # eisa.com.tr CMS (public / preview / admin) — docs/web-sitesi/CONTRACT.md

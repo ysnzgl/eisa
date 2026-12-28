@@ -95,6 +95,8 @@ def _device_period(contract, month, plan_id):
 @transaction.atomic
 def create_manual_invoice(*, user, sozlesme, donem, kesim_tarihi, vade_tarihi, aciklama,
                           abonelik=None, cihaz=None, cihaz_plani=None, kaynak_fatura=None):
+    if kesim_tarihi.day != 15 or vade_tarihi != kesim_tarihi.replace(day=25):
+        raise ValueError("Fatura kesimi ayın 15'i, son ödeme tarihi aynı ayın 25'i olmalıdır.")
     # Otomatik kesimle aynı sözleşme kilidini kullan.
     contract = Sozlesme.objects.select_for_update().filter(
         pk=sozlesme, tur=Sozlesme.Tur.STANDART, durum=Sozlesme.Durum.AKTIF,

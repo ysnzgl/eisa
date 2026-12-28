@@ -5,6 +5,7 @@ DTO'lari ve kiosk-edge DTO'lari (``KioskCreativeSyncSerializer``,
 ``KioskPlaylistSerializer``, ``ProofOfPlay*Serializer``).
 """
 from django.conf import settings
+from decimal import Decimal
 import uuid
 from django.db import transaction
 from django.db.models import Q
@@ -220,7 +221,7 @@ class SponsorlukTarifesiSerializer(serializers.ModelSerializer):
     class Meta:
         model = SponsorlukTarifesi
         fields = ("id", "kod", "ad", "tur", "tur_display", "min_cihaz", "max_cihaz",
-                  "brut_bedel", "kdv_orani", "gecerlilik_baslangic",
+                  "brut_bedel", "ucretlendirme", "kdv_orani", "gecerlilik_baslangic",
                   "gecerlilik_bitis", "aktif", "aciklama")
         extra_kwargs = {"kod": {"required": False}}
 
@@ -267,6 +268,7 @@ class CampaignSerializer(serializers.ModelSerializer):
     creatives = CreativeSerializer(many=True, read_only=True)
     effective_state = serializers.SerializerMethodField()
     assigned_kiosk_count = serializers.SerializerMethodField()
+    fiyat_ozeti = serializers.SerializerMethodField()
     hedef_eczaneler = serializers.PrimaryKeyRelatedField(many=True, required=False, queryset=Eczane.objects.all())
     hedef_iller = serializers.PrimaryKeyRelatedField(many=True, required=False, queryset=Il.objects.all())
     hedef_ilceler = serializers.PrimaryKeyRelatedField(many=True, required=False, queryset=Ilce.objects.all())
@@ -284,7 +286,7 @@ class CampaignSerializer(serializers.ModelSerializer):
         fields = [
             "id", "advertiser_name", "name", "start_date", "end_date",
             "status", "sponsorluk_tarifesi", "tarife_snapshot", "bolge",
-            "effective_state", "creatives", "assigned_kiosk_count",
+            "effective_state", "creatives", "assigned_kiosk_count", "fiyat_ozeti",
             "hedef_eczaneler", "hedef_iller", "hedef_ilceler", "hedef_bolgeler", "hedef_ilce_detaylari",
             "plan_baslangic", "plan_bitis", "plan_adet", "plan_gunleri",
             "otomatik_kiosk_sayisi", "otomatik_atama_sorunu_sayisi",
@@ -352,6 +354,21 @@ class CampaignSerializer(serializers.ModelSerializer):
             return obj._assigned_kiosk_count
         return obj.kiosk_sponsorships.count()
 
+    def get_fiyat_ozeti(self, obj):
+        # Birim fiyat kampanya oluşturulurken sabitlenir; cihaz adedi güncel atamalardan gelir.
+        snapshot = obj.tarife_snapshot or {}
+        if "brut_bedel" not in snapshot:
+            return None
+        adet = self.get_assigned_kiosk_count(obj)
+        ucretlendirme = snapshot.get("ucretlendirme", SponsorlukTarifesi.Ucretlendirme.SABIT)
+        bedel = Decimal(str(snapshot["brut_bedel"]))
+        toplam = bedel * adet if ucretlendirme == SponsorlukTarifesi.Ucretlendirme.CIHAZ_BASI else bedel
+        return {
+            "ucretlendirme": ucretlendirme, "cihaz_sayisi": adet,
+            "brut_bedel": format(bedel, ".2f"), "toplam_tutar": format(toplam, ".2f"),
+            "kdv_orani": snapshot.get("kdv_orani", 20),
+        }
+
     def validate(self, attrs):
         start = attrs.get("start_date", getattr(self.instance, "start_date", None))
         end = attrs.get("end_date", getattr(self.instance, "end_date", None))
@@ -389,6 +406,7 @@ def tarife_dogrula(attrs, instance):
             "id": tarife.id, "kod": tarife.kod, "ad": tarife.ad, "tur": tarife.tur,
             "min_cihaz": tarife.min_cihaz, "max_cihaz": tarife.max_cihaz,
             "brut_bedel": str(tarife.brut_bedel), "kdv_orani": tarife.kdv_orani,
+            "ucretlendirme": tarife.ucretlendirme,
             "gecerlilik_baslangic": str(tarife.gecerlilik_baslangic),
             "gecerlilik_bitis": str(tarife.gecerlilik_bitis) if tarife.gecerlilik_bitis else None,
         }

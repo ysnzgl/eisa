@@ -1,5 +1,64 @@
 # AI Changelog — Dokümantasyon ve Kod Değişiklikleri
 
+## 2026-12-28
+
+### Kiosk, provizyon ve sözleşme envanteri
+
+Kiosk kartlarına mevcut cihaz eşleştirmesi, iki provizyon ekranına ortak envanter seçimi ve cihaz tanımlarına sözleşme bağlantıları eklendi. Aktif sözleşme ile çelişen taşıma engellenir. Mevcut bire bir ilişki kullanılır, şema değişmedi.
+
+### [Kiosk] Bakım menüsüne cihaz bilgileri
+
+**Değişiklik:** Kiosk bekleme logosuna 10 saniye basılı tutunca açılan **Cihaz Bakımı** penceresinde "Uygulamayı yenile" butonunun altında canlı **Cihaz Bilgileri** kartı eklendi. Öncelik envanterde eşleşen fiziksel cihazdan alınır: seri numarası, marka, model, ekran boyutu ve garanti. Alt alan ayrıca cihaz adı, eczane, MAC, Device ID, işletim sistemi, disk toplam/kullanılan/boş alan ve doluluk yüzdesi, bellek, çalışma süresi, Node sürümü ve uygulama/build sürümünü gösterir. `/api/device-info` yalnız loopback'ten kullanılabilir.
+**Backend:** Katalog yanıtındaki `kiosk_meta` fiziksel cihaz bilgilerini taşıyor; Edge PULL sırasında bunları lokal `kiosk_meta` tablosunda saklıyor.
+**Doğrulama:** Fiziksel cihazın katalog, provisioning ve ping envanter senkronizasyonu için 45 hedefli backend testi; kiosk UI 95 test + production build; kiosk API Node 193 test geçiyor.
+
+### [Web Panels] Panel içi yardım: her ekranda "Yardım", Yardım Merkezi ve yardım standardı
+
+**Değişiklik:** Yalnız Web Sitesi modülünde bulunan yardım yapısı tüm panele genellendi.
+- İçerik tek kaynakta: `web_panels/src/data/yardim/` (49 konu; yönetici, editör ve eczacı ekranlarının tamamı). Konu şeması `ozet` + `nasil` (soru → adımlar) + `maddeler` + `ipuclari`; `roller` ile rol bazında gösterilir. `data/websiteYardim.js` → `data/yardim/webSitesi.js` (ekran konularına `nasil` eklendi, ekranla uyuşmayan etiketler düzeltildi).
+- Eşleme rotadan: her ekran rotası `meta.yardim` bildirir. `components/yardim/YardimCekmecesi.vue` `AdminLayout` içinde tek kez bulunur; sol menü altındaki **Yardım** düğmesi (≤1024px'te üst çubukta soru işareti) bulunulan ekranın konularını açar, çekmecede arama ve yenilik duyurusu vardır.
+- `views/YardimMerkezi.vue`: `/admin/yardim`, `/admin/web-sitesi/yardim`, `/pharmacist/yardim`. Gruplu konu listesi, arama, yenilikler; konu adresteki `#anahtar` ile açılır. `views/admin/web-sitesi/Yardim.vue` kaldırıldı; superadmin menüsünde tek "Yardım Merkezi" öğesi var.
+- `data/yardim/yenilikler.js`: kullanıcıya duyurulan değişiklikler; görülmemiş kayıt varken Yardım düğmesinde kırmızı nokta.
+- Standart: [09-yardim-sistemi.md](09-yardim-sistemi.md). AI-RULES Rule 11, AI-WORKFLOW Adım 5 ve kod review listesi: kullanıcının gördüğü her panel değişikliği aynı işte yardıma işlenir. [Kullanım rehberine](../KULLANIM_REHBERI.md) "Panel İçi Yardım" bölümü eklendi.
+
+**Dosyalar:** `web_panels/src/data/yardim/*`, `components/yardim/*`, `views/YardimMerkezi.vue`, `composables/useYardimYenilikleri.js`, `router/index.js`, `views/admin/AdminLayout.vue`, `components/website/YardimButonu.vue`, `components/website/website.css`, `main.js`.
+**Etki:** Yeni rota `meta.yardim` olmadan eklenirse `data/yardim/__tests__/yardim.test.js` kırılır. API ve backend değişikliği yok.
+**Doğrulama:** Web Vitest (tam suite), production build ve Playwright görsel akış (`tests/visual/yardim.spec.js`: masaüstü çekmece + arama, Yardım Merkezi, mobil eczacı) başarılı. Yardım metinlerindeki tırnaklı etiketler panel kaynağıyla karşılaştırıldı.
+
+**Yardım yazılırken görülen, bu işte düzeltilmeyen noktalar (doğrulanmalı):**
+- Danışma Kategorileri: silme onay penceresi `open` prop'u olmadan kullanılıyor; silme düğmeleri onay penceresini açmıyor görünüyor.
+- Algoritma Editörü: kategori penceresindeki "Hedef Cinsiyet" / "Hedef Yaş Aralıkları" çıplak `<template>` içinde, çizilmiyor.
+- Sponsorluk Tanımları: kaydedilmiş sponsorlukta "İşlem Ekranı Medyası" değişikliği kayıtta gönderilmiyor.
+- Eczacı Kiosk Hareketleri: QR kodu olmayan ("Terk Edildi") satırda "Detay" boş ve kapatılamayan pencere açıyor; "Kiosk Olayları" sekmesinde "Filtrele" gösterim listesini yeniliyor. Ana Sayfa "Satış listesini gör →" bağlantısı "Sadece bekleyenler" işaretli açılıyor.
+- Eczane & Cihaz: "Kiosk Ekle" penceresinde ad hiç yazılmadan kaydetmek doğrulama mesajı yerine hata veriyor.
+- Kontrol Merkezi: "Horizon Eksik" durumu hiç hesaplanmıyor (karşılaştırma değeri atanmıyor).
+- Modal kapatma kuralına aykırı pencereler: Belge Merkezi PDF / Sürümler / Yayınla pencereleri dış tıklamayla, Manuel Fatura penceresi `Escape` ile kapanıyor.
+- Etiket yazımları: "Sözleşmeyi Görüntle ve Onayla", "HAYIR -Satış Yapmadım". `docs/belge-merkezi.md` içindeki "Yazdır / PDF", "Tümünü yazdır / PDF", "PDF'yi aç" etiketleri ekranda "PDF / Yazdır", "Bölümü yazdır", "Yeni sekmede aç".
+
+### [İş Takibi] Düzenleme penceresinde dosyalar görünür *(2026-12-27)*
+
+**Değişiklik:** `GorevYonetimi.vue` modalı 1100px genişliğe ve `100dvh - 2rem` yüksekliğe çıkarıldı; form gövdesi modal içinde kayar, içerik alanının yüksekliği sınırlandı, "Dosyalar" bölümü çerçeveli gösterilir. Uzun içerikli işlerde ekler pencerenin dışında kalmıyor.
+**Doğrulama:** `gorev_dosyalar.test.js` ve production build.
+
+### [Abonelik] Teslim telefonu ve cihaz ataması
+
+- Teslim telefonu 10 rakam olarak doğrulanır. Yeni tutanaklardan saat ve teslim yeri kaldırıldı. Önceki belge kopyaları korundu.
+- Cihaz planlarında elle model, adet ve donanım değeri girişi kaldırıldı. Sözleşme, eczane oluşturma ve talep onayı aynı envanter denetimini kullanır.
+- Farklı bir aktif sözleşmeye bağlı seri numaraları eczane ve sözleşme numarasıyla pasif gösterilir. Cihaz kaydında sunucu bağlantıyı yeniden denetler.
+
+### [Abonelik] Ayrı teslim formu
+
+- Sözleşmeler listesinden personel ve teslim bilgileri girilir. Sürümlü Ek-2 kaydı, PDF, Word ve imzalı tarama ana sözleşme onayından ayrı yönetilir. [Kullanım rehberi](../KULLANIM_REHBERI.md).
+
+### [Belgeler] Şablonlar, sözleşme revizyonları ve PDF
+
+- Editörde DOCX çıktısı otomatik alanları korur. Word içe aktarma parçalı alanları birleştirir ve bölüm işaretlerini okur. Tanımsız alanlar kaydı engeller. Kenarlıksız tablolar Word ve PDF çıktılarında desteklenir.
+
+- Eczane ve sponsorluk sözleşmeleri, ekler ve teklifler için sürümlü editör eklendi. [Kullanım rehberi](../KULLANIM_REHBERI.md) güncellendi.
+- Eczane şablonlarında 26 Aralık hazır taslakları, örnek verili önizleme ve bölüm içinde arama kullanılır.
+- Sözleşmeler ekranından seçilen eski kayıtlar için doğrudan güncelleme, revizyon taslağı ve yeniden onay koşulları [Belge Merkezi rehberinde](../belge-merkezi.md) açıklandı.
+- 15 Aralık’ta kaldırılan LibreOffice dönüşümünün ardından ReportLab ile PDF desteği sağlandı. Ek-2 sekmesi ve birleşik çıktı [API notlarına](06-db-and-api-contracts.md) eklendi.
+
 ## 2026-12-15
 
 ### [Abonelik] Sözleşme PDF dönüşümü kaldırıldı; yalnız Word indirme

@@ -1,5 +1,7 @@
 # Sözleşmeler için ekip görüşmesi soruları
 
+> **Tarihsel not.** Güncel belge düzenleme, Ek-2, PDF ve eski sözleşmelere sürüm uygulama adımları için [28 Aralık 2026 tarihli Belge Merkezi rehberine](belge-merkezi.md) bakın.
+
 Tarih: 8 Kasım 2026  
 Durum: Kullanıcının isteğiyle iş sonunda ekip ve gerektiğinde hukuk görüşmesine saklanan sorular; şimdi yanıt beklenmiyor.
 

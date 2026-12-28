@@ -10,6 +10,8 @@ import { Reveal } from "@/components/ui/Reveal";
 import { Section } from "@/components/ui/Section";
 import type { ZenginMetinVeri } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { env } from "@/lib/env";
+import { htmlMedyaUrlOlustur } from "@/lib/media";
 import type { BlokProps } from "./types";
 
 const TR_HARF: Record<string, string> = { ç: "c", ğ: "g", ı: "i", ö: "o", ş: "s", ü: "u", â: "a", î: "i", û: "u" };
@@ -57,7 +59,7 @@ function basliklariIsle(html: string, onEk: string): { html: string; ogeler: Ici
 export default function ZenginMetin({ veri, blokId }: BlokProps<ZenginMetinVeri>) {
   const genis = veri.genislik === "genis";
   const baslikId = `${blokId}-baslik`;
-  const { html, ogeler } = basliklariIsle(veri.icerik_html || "", blokId);
+  const { html, ogeler } = basliklariIsle(htmlMedyaUrlOlustur(env.mediaBaseUrl, veri.icerik_html || ""), blokId);
   const icindekiler = ogeler.length >= 3;
 
   const baslikVeTarih = (
@@ -79,7 +81,7 @@ export default function ZenginMetin({ veri, blokId }: BlokProps<ZenginMetinVeri>
   const icerik = (
     <div
       className={cn("prose-eisa", (genis || icindekiler) && "prose-eisa-genis")}
-      // İçerik backend'de nh3 ile sanitize edilir (CONTRACT §5); yalnızca başlıklara id eklenir.
+      // nh3 ile temizlenmiş içerikte medya adresleri tamamlanır ve başlıklara id eklenir.
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

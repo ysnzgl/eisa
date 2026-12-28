@@ -151,6 +151,11 @@ export async function performSystemAction(action) {
   });
 }
 
+/** Kiosk bakim ekranindaki cihaz bilgileri. Yalniz lokal API'den gelir. */
+export async function fetchDeviceInfo() {
+  return _request(`${API_BASE}/api/device-info`, { timeoutMs: 4000 });
+}
+
 /**
  * @returns {Promise<Array<{ssid: string, signal: number, secured: boolean}>>}
  */

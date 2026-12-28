@@ -22,7 +22,10 @@ async function fixtures(page) {
     if (path === '/api/auth/csrf/') data = { csrfToken: 'test-csrf' };
     else if (path === '/api/campaigns/v2/bolgeler/') data = [region];
     else if (path === '/api/campaigns/v2/tarifeler/') data = [tariff];
-    else if (path === '/api/pharmacies/cihazlar/') data = [physical];
+    else if (path === '/api/pharmacies/cihazlar/') data = url.searchParams.get('sozlesme_secimi') ? [
+      {...physical, sozlesmeler:[{id:1, eczane_ad:pharmacy.ad}]},
+      {...physical, id:9, seri_no:'SN-BAGLI', eczane:2, eczane_ad:'Umut Eczanesi', sozlesmeler:[{id:42,eczane_ad:'Umut Eczanesi'}]},
+    ] : [physical];
     else if (path === '/api/pharmacies/') data = [pharmacy];
     else if (path === '/api/pharmacies/kiosks/provisioning/') data = [provision];
     else if (path === '/api/lookups/iller/') data = [{ id: 38, ad: 'Kayseri' }];
@@ -104,15 +107,28 @@ test('sözleşme cihaz planında seri seçimi kayda taşınır', async ({ page }
   const selector = dialog.locator('.eisa-multi-lookup');
   await expect(selector.locator('.eisa-multi-lookup__chip')).toContainText(physical.seri_no);
   await selector.locator('.eisa-multi-lookup__chip').click();
+  await expect(dialog.locator('.sf-inventory')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Kaydet', exact: true }).click();
+  await expect(page.getByText('1. cihaz planı için envanterden seri numarası seçin.', { exact: true }).first()).toBeVisible();
+  await expect(dialog).toBeVisible();
   await selector.getByPlaceholder('Kayıtlı seri numarasını seçin…').click();
+  const occupied = selector.getByRole('button').filter({hasText:'SN-BAGLI'});
+  await expect(occupied).toBeDisabled();
+  await expect(occupied).toContainText('Umut Eczanesi · SZ-42');
   await selector.getByRole('button').filter({ hasText: physical.seri_no }).click();
   const deviceInfo = `${physical.marka} ${physical.model} ${physical.ekran_boyutu}`;
-  await expect(dialog.getByLabel('Cihaz Bilgisi', { exact: true })).toHaveValue(deviceInfo);
-  await dialog.getByLabel('Cihaz Bilgisi', { exact: true }).click();
+  await expect(dialog.getByLabel('Cihaz Bilgisi', { exact: true })).toHaveCount(0);
+  await expect(dialog.getByLabel('Adet', { exact: true })).toHaveCount(0);
+  await expect(dialog.locator('.sf-inventory')).toContainText(deviceInfo);
+  await expect(selector.locator('.eisa-multi-lookup__dropdown')).toHaveCount(0);
   await capture(page, info, 'contract-device-selection-desktop.png');
   const saved = page.waitForRequest(req => req.url().endsWith('/api/abonelik/sozlesmeler/1/') && req.method() === 'PATCH');
   await dialog.getByRole('button', { name: 'Kaydet', exact: true }).click();
-  expect((await saved).postDataJSON().cihaz_planlari[0]).toMatchObject({ cihazlar: [1], adet: 1, cihaz_bilgisi: deviceInfo });
+  const plan = (await saved).postDataJSON().cihaz_planlari[0];
+  expect(plan.cihazlar).toEqual([1]);
+  expect(plan.adet).toBeUndefined();
+  expect(plan.cihaz_bilgisi).toBeUndefined();
+  expect(plan.donanim_degeri).toBeUndefined();
 });
 
 test('sözleşmede dolu önizleme, Ek-2 sekmesi ve indirme', async ({ page }, info) => {
@@ -145,4 +161,218 @@ test('mobilde bölge ve cihaz formları taşmıyor', async ({ page }, info) => {
   await page.getByRole('dialog').getByLabel('Notlar').scrollIntoViewIfNeeded();
   await expect(page.getByRole('dialog').getByLabel('Notlar')).toBeInViewport();
   await capture(page, info, 'inventory-form-mobile.png');
+});
+
+for (const width of [1440, 390]) {
+  test(`Belge editörü kaydırma ve alan önizleme ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    await page.route('**/api/belgeler/**', route => {
+      const params = new URL(route.request().url()).searchParams;
+      const json = params.get('fields') ? (params.get('sample') ? {'eczane.adi':'Örnek Eczanesi'} : {}) : {
+        docs: [], fields:['eczane.adi'], campaigns:[], pharmacies:[], archives:[],
+        contracts:[{id:2,eczane__ad:'Örnek'}],
+        catalog:{eczane:{title:'Eczane',parts:['<p>{{eczane.adi}}</p>' + '<p>Madde</p>'.repeat(160) + '<p>Son madde</p>','<p>B</p>','<p>C</p>']}},
+      };
+      return route.fulfill({json});
+    });
+    await page.goto('/admin/belgeler');
+    await page.getByRole('button', {name:/Düzenle/}).first().click();
+    const field = page.locator('.sheet [data-field]').first();
+    await field.hover();
+    await expect(page.getByRole('tooltip')).toContainText('Örnek Eczanesi');
+    await expect(page.locator('select[aria-label="Sözleşme"]')).toHaveCount(0);
+    await page.mouse.wheel(0, 6000);
+    await expect.poll(() => page.locator('.scroll').evaluate(el =>
+      el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+    await expect(page.getByText('Son madde', {exact:true})).toBeInViewport();
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    const search = page.getByLabel('Bölümde ara');
+    await search.fill('madde');
+    await expect(page.locator('.match-current')).toHaveCount(1);
+    await expect(page.locator('.match-other')).toHaveCount(160);
+    await search.press('Shift+Enter');
+    await expect(page.locator('.match-current')).toBeInViewport();
+    await expect(page.locator('.doc-find small')).toContainText('161 / 161');
+    await search.press('Escape');
+    const editor = page.locator('.sheet .tiptap');
+    const line = editor.locator('p').nth(1);
+    await line.click();
+    await expect(editor).toBeFocused();
+    await expect(line).toHaveCSS('caret-color', 'rgb(7, 87, 189)');
+    await expect(field).toHaveCSS('caret-color', 'rgb(7, 87, 189)');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' 1');
+    await expect(line).toHaveText('Madde 1');
+    await field.click();
+    await expect(editor).toBeFocused();
+    expect(await field.evaluate(el => el.contains(window.getSelection().anchorNode))).toBe(true);
+  });
+}
+
+test('Sözleşmeler listesinden güncel şablonu uygula', async ({page}) => {
+  let applied = false;
+  await page.route('**/api/belgeler/**', async route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toMatchObject({action:'applyLatest',contract:1,update:{revision:9}});
+      applied = true;
+      return route.fulfill({json:{updated:1}});
+    }
+    return route.fulfill({json:applied ? {} : {'1':{revision:9,version:3,stage:false,custom:false}}});
+  });
+  await page.goto('/admin/abonelik');
+  const button = page.getByRole('button',{name:'Yeni sözleşmeyi uygula'});
+  await button.click();
+  await expect(page.getByText(/Standart v3/)).toBeVisible();
+  await button.last().click();
+  await expect(button).toHaveCount(0);
+  expect(applied).toBeTruthy();
+});
+
+test('Tablo kenarlıkları, Word alanları ve hatalı alan engeli', async ({page}) => {
+  const json = {
+    docs: [], fields:['eczane.adi'], campaigns:[], pharmacies:[], archives:[], contracts:[],
+    catalog:{eczane:{title:'Eczane',parts:['<p>Metin</p>', '<p>Ek</p>', '<p>Ek 2</p>']}},
+  };
+  await page.route('**/api/belgeler/**', route => {
+    if (route.request().method() === 'POST') return route.fulfill({json:{
+      parts:['<p>{{eczane.adi}}</p>', '<p>{{şitrkiy.sfi}}</p>', '<p>Ek 2</p>'],
+    }});
+    return route.fulfill({json:new URL(route.request().url()).searchParams.get('fields')
+      ? {'eczane.adi':'Örnek Eczanesi'} : json});
+  });
+  await page.goto('/admin/belgeler');
+  const button = name => page.getByRole('button', { name, exact:true });
+  await button('Düzenle').first().click();
+  const body = page.locator('.sheet .tiptap');
+  await body.click();
+  await button('Tablo ekle').click();
+  await page.locator('.table-panel input[type=number]').first().fill('4');
+  await page.getByLabel('Kenarlıksız').check();
+  await button('Tabloyu ekle').click();
+  await expect(body.locator('table[data-border=none] tr')).toHaveCount(4);
+  await body.locator('td').first().click();
+  await button('Kenarlıkları göster').click();
+  await expect(body.locator('table[data-border=none]')).toHaveCount(0);
+  await button('Kenarlıkları gizle').click();
+  await expect(body.locator('table[data-border=none]')).toHaveCount(1);
+  page.on('dialog', d => d.accept());
+  await page.locator('input[accept=".docx"]').setInputFiles({
+    name:'test.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer:Buffer.from('fixture'),
+  });
+  await expect(body.locator('[data-field]')).toHaveText('{{eczane.adi}}');
+  await expect(button('Taslağı kaydet')).toBeDisabled();
+  await expect(button('Yayınla')).toBeDisabled();
+  await button('Bölüme git').click();
+  await expect(body.locator('.field-error')).toHaveCSS('text-decoration-style','wavy');
+  await body.click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.insertText('{{eczane.adi}}');
+  await expect(button('Taslağı kaydet')).toBeEnabled();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText(' {{şitrkiy.sfi}}');
+  await expect(body.locator('.field-error')).toHaveText('{{şitrkiy.sfi}}');
+  await expect(button('Taslağı kaydet')).toBeDisabled();
+});
+
+for (const width of [1440, 390]) {
+  test(`Bağımsız teslim formu ${width}`, async ({page}, info) => {
+    await page.setViewportSize({width, height:900});
+    const delivery = {
+      version:0, signed:false, editable:true, history:[], missing:[], devices:physical.seri_no,
+      checks:['Güç adaptörü', 'Bağlantı kontrolü'],
+      form:{eden:'',gorev:'',telefon:'',alan:'Ecz. Test',tarih:'2026-12-28',kontroller:[],hasar:'belirsiz',aciklama:''}
+    };
+    await page.route('**/api/abonelik/sozlesmeler/1/teslim-formu/',route=>{
+      if(route.request().method()==='POST'){
+        const form=route.request().postDataJSON();
+        expect(form).toMatchObject({eden:'Ali Teknik',gorev:'Teknisyen',kontroller:['Güç adaptörü'],version:0});
+        expect(form.telefon).toBe('5551112233');
+        expect(form.saat).toBeUndefined();
+        expect(form.yer).toBeUndefined();
+        delivery.version=1;
+        delivery.form=form;
+      }
+      return route.fulfill({json:delivery});
+    });
+    await page.goto('/admin/abonelik');
+    await page.getByRole('button',{name:'Teslim formu oluştur'}).click();
+    const modal=page.getByRole('dialog',{name:'Cihaz teslim ve kurulum tutanağı'});
+    await modal.getByLabel('Ad soyad').fill('Ali Teknik');
+    await modal.getByLabel('Görevi').fill('Teknisyen');
+    const phone = modal.getByLabel('Telefon');
+    await phone.fill('55a 53-2');
+    await expect(phone).toHaveValue('55532');
+    expect(await phone.evaluate(input => input.checkValidity())).toBe(false);
+    await phone.fill('55511122334');
+    await expect(phone).toHaveValue('5551112233');
+    await expect(modal.getByLabel('Teslim saati')).toHaveCount(0);
+    await expect(modal.getByLabel('Teslim yeri')).toHaveCount(0);
+    await expect(modal.getByLabel('Teslim alan')).toHaveValue('Ecz. Test');
+    await page.screenshot({path:info.outputPath('teslim.png')});
+    await modal.getByText(/Aksesuar ve kurulum/).click();
+    await modal.getByLabel('Güç adaptörü').check();
+    await modal.getByText('Tutanağı oluştur').click();
+    await expect(modal.getByText('PDF / Yazdır')).toHaveAttribute('href',/surum=1/);
+    await expect(modal.getByText('Yeni sürümü kaydet')).toBeDisabled();
+    expect(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+  });
+}
+
+test('mevcut kiosk ile envanter eşleştirme', async ({ page }, info) => {
+  const kiosk = { id: 31, ad: 'Kiosk 31', mac_adresi: 'AA:BB:CC:12:34:56', eczane: 1, eczane_adi: pharmacy.ad };
+  await page.route('**/api/pharmacies/kiosks/', route => route.fulfill({ json: [kiosk] }));
+  await page.route('**/api/pharmacies/cihazlar/1/eslestir/', async route => {
+    expect(route.request().postDataJSON()).toEqual({ kiosk: 31 });
+    kiosk.fiziksel_cihaz = physical;
+    await route.fulfill({ json: physical });
+  });
+  await page.goto('/admin/devices');
+  await page.getByRole('button', { name: 'Cihaz eşleştir', exact: true }).click();
+  const modal = page.locator('#kiosk-modal');
+  await modal.getByLabel('Kayıtlı fiziksel cihaz').selectOption('1');
+  await expect(modal.locator('option')).toHaveCount(2);
+  await capture(page, info, 'kiosk-match.png');
+  await modal.getByRole('button', { name: 'Eşleştir', exact: true }).click();
+  await expect(page.getByText(physical.seri_no, { exact: true })).toBeVisible();
+});
+
+test('eczane ekranından provizyon onayında cihaz seçimi', async ({ page }, info) => {
+  await page.goto('/admin/devices?kiosk_tab=pending');
+  await page.getByTitle('Onayla', { exact: true }).click();
+  const modal = page.locator('.eisa-modal').filter({ hasText: 'MAC adresli cihazı onaylıyorsunuz' });
+  await modal.getByText('Eczane adı, il veya ilçe ile ara…', { exact: true }).click();
+  await modal.getByText(pharmacy.ad, { exact: true }).click();
+  await modal.getByLabel('Kayıtlı fiziksel cihaz').selectOption('1');
+  await modal.locator('input[placeholder="Örn: Kiosk 1"]').fill('Kiosk 1');
+  await capture(page, info, 'kiosk-provision.png');
+  const saved = page.waitForRequest(r => r.url().includes('/approve/') && r.method() === 'POST');
+  await modal.getByRole('button', { name: 'Onayla', exact: true }).click();
+  expect((await saved).postDataJSON()).toMatchObject({ eczane_id: 1, fiziksel_cihaz_id: 1 });
+});
+
+test('envanterde yalnız kullanılmamış cihaz silinir', async ({ page }, info) => {
+  let rows = [
+    { ...physical, silme_engeli: 'Sözleşmede kullanılmış cihaz silinemez.' },
+    { ...physical, id: 57, seri_no: 'STOK-57', silme_engeli: '' },
+  ];
+  await page.route('**/api/pharmacies/cihazlar/**', async route => {
+    if (route.request().method() === 'DELETE') {
+      expect(route.request().url()).toContain('/cihazlar/57/');
+      rows = rows.slice(0, 1);
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: rows });
+  });
+  await page.goto('/admin/device-inventory');
+  const protectedRow = page.getByRole('row').filter({ hasText: physical.seri_no });
+  await expect(protectedRow.getByLabel('Cihazı sil')).toBeDisabled();
+  await expect(protectedRow.getByTitle('Sözleşmede kullanılmış cihaz silinemez.')).toBeVisible();
+  const stock = page.getByRole('row').filter({ hasText: 'STOK-57' });
+  await stock.getByLabel('Cihazı sil').click();
+  await expect(page.getByText(/STOK-57 seri numaralı/)).toBeVisible();
+  await capture(page, info, 'inventory-delete-confirm.png');
+  await page.getByRole('button', { name: 'Sil', exact: true }).click();
+  await expect(stock).toHaveCount(0);
+  await expect(protectedRow).toBeVisible();
 });

@@ -60,8 +60,7 @@ def missing_fields(contract, kind):
     else:
         for field, label in (("teslim_eden", "Teslim eden personel"),
                              ("teslim_eden_gorev", "Teslim eden görevi"),
-                             ("teslim_eden_telefon", "Teslim eden telefonu"),
-                             ("teslim_saati", "Teslim saati")):
+                             ("teslim_eden_telefon", "Teslim eden telefonu")):
             if not getattr(contract, field):
                 missing.append(label)
     return missing
@@ -87,7 +86,7 @@ def fill_ek1(root, contract):
     cell(0, 4, f"{_fmt_date(contract.olusturulma_tarihi)} / {_fmt_date(contract.baslangic_tarihi)}")
     cell(2, 0, f"{_fmt_money(contract.aylik_kullanim_bedeli)} + KDV")
     cell(3, 1, f"☐ Yok     ☒ Var: {contract.oteleme_ay} ay" if contract.oteleme_ay else "☒ Yok     ☐ Var: — ay")
-    cell(3, 3, "Aktivasyon Tarihi + Öteleme süresi: " + _fmt_date(contract.kullanim_bedeli_baslangic))
+    cell(3, 3, "Kullanım bedeli başlangıcı: " + _fmt_date(contract.kullanim_bedeli_baslangic))
     deferred = [p for p in plans if p.oteleme_ay or (p.ilk_taksit_tarihi and p.ilk_taksit_tarihi > contract.baslangic_tarihi)]
     cell(3, 4, "Yalnızca aylık Kullanım Bedeli. Cihaz taksitleri: " + (
         "☐ ödenir (Bölüm B)   ☒ ötelenir: " + "; ".join(f"{p.cihaz_bilgisi}: {_fmt_date(cihaz_donem_tarihi(p, 0))}" for p in deferred)
@@ -96,9 +95,9 @@ def fill_ek1(root, contract):
     cell(4, 5, f"{contract.odeme_iban} / {contract.odeme_banka}")
     if contract.sozlesme_surumu == V21_VERSION:
         payment = _cells(tables[4].findall("./w:tr", NS)[2])[1]
-        terms = _text(payment).replace("7 iş günü", "10 takvim günü")
+        terms = "Faturalar her ayın 15’inde kesilir; son ödeme tarihi aynı ayın 25’idir (10 takvim günü). Ötelemesiz abonelikte sözleşmenin başladığı ay ücretsizdir; ilk fatura sonraki ayın 15’inde kesilir. Ötelemede katılım ayı birinci ay sayılır; ayrıca ücretsiz ay eklenmez."
         if contract.ilk_fatura_odeme_tarihi:
-            terms += f". İlk planlanan son ödeme tarihi {_fmt_date(contract.ilk_fatura_odeme_tarihi)}."
+            terms += f" İlk planlanan son ödeme tarihi {_fmt_date(contract.ilk_fatura_odeme_tarihi)}."
         _replace(payment, terms)
     cell(7, 14, _fmt_money(contract.depozito) if contract.depozito else "Yok")
     physical = [d for p in plans for d in p.cihazlar.all()]
@@ -137,8 +136,9 @@ def fill_ek2(root, contract):
     metadata = tables[0].findall("./w:tr", NS)
     values = [f"EK2-{contract.baslangic_tarihi.year}-{contract.pk:06d}",
               f"{_fmt_date(contract.eczaci_onay_tarihi)} / {contract.onay_kayit_no}" if contract.eczaci_onay_tarihi else "SMS onayı bekleniyor",
-              f"{_fmt_date(contract.baslangic_tarihi)} / {contract.teslim_saati.strftime('%H:%M') if contract.teslim_saati else '[SAAT GİRİLMELİ]'}",
-              contract.eczane_adresi, "; ".join(dict.fromkeys(d[2] for d in devices))]
+              _fmt_date(contract.baslangic_tarihi), "; ".join(dict.fromkeys(d[2] for d in devices))]
+    _replace(_cells(metadata[2])[0], "Teslim tarihi")
+    tables[0].remove(metadata.pop(3))
     for row, value in zip(metadata, values):
         _replace(_cells(row)[1], value)
     parties = _cells(tables[1].findall("./w:tr", NS)[1])

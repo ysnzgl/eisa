@@ -79,3 +79,29 @@ describe('Sözleşme SMS onayı', () => {
     expect(button('SMS Kodu Gönder').attributes('disabled')).toBeUndefined();
   });
 });
+
+describe('Belge seti', () => {
+  it('eski sözleşmede de teslim sekmesi açılır ve ana metne dönülebilir', async () => {
+    get.mockResolvedValue({ data: { html: '<p>Eski kayıt</p>' } })
+    wrapper = mount(SozlesmeMatbu, { props: { sozlesme: { id: 9, sozlesme_surumu: 'LEGACY' } } })
+    await flushPromises()
+    get.mockResolvedValueOnce({ data: { html: '<p>Ek-2 kaydı yok</p>' } })
+    await button('Ek-2 Teslim').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Ek-2 kaydı yok')
+    expect(button('Yazdır / PDF').attributes('disabled')).toBeDefined()
+    await button('Ana Sözleşme').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Eski kayıt')
+  })
+
+  it('tümünü yazdır sunucudan PDF alır', async () => {
+    wrapper = mount(SozlesmeMatbu, { props: { sozlesme: contract } })
+    await flushPromises()
+    download.mockResolvedValueOnce({data:new Blob(['%PDF-'],{type:'application/pdf'})})
+    await button('Tümünü yazdır').trigger('click')
+    await flushPromises()
+    expect(download).toHaveBeenCalledWith(5,'TUM','admin','pdf')
+    expect(wrapper.find('iframe').exists()).toBe(true)
+  })
+})

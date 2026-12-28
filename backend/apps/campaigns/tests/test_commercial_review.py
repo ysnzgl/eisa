@@ -27,7 +27,7 @@ def receipt(eczane, kiosk, monkeypatch):
         window_start_minute=0, window_end_minute=1440, count=1)
     contract = Sozlesme.objects.create(eczane=eczane, sozlesme_tipi_ay=24,
         baslangic_tarihi=dt.date(2026, 9, 8))
-    services.faturala_ayri(bugun=dt.date(2026, 10, 8), sozlesme_id=contract.pk)
+    services.faturala_ayri(bugun=dt.date(2026, 10, 15), sozlesme_id=contract.pk)
     return SponsorTahsilat.objects.create(campaign=campaign, brut_tutar=Decimal("1000"),
         tahsilat_tarihi=dt.date(2026, 11, 1), donem_baslangic=dt.date(2026, 10, 1), donem_bitis=dt.date(2026, 11, 1))
 
@@ -41,7 +41,7 @@ def test_katki_takvim_ayi_yerine_hizmet_donemi_ile_hesaplanir(receipt):
 
 
 def test_eksik_abonelik_faturasi_sessizce_pay_silmez(receipt):
-    Fatura.objects.filter(donem="2026-09").delete()
+    Fatura.objects.filter(donem="2026-10").delete()
     with pytest.raises(ValueError, match="faturası eksik"):
         hesapla_ve_kaydet(receipt)
     receipt.refresh_from_db()
@@ -74,7 +74,7 @@ def test_bolge_havuzu_atanmamis_uygun_cihazi_da_icerir(receipt, eczane):
     other = Eczane.objects.create(ad="Diğer", il=eczane.il, ilce=eczane.ilce)
     Kiosk.objects.create(eczane=other, ad="Diğer", mac_adresi="00:00:00:00:00:22", uygulama_anahtari="other")
     contract = Sozlesme.objects.create(eczane=other, sozlesme_tipi_ay=24, baslangic_tarihi=dt.date(2026, 9, 1))
-    services.faturala_ayri(bugun=dt.date(2026, 10, 1), sozlesme_id=contract.pk)
+    services.faturala_ayri(bugun=dt.date(2026, 10, 15), sozlesme_id=contract.pk)
     rows = hesapla_ve_kaydet(receipt)
     assert len(rows) == 2
     assert {row.brut_pay for row in rows} == {Decimal("75.00")}

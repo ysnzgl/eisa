@@ -83,7 +83,8 @@ def test_yedi_cihazda_havuz_aktif_cihaz_gune_gore_dagilir(eczane, bolge, cihaz_s
 
 
 @pytest.mark.django_db
-def test_oteleme_doneminde_fatura_yoksa_katki_dogmaz(eczane, kiosk, bolge):
+@pytest.mark.parametrize("oteleme", [0, 2])
+def test_ucretsiz_ve_oteleme_doneminde_fatura_yoksa_katki_dogmaz(eczane, kiosk, bolge, oteleme):
     tariff = SponsorlukTarifesi.objects.create(
         kod="BOLGE", ad="Bölge", tur="BOLGE", min_cihaz=1,
         brut_bedel=Decimal("36000"), gecerlilik_baslangic=dt.date(2026, 1, 1),
@@ -99,7 +100,7 @@ def test_oteleme_doneminde_fatura_yoksa_katki_dogmaz(eczane, kiosk, bolge):
     )
     Sozlesme.objects.create(
         eczane=eczane, sozlesme_tipi_ay=24,
-        baslangic_tarihi=dt.date(2026, 11, 1), oteleme_ay=2,
+        baslangic_tarihi=dt.date(2026, 11, 1), oteleme_ay=oteleme,
     )
     receipt = SponsorTahsilat.objects.create(
         campaign=campaign, brut_tutar=Decimal("36000"),

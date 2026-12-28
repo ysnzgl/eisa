@@ -288,6 +288,7 @@ Toplanan veriler `device_metadata` JSON alanı olarak `KioskProvisioningRequest`
 | `GET` | `/playlist?date=YYYY-MM-DD` | Günlük playlist JSON |
 | `GET` | `/api/idle-contents` | *(2026-08-16)* Aktif idle (bekleme) başlık/metin içerikleri (salt okunur; UI merkezi backend'e bağlanmaz) |
 | `GET` | `/api/device-config` | Lokal cache'teki cihaz iş zamanlayıcılarını ve hazırsa `/api/device-audio` URL'sini döndürür |
+| `GET` | `/api/device-info` | Yalnız loopback istemciden erişilir; merkezden gelen fiziksel seri numarası/marka/model ile lokal OS, DMI, MAC, disk doluluk, bellek ve çalışma süresi bilgisini döndürür |
 | `POST` | `/api/system/action` | Yalnız loopback istemciden `refresh`, `restart`, `shutdown`; refresh provisioning uzlaştırma + anlık pull/ping çalıştırır. UI bakım menüsü 2026-11-07'den beri yalnız `refresh` kullanır (güç butonları kaldırıldı) |
 | `GET` | `/api/device-audio/:audioId` | Etkin listede checksum doğrulanarak hazır edilmiş ilgili kiosk sesini lokal diskten `Content-Length` ve byte-range desteğiyle sunar; aksi halde 404 (`/api/device-audio` ilk dosya için geriye uyumlu) |
 | `POST` | `/sessions` | Session log kaydı (outbox'a ekler) |
@@ -375,7 +376,7 @@ APP_VERSION=1.0.2
   - FIFO trigger + exponential backoff (max 6 retry). Uygulama outbox dolarsa DURMAZ.
 - Scheduler `pushDiagnostics()` → `POST /api/kiosk/v1/diagnostics/` (backend DB'ye yazmaz, JSON stdout'a çevirir).
 - Yeni endpoint: `POST /api/log/client` — Svelte UI hata köprüsü (yalnızca allow-list edilen event kodları).
-- Detay: [docs/operations/logging.md](../operations/logging.md).
+- Detay: [Backend loglama ayarları](01-backend.md#önemli-config--env-değerleri).
 
 ### Docker Compose
 

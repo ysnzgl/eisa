@@ -1,5 +1,7 @@
 # Ana sözleşme Ek-1 ve Ek-2 madde incelemesi
 
+> **Tarihsel not.** Güncel belge düzenleme, Ek-2, PDF ve eski sözleşmelere sürüm uygulama adımları için [28 Aralık 2026 tarihli Belge Merkezi rehberine](belge-merkezi.md) bakın.
+
 İnceleme tarihi: 8 Kasım 2026  
 İlişkili çalışma: [Abonelik ve sözleşme geçiş planı](abonelik-sozlesme-gecis-plani.md)
 

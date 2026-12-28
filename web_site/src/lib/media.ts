@@ -13,6 +13,19 @@ export function mediaUrlOlustur(taban: string, yol: string | null | undefined): 
   return `${t}${yol.startsWith("/") ? "" : "/"}${yol}`;
 }
 
+/** Backend'in temizlediği HTML'deki göreli görselleri medya sunucusuna bağlar.
+ * Bu fonksiyon HTML temizleyicisi değildir; yalnızca nh3 çıktısına uygulanır.
+ */
+export function htmlMedyaUrlOlustur(taban: string, html: string): string {
+  const guvenliTaban = taban.replace(/\/+$/, "")
+    .replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return html.replace(
+    /(<img\b[^>]*?\ssrc=")(\/api\/media\/website\/[^"]*)(")/gi,
+    (_tam, bas: string, yol: string, son: string) => `${bas}${guvenliTaban}${yol}${son}`,
+  );
+}
+
 /** MediaRef geçerli bir görsel mi? (null / boş yol → false) */
 export function medyaVarMi(m: MediaRef | null | undefined): m is MediaRef {
   return Boolean(m && m.yol);

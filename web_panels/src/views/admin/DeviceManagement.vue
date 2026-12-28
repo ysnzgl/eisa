@@ -1,4 +1,7 @@
 <script setup>
+import PhysicalDeviceSelect from '../../components/shared/PhysicalDeviceSelect.vue';
+import { matchPhysicalDevice } from '../../services/inventory';
+import { humanError } from '../../services/api';
 /**
  * Cihaz Yönetimi — Eczane Listesi + Kiosk İzleme Paneli
  * Modül 1: Süper Admin Device Management
@@ -24,7 +27,7 @@ import {
   setKioskIdleAudios,
 } from '../../services/devices';
 import { toast } from 'vue-sonner';
-import { contractDetails, CURRENT_CONTRACT_VERSION } from '../../services/contractForm';
+import { contractDetails, contractPlans, missingDevicePlan, CURRENT_CONTRACT_VERSION } from '../../services/contractForm';
 import { useRouter, useRoute } from 'vue-router';
 import { getIller, getIlceler, getVergiDaireleri } from '../../services/lookups';
 import EisaDeleteConfirm from '../../components/shared/EisaDeleteConfirm.vue';
@@ -106,7 +109,7 @@ function buildSozlesmePayload() {
     eczane_adresi: pharmacy.adres.trim(),
     eczaci_adi: pharmacy.owner.trim(),
     eczaci_sms_telefon: isMobile.value && usePharmacyMobile.value ? phoneDigits.value : c.eczaci_sms_telefon,
-    cihaz_planlari: c.cihaz_planlari || [],
+    cihaz_planlari: contractPlans(c),
     tur: c.tur, baslangic_tarihi: c.baslangic_tarihi,
     durum: c.durum, notlar: c.notlar,
   };
@@ -340,7 +343,8 @@ const filteredPharmacies = computed(() => {
     !q || p.name.toLowerCase().includes(q) ||
     p.ilAdi.toLowerCase().includes(q) ||
     p.ilceAdi.toLowerCase().includes(q) ||
-    p.owner.toLowerCase().includes(q)
+    p.owner.toLowerCase().includes(q) ||
+    kiosks.value.some(k => k.pharmacyId === p.id && [k.physicalDevice?.seri_no, k.mac, k.ad].some(v => v?.toLowerCase().includes(q)))
   ));
 });
 
@@ -539,6 +543,8 @@ async function saveForm() {
         saving.value = false;
         return;
       }
+      formError.value = missingDevicePlan(contractForm.value);
+      if (formError.value) return;
       await createPharmacy({ ...form.value, sozlesme: buildSozlesmePayload() });
     } else {
       await updatePharmacy(modalTarget.value.id, { ...form.value });
@@ -575,9 +581,11 @@ async function confirmDelete() {
   }
 }
 
-function openAddKiosk(pharmacy) {
+const matchTarget = ref(null);
+function openAddKiosk(pharmacy, kiosk = null) {
+  matchTarget.value = kiosk;
   kioskModalPharm.value = pharmacy;
-  kioskForm.value       = { mac: '' };
+  kioskForm.value = { mac: kiosk?.mac || '', ad: kiosk?.ad || '', physicalDeviceId: '' };
   kioskFormError.value  = '';
   kioskModalOpen.value  = true;
 }
@@ -587,21 +595,25 @@ function closeKioskModal() { kioskModalOpen.value = false; }
 async function saveKiosk() {
   const mac = kioskForm.value.mac.trim();
   const ad = kioskForm.value.ad.trim();
-  if (!mac) { kioskFormError.value = 'MAC adresi zorunludur.'; return; }
+  const physicalDeviceId = kioskForm.value.physicalDeviceId;
+  if (!physicalDeviceId) { kioskFormError.value = 'Kayıtlı cihaz seçin.'; return; }
+  if (!matchTarget.value && !mac) { kioskFormError.value = 'MAC adresi zorunludur.'; return; }
   // Basic MAC validation
-  if (!/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/.test(mac)) {
+  if (!matchTarget.value && !/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/.test(mac)) {
     kioskFormError.value = 'Geçerli bir MAC adresi girin (örn: AA:BB:CC:DD:EE:FF).';
     return;
   }
-  if (!ad) { kioskFormError.value = 'Kiosk adı zorunludur.'; return; }
+  if (!matchTarget.value && !ad) { kioskFormError.value = 'Kiosk adı zorunludur.'; return; }
   kioskSaving.value    = true;
   kioskFormError.value = '';
   try {
-    await createKiosk({ pharmacyId: kioskModalPharm.value.id, mac,ad });
-    await Promise.all([loadKiosks(), loadPharmacies()]);
+    if (matchTarget.value) await matchPhysicalDevice(physicalDeviceId, matchTarget.value.id);
+    else await createKiosk({ pharmacyId: kioskModalPharm.value.id, mac, ad, physicalDeviceId });
+    await refreshDeviceData();
     closeKioskModal();
-  } catch {
-    kioskFormError.value = 'Kiosk eklenemedi. MAC adresi zaten kayıtlı olabilir.';
+    showToast('Kiosk envanterle eşleştirildi.');
+  } catch (err) {
+    kioskFormError.value = humanError(err);
   } finally {
     kioskSaving.value = false;
   }
@@ -935,7 +947,7 @@ function formatUptime(seconds) {
 
 function openApprove(req) {
   approveTarget.value = req;
-  approveForm.value = { eczane_id: '', ad: '' };
+  approveForm.value = { eczane_id: '', ad: req.hostname || '', fiziksel_cihaz_id: '' };
   approveError.value = '';
   approveModalOpen.value = true;
 }
@@ -950,12 +962,14 @@ async function confirmApprove() {
   if (!eczane_id) { approveError.value = 'Eczane seçimi zorunludur.'; return; }
   if (!ad.trim()) { approveError.value = 'Kiosk adı zorunludur.'; return; }
 
+  if (!approveForm.value.fiziksel_cihaz_id) { approveError.value = 'Kayıtlı cihaz seçin.'; return; }
   approveSaving.value = true;
   approveError.value = '';
   try {
     const { approveProvisioningRequest } = await import('../../services/devices');
     await approveProvisioningRequest(approveTarget.value.id, {
       eczane_id: Number(eczane_id),
+      fiziksel_cihaz_id: approveForm.value.fiziksel_cihaz_id,
       ad: ad.trim(),
     });
     await refreshDeviceData();
@@ -963,7 +977,7 @@ async function confirmApprove() {
     closeApprove();
     showToast('Cihaz başarıyla onaylandı ve kiosk kaydı oluşturuldu.');
   } catch (err) {
-    const detail = err?.response?.data?.detail ?? 'Onaylama sırasında hata oluştu.';
+    const detail = humanError(err);
     approveError.value = detail;
   } finally {
     approveSaving.value = false;
@@ -1244,6 +1258,12 @@ async function copyAppKey() {
                 <p style="font-size:0.78rem;color:#6B7280;min-height:2rem;line-height:1.4;">
                   <i class="fa-solid fa-hospital" style="margin-right:0.35rem;color:#9CA3AF;font-size:0.7rem;"></i>
                   {{ kiosk.pharmacyName }}
+                  <span v-if="kiosk.physicalDevice" style="display:block;overflow-wrap:anywhere">
+                    <strong>{{ kiosk.physicalDevice.seri_no }}</strong> · {{ kiosk.physicalDevice.marka }} {{ kiosk.physicalDevice.model }}
+                    {{ kiosk.physicalDevice.aktif ? '' : '(Pasif)' }}
+                  </span>
+                  <button v-else class="eisa-btn eisa-btn-ghost eisa-btn--sm" style="display:block;margin-top:.4rem"
+                    @click="openAddKiosk({ id: kiosk.pharmacyId, name: kiosk.pharmacyName }, kiosk)">Cihaz eşleştir</button>
                 </p>
                 <div style="margin-top:0.5rem;padding-top:0.5rem;border-top:1px solid #E5E7EB;display:flex;flex-direction:column;gap:0.5rem;">
                   <div>
@@ -1296,6 +1316,7 @@ async function copyAppKey() {
                   </button>
                   <button
                     class="eisa-icon-btn"
+                    v-if="!kiosk.physicalDevice"
                     title="Kiosk'u Kaldır"
                     @click="openDeleteKiosk(kiosk)"
                   >
@@ -1334,7 +1355,7 @@ async function copyAppKey() {
                   </div>
                   <div>
                     <p style="font-size:0.65rem;color:#9CA3AF;margin-bottom:0.15rem;">MAC Adresi</p>
-                     <p style="font-size:0.75rem;font-family:'DM Mono',monospace;color:#374151;font-weight:500;word-break:break-all;">{{ req.mac }}</p>
+                     <p style="font-size:0.75rem;font-family:'DM Mono',monospace;color:#374151;font-weight:500;word-break:break-all;">{{ req.mac }}</p><small v-if="req.reportedSerial">{{ req.reportedSerial }}</small>
                   </div>
                   <div>
                     <p style="font-size:0.65rem;color:#9CA3AF;margin-bottom:0.15rem;">Başvuru Sayısı</p>
@@ -1570,7 +1591,7 @@ async function copyAppKey() {
           <div v-if="kioskModalOpen" id="kiosk-modal" class="eisa-modal" style="max-width:420px;">
             <div class="eisa-modal-header">
               <div>
-                <h3 class="eisa-modal-title">Kiosk Ekle</h3>
+                <h3 class="eisa-modal-title">{{ matchTarget ? 'Cihaz eşleştir' : 'Kiosk Ekle' }}</h3>
                 <p class="eisa-stat-sub">{{ kioskModalPharm?.name }}</p>
               </div>
               <button class="eisa-modal-close" @click="closeKioskModal">
@@ -1583,6 +1604,9 @@ async function copyAppKey() {
                 <i class="fa-solid fa-triangle-exclamation"></i>
                 {{ kioskFormError }}
               </div>
+              <PhysicalDeviceSelect v-model="kioskForm.physicalDeviceId" :pharmacy-id="kioskModalPharm.id" />
+              <p v-if="matchTarget">{{ matchTarget.ad }} · {{ matchTarget.mac }}</p>
+              <template v-else>
               <div class="eisa-form-row">
                 <label for="kiosk-mac" class="eisa-field-label">
                   MAC Adresi <span style="color:#EF4444;">*</span>
@@ -1613,6 +1637,7 @@ async function copyAppKey() {
                 />
                 <p style="margin-top:0.35rem;font-size:0.75rem;color:#6B7280;">Kiosk cihazının fiziksel MAC adresi</p>
               </div>
+              </template>
             </div>
 
             <div class="eisa-modal-footer">
@@ -1620,7 +1645,7 @@ async function copyAppKey() {
               <button class="eisa-btn eisa-btn-cta" :disabled="kioskSaving" @click="saveKiosk">
                 <i v-if="kioskSaving" class="fa-solid fa-circle-notch fa-spin"></i>
                 <i v-else class="fa-solid fa-plus"></i>
-                {{ kioskSaving ? 'Ekleniyor…' : 'Kiosk Ekle' }}
+                {{ kioskSaving ? 'Kaydediliyor…' : matchTarget ? 'Eşleştir' : 'Kiosk Ekle' }}
               </button>
             </div>
           </div>
@@ -2048,11 +2073,11 @@ async function copyAppKey() {
 
             <div class="eisa-modal-footer">
               <button class="eisa-btn eisa-btn-ghost" @click="closePendingDetail">Kapat</button>
-              <button class="eisa-btn eisa-btn-cta" @click="closePendingDetail(); openApprove(pendingDetailTarget);">
+              <button class="eisa-btn eisa-btn-cta" @click="openApprove(pendingDetailTarget); closePendingDetail();">
                 <i class="fa-solid fa-check"></i>
                 Onayla
               </button>
-              <button class="eisa-btn eisa-btn-danger" @click="closePendingDetail(); openReject(pendingDetailTarget);">
+              <button class="eisa-btn eisa-btn-danger" @click="openReject(pendingDetailTarget); closePendingDetail();">
                 <i class="fa-solid fa-times"></i>
                 Reddet
               </button>
@@ -2084,7 +2109,7 @@ async function copyAppKey() {
             <div class="eisa-modal-body" v-if="approveTarget">
               <p class="modal-info">
                 <strong>{{ approveTarget.mac }}</strong> MAC adresli cihazı onaylıyorsunuz.
-                Bir eczane seçin ve kiosk adı belirleyin.
+                Eczaneyi ve kayıtlı cihazı seçin, ardından kiosk adını belirleyin.
               </p>
               <div v-if="approveError" class="eisa-error-banner">
                 <i class="fa-solid fa-triangle-exclamation"></i>
@@ -2099,6 +2124,7 @@ async function copyAppKey() {
                   :clearable="true"
                 />
               </div>
+              <PhysicalDeviceSelect v-model="approveForm.fiziksel_cihaz_id" :pharmacy-id="approveForm.eczane_id" :reported-serial="approveTarget?.reportedSerial" />
               <div class="eisa-form-row">
                 <label class="eisa-field-label">Kiosk Adı <span style="color:#EF4444;">*</span></label>
                 <input

@@ -59,6 +59,7 @@ Belirsiz alan görürsen:
 Endpoint değişti → 06-db-and-api-contracts.md güncelle
 Model değişti → ilgili modül dokümanını güncelle
 Flow değişti → 05-cross-project-flows.md güncelle
+Panel ekranı değişti → yardım konusunu güncelle (Rule 11)
 ```
 
 ### Rule 4: Always Update Changelog
@@ -118,6 +119,20 @@ Yeni risk tespit edildi → "Belirsiz/Riskli" bölümüne ekle
 Token ekonomisi önemli
 ```
 
+### Rule 11: User-Facing Changes Update The In-Panel Help
+```
+web_panels'te kullanıcının gördüğü bir şey değiştiyse (yeni ekran, yeni özellik,
+değişen etiket/adım/sınır) aynı işte:
+
+1. web_panels/src/data/yardim/ altındaki konuyu güncelle
+2. Yeni rota → router'da meta.yardim zorunlu
+3. Kullanıcı fark edecekse → yenilikler.js'e kayıt ekle
+4. Yardım testlerini çalıştır
+
+Şema, yazım kuralları, kontrol listesi: 09-yardim-sistemi.md
+Yardım güncellenmeden iş bitmiş sayılmaz
+```
+
 ---
 
 ## Debugging
@@ -167,6 +182,9 @@ Diagnose → Verify → Fix → Document
 7. **"Belki böyledir" diyerek devam**
    - Emin ol veya sor
 
+8. **Yardımı güncellemeden panel ekranı değiştirmek**
+   - Ekran + yardım konusu her zaman sync (Rule 11)
+
 ---
 
 ## Best Practices
@@ -194,13 +212,16 @@ Diagnose → Verify → Fix → Document
 7. **Ask when uncertain**
    - Varsayım yapma
 
+8. **Keep the in-panel help current**
+   - Panel ekranı değişti → yardım konusu + gerekiyorsa yenilik kaydı (09-yardim-sistemi.md)
+
 ---
 
 ## Quick Reference
 
 ### Yeni Özellik
 ```
-00-AI-INDEX → modül dokümanı → gerçek kod → plan → implement → doküman güncelle → changelog
+00-AI-INDEX → modül dokümanı → gerçek kod → plan → implement → doküman güncelle → yardım güncelle (panel) → changelog
 ```
 
 ### Bug Fix
@@ -216,6 +237,11 @@ Flow dokümanı → gerçek kod → diagnose → minimal fix → doküman günce
 ### Belirsiz Alan
 ```
 Doküman kontrol → gerçek kod → hâlâ belirsiz? → SOR
+```
+
+### Panel Ekranı Değişikliği
+```
+Ekranı değiştir → data/yardim konusunu güncelle → yeni rota ise meta.yardim → yenilikler.js → yardım testleri
 ```
 
 ---

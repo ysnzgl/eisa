@@ -1,5 +1,7 @@
 # Abonelik ve sözleşme geçiş planı
 
+> **Tarihsel not.** Güncel belge düzenleme, Ek-2, PDF ve eski sözleşmelere sürüm uygulama adımları için [28 Aralık 2026 tarihli Belge Merkezi rehberine](belge-merkezi.md) bakın.
+
 > 13 Aralık 2026: Aşağıdaki kararlar Kasım sürümünün tarihçesidir. Yeni sözleşmelerin SMS onayı, sabit Ek-1, sponsor fiyatlarının çıkarılması ve PDF teslim akışı için [v2 uygulama notu](abonelik-sozlesme-v2-2026-12-13.md) geçerlidir. Geçmiş sözleşmeler dönüştürülmez.
 
 Tarih: 8 Kasım 2026  

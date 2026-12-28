@@ -1,13 +1,15 @@
 <script setup>
 /**
- * YardimIcerik — tek bir yardım konusunu (data/websiteYardim.js) render eder.
- * Hem yardım çekmecesinde (YardimButonu) hem tam yardım sayfasında (Yardim.vue) kullanılır.
- * Props: konu (YARDIM_KONULARI öğesi), bloklar ([{ tip, ad, aciklama, ikon }] — blok kataloğu için), baslikGoster
+ * YardimIcerik — tek bir yardım konusunu (data/yardim) render eder.
+ * Yardım çekmecelerinde (YardimCekmecesi, YardimButonu) ve Yardım Merkezi'nde kullanılır.
+ * Props: konu, bloklar ([{ tip, ad, aciklama }] — blok kataloğu için), baslikGoster,
+ *        acikSorular (açık gelecek "Nasıl yapılır?" soruları; arama sonucundan gelir)
  */
 defineProps({
   konu: { type: Object, required: true },
   bloklar: { type: Array, default: () => [] },
   baslikGoster: { type: Boolean, default: true },
+  acikSorular: { type: Array, default: () => [] },
 });
 </script>
 
@@ -22,6 +24,17 @@ defineProps({
       <li v-for="(a, i) in konu.adimlar" :key="i">{{ a }}</li>
     </ol>
 
+    <div v-if="konu.nasil?.length" class="ws-yardim-nasil">
+      <h3 class="ws-yardim-altbaslik">Nasıl yapılır?</h3>
+      <details v-for="n in konu.nasil" :key="n.soru" class="ws-yardim-soru" :open="acikSorular.includes(n.soru)">
+        <summary>{{ n.soru }}</summary>
+        <ol class="ws-yardim-adimlar">
+          <li v-for="(a, i) in n.adimlar" :key="i">{{ a }}</li>
+        </ol>
+      </details>
+    </div>
+
+    <h3 v-if="konu.nasil?.length && konu.maddeler?.length" class="ws-yardim-altbaslik">Ekranda neler var?</h3>
     <dl v-if="konu.maddeler?.length" class="ws-yardim-maddeler">
       <div v-for="m in konu.maddeler" :key="m.baslik" class="ws-yardim-madde">
         <dt>{{ m.baslik }}</dt>

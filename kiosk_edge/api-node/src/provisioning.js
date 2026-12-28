@@ -28,6 +28,8 @@
  */
 import crypto from 'node:crypto';
 import os from 'node:os';
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { Agent, fetch } from 'undici';
 
 // â”€â”€ Yardimcilar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -72,6 +74,70 @@ export function detectSystemMacAddress() {
   return '';
 }
 
+function readDmiValue(name) {
+  try {
+    const value = fs.readFileSync(`/sys/class/dmi/id/${name}`, 'utf8').trim();
+    if (!value) return '';
+    if (/^(to be filled|not specified|none|default string|system serial number)$/i.test(value)) return '';
+    return value;
+  } catch {
+    return '';
+  }
+}
+
+function runCommand(file, args) {
+  try {
+    return execFileSync(file, args, {
+      encoding: 'utf8',
+      timeout: 2500,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return '';
+  }
+}
+
+/** Donanım seri numarasını farklı işletim sistemlerinde saptar. */
+export function detectSystemSerialNumber() {
+  const dmi = readDmiValue('product_serial') || readDmiValue('board_serial');
+  if (dmi) return dmi;
+
+  if (process.platform === 'linux') {
+    const dmidecode = runCommand('dmidecode', ['-s', 'system-serial-number']);
+    if (dmidecode && !/^(not specified|to be filled|none)$/i.test(dmidecode)) return dmidecode;
+
+    const lsblk = runCommand('lsblk', ['-dno', 'SERIAL']);
+    const diskSerial = lsblk.split(/\r?\n/).map((v) => v.trim()).find((v) => v && !/^(none|null)$/i.test(v));
+    if (diskSerial) return diskSerial;
+  }
+
+  if (process.platform === 'win32') {
+    const wmic = runCommand('wmic', ['bios', 'get', 'serialnumber', '/value']);
+    const match = /SerialNumber=(.+)/i.exec(wmic);
+    if (match?.[1]) {
+      const serial = match[1].trim();
+      if (serial && !/^(to be filled|default string|none)$/i.test(serial)) return serial;
+    }
+
+    const powershell = runCommand('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      '(Get-CimInstance -ClassName Win32_BIOS | Select-Object -ExpandProperty SerialNumber)',
+    ]);
+    if (powershell && !/^(to be filled|default string|none)$/i.test(powershell)) return powershell;
+  }
+
+  if (process.platform === 'darwin') {
+    const ioreg = runCommand('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']);
+    const match = /"IOPlatformSerialNumber"\s*=\s*"([^"]+)"/.exec(ioreg);
+    if (match?.[1]) return match[1];
+  }
+
+  return '';
+}
+
 /**
  * Makine uzerinden guvenli cihaz metadata toplar.
  * Kimlik bilgisi, token veya secret ICERMEZ.
@@ -85,6 +151,17 @@ export function collectDeviceMetadata() {
   try { metadata.os_platform      = os.platform(); } catch {}   // linux / win32 / darwin
   try { metadata.os_release       = os.release(); } catch {}    // kernel / OS surumu
   try { metadata.arch             = os.arch(); } catch {}        // x64 / arm64 / arm
+  try {
+    const serial = detectSystemSerialNumber();
+    if (serial) metadata.serial_no = serial;
+  } catch {}
+
+  try {
+    const vendor = readDmiValue('sys_vendor');
+    const product = readDmiValue('product_name');
+    if (vendor) metadata.system_vendor = vendor;
+    if (product) metadata.system_model = product;
+  } catch {}
 
   // CPU
   try {
@@ -261,6 +338,13 @@ export async function resolveRuntimeSettings(db, baseSettings, log = console) {
     runtime.buildNumber = clippedBuildNumber;
   }
 
+  // Cihaz donanim kimligi cache'e yazilir. Onaydan once veya sonraki tum
+  // backend cagrilarinda ping header'lariyla envantere aktarilir.
+  const deviceMetadata = collectDeviceMetadata();
+  if (deviceMetadata.serial_no) setMeta(db, 'cihaz_seri_no', deviceMetadata.serial_no);
+  if (deviceMetadata.system_vendor) setMeta(db, 'cihaz_marka', deviceMetadata.system_vendor);
+  if (deviceMetadata.system_model) setMeta(db, 'cihaz_model', deviceMetadata.system_model);
+
   const applyStoredIdentity = () => {
     runtime.kioskAppKey = getMeta(db, 'kiosk_app_key');
     runtime.kioskId     = parseIntSafe(getMeta(db, 'kiosk_id'));
@@ -341,6 +425,9 @@ export function getAuthHeaders(db) {
   const mac = getMeta(db, 'kiosk_mac');
   const deviceId = getMeta(db, 'device_id');
   const buildNumber = getMeta(db, 'kiosk_build_number');
+  const serialNo = getMeta(db, 'cihaz_seri_no');
+  const marka = getMeta(db, 'cihaz_marka');
+  const model = getMeta(db, 'cihaz_model');
   if (appKey && mac) {
     headers['Authorization'] = `AppKey ${appKey}`;
     headers['X-Kiosk-MAC']   = mac;
@@ -350,6 +437,9 @@ export function getAuthHeaders(db) {
     if (buildNumber) {
       headers['X-Kiosk-Build-Number'] = buildNumber;
     }
+    if (serialNo) headers['X-Kiosk-Serial'] = serialNo;
+    if (marka) headers['X-Kiosk-Vendor'] = marka;
+    if (model) headers['X-Kiosk-Model'] = model;
   }
   return headers;
 }

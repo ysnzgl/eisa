@@ -155,6 +155,14 @@ class KioskIdleAudioSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class CihazOzetSerializer(serializers.ModelSerializer):
+    eczane_ad = serializers.CharField(source="eczane.ad", read_only=True)
+
+    class Meta:
+        model = FizikselCihaz
+        fields = ("id", "seri_no", "marka", "model", "ekran_boyutu", "aktif", "eczane", "eczane_ad")
+
+
 class KioskSerializer(serializers.ModelSerializer):
     """Kiosk serileştiricisi. uygulama_anahtari salt-okunur (server uretir)."""
 
@@ -163,6 +171,8 @@ class KioskSerializer(serializers.ModelSerializer):
     il_adi     = serializers.CharField(source="eczane.il.ad", read_only=True)
     ilce_id    = serializers.IntegerField(source="eczane.ilce_id", read_only=True)
     ilce_adi   = serializers.CharField(source="eczane.ilce.ad", read_only=True)
+    fiziksel_cihaz = CihazOzetSerializer(read_only=True, allow_null=True)
+    fiziksel_cihaz_id = serializers.IntegerField(write_only=True, required=False, min_value=1)
     atama_gecmisi = serializers.SerializerMethodField()
     idle_audio_files = KioskIdleAudioSerializer(many=True, read_only=True)
 
@@ -172,6 +182,10 @@ class KioskSerializer(serializers.ModelSerializer):
         ).data
 
     def validate(self, attrs):
+        if self.instance is None and "fiziksel_cihaz_id" not in attrs:
+            raise serializers.ValidationError({"fiziksel_cihaz_id": "Kayıtlı cihaz seçin."})
+        if self.instance and "fiziksel_cihaz_id" in attrs:
+            raise serializers.ValidationError({"fiziksel_cihaz_id": "Cihaz eşleştirme işlemini kullanın."})
         if self.instance and "eczane" in attrs and attrs["eczane"].pk != self.instance.eczane_id:
             raise serializers.ValidationError({"eczane": "Eczane değişikliği için Başka Eczaneye Taşı işlemini kullanın."})
         values = {
@@ -205,6 +219,7 @@ class KioskSerializer(serializers.ModelSerializer):
     class Meta:
         model = Kiosk
         fields = [
+            "fiziksel_cihaz", "fiziksel_cihaz_id",
             "id",
             "eczane",
             "eczane_adi",
@@ -292,6 +307,13 @@ class KioskProvisioningRequestSerializer(serializers.ModelSerializer):
     alanları bu serializer'a EKLENMEZ.
     """
 
+    fiziksel_cihaz = CihazOzetSerializer(source="kiosk.fiziksel_cihaz", read_only=True, allow_null=True)
+    bildirilen_seri = serializers.SerializerMethodField()
+
+    def get_bildirilen_seri(self, obj):
+        from .device_inventory import bildirilen_seri
+        return bildirilen_seri(obj.device_metadata)
+
     approved_by_username = serializers.CharField(
         source="approved_by.username", read_only=True, default=None
     )
@@ -308,7 +330,7 @@ class KioskProvisioningRequestSerializer(serializers.ModelSerializer):
             "id",
             "mac_adresi",
             "hostname",
-            "device_metadata",
+            "device_metadata", "fiziksel_cihaz", "bildirilen_seri",
             "status",
             "first_seen_at",
             "last_seen_at",
@@ -325,6 +347,16 @@ class KioskProvisioningRequestSerializer(serializers.ModelSerializer):
 
 
 class FizikselCihazSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        from .device_inventory import silme_engeli
+        data["silme_engeli"] = silme_engeli(instance)
+        if hasattr(instance, "sozlesme_planlari"):
+            from apps.abonelik.services import cihaz_baglantilari
+
+            data["sozlesmeler"] = cihaz_baglantilari(instance.sozlesme_planlari)
+        return data
+
     eczane_ad = serializers.CharField(source="eczane.ad", read_only=True, default="")
     kiosk_ad = serializers.CharField(source="kiosk.ad", read_only=True, default="")
     kiosk_mac = serializers.CharField(source="kiosk.mac_adresi", read_only=True, default="")

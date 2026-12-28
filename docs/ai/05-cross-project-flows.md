@@ -1,5 +1,15 @@
 # Cross-Project Flows — Backend ↔ web_panels ↔ kiosk_edge
 
+## Yayın ve önceki sözleşmeler (2026-12-28)
+
+Eczane şablonu yayınlandığında mevcut sözleşmeler değişmez. Yönetici Sözleşmeler listesinden **Yeni sözleşmeyi uygula** işlemini başlattığında sunucu kapsamı, sürümü ve belge içeriğini yeniden kontrol eder. İptal edilmiş, silinmiş veya süresi bitmiş sözleşmeler kapsam dışıdır.
+
+- Onaysız standart sözleşmede önceki kopya arşivlenir, bekleyen SMS geçersizleşir ve belge yenilenir.
+- Özel metinli veya onaylı kayıtta önce revizyon taslağı hazırlanır. Yönetici uygulamayı onaylayana kadar mevcut belge geçerlidir. Uygulama sonrası yeni SMS onayı veya ıslak imza gerekir.
+- Sponsorlukta seçilen her belge için aynı kampanyaya bağlı ayrı taslak oluşturulur.
+
+Bu işlemler faturaları ve ödeme tarihlerini değiştirmez. [Belge Merkezi rehberi](../belge-merkezi.md).
+
 ## Silinen sözleşmeler (2026-12-13)
 
 Yönetici sözleşmeyi sildiğinde bekleyen SMS geçersizleşir, eczacı ve faturalama sorguları kaydı dışlar. Önceki faturalar ve tahsilatlar korunur. Yönetici geri alırken tarih çakışması denetlenir. Aktif sözleşmenin eksik dönemleri sonraki faturalama işinde işlenir.

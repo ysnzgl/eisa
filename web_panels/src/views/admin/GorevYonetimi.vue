@@ -332,7 +332,8 @@ onMounted(loadData);
 }
 
 .gorev-form :deep(textarea.eisa-field) {
-  min-height: 320px;
+  min-height: 220px;
+  max-height: 42vh;
 }
 
 .center-state {
@@ -388,6 +389,15 @@ onMounted(loadData);
   display: flex;
   flex-direction: column;
   gap: .95rem;
+  flex: 1;
+  min-height: 0;
+}
+
+.gorev-modal > form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .gorev-form label {
@@ -430,7 +440,16 @@ onMounted(loadData);
 
 .gorev-modal {
   width: calc(100vw - 2rem);
-  max-width: 960px;
+  max-width: 1100px;
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+}
+
+.gorev-form :deep(.attachments) {
+  padding: .9rem;
+  border: 1px solid #e5e7eb;
+  border-radius: .75rem;
+  background: #f9fafb;
 }
 
 .gorev-panel-note {
@@ -447,7 +466,7 @@ onMounted(loadData);
   }
 
   .gorev-form :deep(textarea.eisa-field) {
-    min-height: 240px;
+    min-height: 180px;
   }
 
   .content-editor-meta {

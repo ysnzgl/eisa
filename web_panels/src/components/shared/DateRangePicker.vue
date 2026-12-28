@@ -6,6 +6,7 @@
  * Layout: [Başlangıç] + [Süre N] [Gün/Ay/Yıl] = [Bitiş]
  */
 import { ref, watch } from 'vue';
+import { addDateDuration, dateDuration } from '../../lib/dateTime';
 
 const props = defineProps({
   start: { type: String, default: '' },
@@ -13,22 +14,17 @@ const props = defineProps({
 });
 const emit = defineEmits(['update:start', 'update:end']);
 
-const localStart = ref(props.start);
+const localStart = ref('');
 const durValue   = ref(10);
 const durUnit    = ref('days');
-const localEnd   = ref(props.end);
+const localEnd   = ref('');
 
 // Recalculate end date from start + duration
 function calcEnd() {
-  if (!localStart.value || !durValue.value) return;
-  const d = new Date(localStart.value);
-  if (!isNaN(d)) {
-    if (durUnit.value === 'days')   d.setDate(d.getDate() + durValue.value);
-    if (durUnit.value === 'months') d.setMonth(d.getMonth() + durValue.value);
-    if (durUnit.value === 'years')  d.setFullYear(d.getFullYear() + durValue.value);
-    localEnd.value = d.toISOString().slice(0, 16);
-    emit('update:end', localEnd.value);
-  }
+  const end = addDateDuration(localStart.value, durValue.value, durUnit.value);
+  if (!end) return;
+  localEnd.value = end;
+  emit('update:end', end);
 }
 
 function onStartChange() {
@@ -38,13 +34,19 @@ function onStartChange() {
 
 function onDurChange() {
   const n = Number(durValue.value);
-  if (n < 1 || isNaN(n)) return;
+  if (n <= 0 || isNaN(n)) return;
   calcEnd();
 }
 
-// Sync from parent when editing existing campaign
-watch(() => props.start, (v) => { if (v && v !== localStart.value) { localStart.value = v; calcEnd(); } });
-watch(() => props.end,   (v) => { if (v && v !== localEnd.value)   { localEnd.value   = v; } });
+// Kayıt yüklemek kullanıcı değişikliği değildir: hiçbir tarih güncellemesi yayınlama.
+watch(() => [props.start, props.end], ([start, end]) => {
+  if (start === localStart.value && end === localEnd.value) return;
+  localStart.value = start;
+  localEnd.value = end;
+  const duration = dateDuration(start, end);
+  durValue.value = duration?.value ?? 10;
+  durUnit.value = duration?.unit ?? 'days';
+}, { immediate: true });
 </script>
 
 <template>
@@ -67,7 +69,8 @@ watch(() => props.end,   (v) => { if (v && v !== localEnd.value)   { localEnd.va
         <input
           v-model.number="durValue"
           type="number"
-          min="1"
+          :min="durUnit === 'days' ? 0.000001 : 1"
+          :step="durUnit === 'days' ? 'any' : 1"
           class="eisa-field"
           @input="onDurChange"
         />

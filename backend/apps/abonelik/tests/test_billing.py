@@ -22,7 +22,7 @@ def test_panel_acik_aktif_sozlesme(sozlesme, eczane):
 
 
 def test_panel_kisitli_odeme_gecikti(sozlesme, eczane):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 15))
     kisitli, neden = services.panel_kisitli(eczane.id)
     assert kisitli is True
     assert neden == "ODEME_GECIKTI"
@@ -128,8 +128,8 @@ def test_toplam_ay_oteleme_ile_uzar(sozlesme):
 
 
 def test_kullanim_bedeli_baslangic_oteleme_sonrasi(sozlesme):
-    # 2026-01-01 + 6 ay = 2026-07-01 (7. ay)
-    assert sozlesme.kullanim_bedeli_baslangic == dt.date(2026, 7, 1)
+    # Katılım ayı dahil 6. ay: Haziran.
+    assert sozlesme.kullanim_bedeli_baslangic == dt.date(2026, 6, 1)
 
 
 def test_bitis_tarihi_30_ay_sonra(sozlesme):
@@ -147,18 +147,18 @@ def test_oteleme_doneminde_fatura_kesilmez(sozlesme):
 
 
 def test_oteleme_sonrasi_fatura_kesilir(sozlesme):
-    # Haziran ayında prox=Temmuz; öteleme sona ermiş → Temmuz faturası kesilir
-    created = services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
+    # Haziran ayında prox=Haziran; öteleme sona ermiş → Haziran faturası kesilir
+    created = services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 15))
     assert created == 1
     f = Fatura.objects.get()
     assert f.tip == Fatura.Tip.KULLANIM_BEDELI
     assert f.tutar == Decimal("3900.00")
-    assert f.donem == "2026-07"
-    assert f.kesim_tarihi == dt.date(2026, 7, 1)
-    assert f.vade_tarihi == dt.date(2026, 7, 11)
+    assert f.donem == "2026-06"
+    assert f.kesim_tarihi == dt.date(2026, 6, 15)
+    assert f.vade_tarihi == dt.date(2026, 6, 25)
 
 
-def test_oteleme_sifir_ise_ilk_fatura_baslangic_ayinda_olur(db, eczane):
+def test_oteleme_sifir_ise_ilk_fatura_sonraki_ay_15inde_olur(db, eczane):
     sozlesme = Sozlesme.objects.create(
         eczane=eczane,
         sozlesme_tipi_ay=Sozlesme.Tip.AY_24,
@@ -177,10 +177,11 @@ def test_oteleme_sifir_ise_ilk_fatura_baslangic_ayinda_olur(db, eczane):
     )
 
     assert services.faturala_aylik_birlesik(bugun=dt.date(2026, 2, 3)) == 0
-    created = services.faturala_aylik_birlesik(bugun=dt.date(2026, 2, 15))
+    assert services.faturala_aylik_birlesik(bugun=dt.date(2026, 2, 15)) == 0
+    created = services.faturala_aylik_birlesik(bugun=dt.date(2026, 3, 15))
 
     assert created == 2
-    invoices = Fatura.objects.filter(donem="2026-02").order_by("tip")
+    invoices = Fatura.objects.all().order_by("tip")
     assert set(invoices.values_list("tip", flat=True)) == {
         Fatura.Tip.KULLANIM_BEDELI, Fatura.Tip.CIHAZ_TAKSIT,
     }
@@ -188,13 +189,13 @@ def test_oteleme_sifir_ise_ilk_fatura_baslangic_ayinda_olur(db, eczane):
 
 
 def test_kullanim_bedeli_idempotent(sozlesme):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 6))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 15))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 20))
     assert Fatura.objects.filter(tip=Fatura.Tip.KULLANIM_BEDELI, donem="2026-07").count() == 1
 
 
 def test_sozlesme_bitince_fatura_kesilmez(sozlesme):
-    assert services.faturala_kullanim_bedeli(bugun=dt.date(2028, 6, 1)) == 24
+    assert services.faturala_kullanim_bedeli(bugun=dt.date(2028, 6, 15)) == 25
     # Bitiş 2028-07-01 sonrasında yeni dönem doğmaz.
     created = services.faturala_kullanim_bedeli(bugun=dt.date(2028, 8, 3))
     assert created == 0
@@ -233,8 +234,8 @@ def test_satilik_ciha_planinda_pesin_ve_taksit_ayrisi_yansir(cihaz_plani):
 
 
 def test_cihaz_taksiti_ardisik_donemler(cihaz_plani):
-    c1 = services.faturala_cihaz_taksit(bugun=dt.date(2026, 1, 3))
-    c2 = services.faturala_cihaz_taksit(bugun=dt.date(2026, 2, 3))
+    c1 = services.faturala_cihaz_taksit(bugun=dt.date(2026, 2, 15))
+    c2 = services.faturala_cihaz_taksit(bugun=dt.date(2026, 3, 15))
     assert c1 == 1 and c2 == 1
     faturalar = Fatura.objects.filter(tip=Fatura.Tip.CIHAZ_TAKSIT).order_by("taksit_no")
     assert [f.taksit_no for f in faturalar] == [1, 2]
@@ -242,10 +243,10 @@ def test_cihaz_taksiti_ardisik_donemler(cihaz_plani):
 
 
 def test_abonelik_otelemesi_cihaz_taksitlerini_biriktirmez(cihaz_plani, sozlesme):
-    created = services.faturala_aylik_birlesik(bugun=dt.date(2026, 7, 1))
-    assert created == 5  # Ocak-Nisan cihaz, Temmuz abonelik
+    created = services.faturala_aylik_birlesik(bugun=dt.date(2026, 6, 15))
+    assert created == 5  # Ocak-Nisan cihaz, Haziran abonelik
 
-    f = Fatura.objects.get(tip=Fatura.Tip.KULLANIM_BEDELI, donem="2026-07")
+    f = Fatura.objects.get(tip=Fatura.Tip.KULLANIM_BEDELI, donem="2026-06")
     assert f.tutar == Decimal("3900.00")
     assert Fatura.objects.filter(tip=Fatura.Tip.CIHAZ_TAKSIT).count() == 4
     assert f.kalemler.count() == 1
@@ -256,7 +257,7 @@ def test_abonelik_otelemesi_cihaz_taksitlerini_biriktirmez(cihaz_plani, sozlesme
 
 @pytest.fixture
 def cihaz_plani_otelemeli(db, sozlesme):
-    # Abonelik ötelemesi 6 (ilk abonelik 2026-07), cihaz ötelemesi 1 (ilk cihaz 2026-02).
+    # Abonelik ötelemesi 6 (ilk abonelik 2026-06), cihaz ötelemesi 1 (ilk cihaz 2026-02).
     return CihazOdemePlani.objects.create(
         sozlesme=sozlesme,
         pesin_fiyat=Decimal("120000.00"),
@@ -270,7 +271,7 @@ def cihaz_plani_otelemeli(db, sozlesme):
 
 def test_cihaz_otelemesi_abonelikten_once_tek_cihaz_faturasi(cihaz_plani_otelemeli):
     # prox=2026-02: cihaz vadesi geldi, abonelik henüz gelmedi → tek kalemli cihaz faturası.
-    created = services.faturala_aylik_birlesik(bugun=dt.date(2026, 2, 1))
+    created = services.faturala_aylik_birlesik(bugun=dt.date(2026, 2, 15))
     assert created == 1
     f = Fatura.objects.get(tip=Fatura.Tip.CIHAZ_TAKSIT, donem="2026-02")
     assert f.kalemler.count() == 1
@@ -281,8 +282,8 @@ def test_cihaz_otelemesi_abonelikten_once_tek_cihaz_faturasi(cihaz_plani_oteleme
 def test_cihaz_ve_abonelik_kesisince_ayri_faturalar(cihaz_plani_otelemeli):
     # Şubat-Haziran cihaz faturaları; Temmuz'da abonelik ve cihaz ayrı faturalar.
     for ay in range(2, 7):
-        services.faturala_aylik_birlesik(bugun=dt.date(2026, ay, 1))
-    created = services.faturala_aylik_birlesik(bugun=dt.date(2026, 7, 1))
+        services.faturala_aylik_birlesik(bugun=dt.date(2026, ay, 15))
+    created = services.faturala_aylik_birlesik(bugun=dt.date(2026, 7, 15))
     assert created == 2
     july = Fatura.objects.filter(donem="2026-07")
     assert set(july.values_list("tip", flat=True)) == {
@@ -298,10 +299,10 @@ def test_abonelik_faturasi_kesimden_on_takvim_gunu_sonra_vadeli(db, eczane):
         baslangic_tarihi=dt.date(2026, 11, 6), oteleme_ay=0,
         aylik_kullanim_bedeli=Decimal("1000.00"), kdv_orani=20,
     )
-    assert services.faturala_aylik_birlesik(bugun=dt.date(2026, 11, 6), sozlesme_id=s.id) == 1
+    assert services.faturala_aylik_birlesik(bugun=dt.date(2026, 12, 15), sozlesme_id=s.id) == 1
     f = Fatura.objects.get(sozlesme=s, tip=Fatura.Tip.KULLANIM_BEDELI)
-    assert f.kesim_tarihi == dt.date(2026, 11, 6)
-    assert f.vade_tarihi == dt.date(2026, 11, 16)
+    assert f.kesim_tarihi == dt.date(2026, 12, 15)
+    assert f.vade_tarihi == dt.date(2026, 12, 25)
     assert f.matrah == Decimal("1000.00")
     assert f.kdv_tutari == Decimal("200.00")
     assert f.tutar == Decimal("1200.00")
@@ -318,10 +319,10 @@ def test_abonelik_ve_cihaz_otelemesi_bagimsizdir(db, eczane):
         pesin_fiyat=Decimal("6000.00"), taksit_sayisi=1, oteleme_ay=0,
         baslangic_tarihi=dt.date(2026, 1, 8),
     )
-    services.faturala_aylik_birlesik(bugun=dt.date(2026, 1, 8), sozlesme_id=s.id)
+    services.faturala_aylik_birlesik(bugun=dt.date(2026, 2, 15), sozlesme_id=s.id)
     ocak = Fatura.objects.get(sozlesme=s, donem="2026-01")
     assert list(ocak.kalemler.values_list("tip", flat=True)) == [FaturaKalemi.KalemTip.CIHAZ_TAKSIT]
-    services.faturala_aylik_birlesik(bugun=dt.date(2026, 3, 8), sozlesme_id=s.id)
+    services.faturala_aylik_birlesik(bugun=dt.date(2026, 3, 15), sozlesme_id=s.id)
     mart = Fatura.objects.get(sozlesme=s, donem="2026-03")
     assert list(mart.kalemler.values_list("tip", flat=True)) == [FaturaKalemi.KalemTip.ABONELIK]
     assert p.oteleme_ay == 0
@@ -338,7 +339,7 @@ def test_ayni_ayda_iki_cihaz_plani_ayri_faturalanir(db, eczane):
         baslangic_tarihi=dt.date(2026, 1, 8),
     ) for amount in ("6000.00", "8000.00")]
 
-    assert services.faturala_ayri(bugun=dt.date(2026, 1, 8), sozlesme_id=s.id) == 2
+    assert services.faturala_ayri(bugun=dt.date(2026, 2, 15), sozlesme_id=s.id) == 3
     invoices = Fatura.objects.filter(tip=Fatura.Tip.CIHAZ_TAKSIT, donem="2026-01")
     assert invoices.count() == 2
     assert set(invoices.values_list("cihaz_plani_id", flat=True)) == {p.id for p in plans}
@@ -355,7 +356,7 @@ def test_ayri_faturalama_son_taksitte_plani_tamamlar(db, eczane):
         baslangic_tarihi=dt.date(2026, 1, 8),
     )
 
-    services.faturala_ayri(bugun=dt.date(2026, 2, 8), sozlesme_id=s.id)
+    services.faturala_ayri(bugun=dt.date(2026, 3, 15), sozlesme_id=s.id)
 
     plan.refresh_from_db()
     assert plan.durum == CihazOdemePlani.Durum.TAMAMLANDI
@@ -363,14 +364,14 @@ def test_ayri_faturalama_son_taksitte_plani_tamamlar(db, eczane):
 
 
 def test_cihaz_taksiti_idempotent_ayni_ay(cihaz_plani):
-    services.faturala_cihaz_taksit(bugun=dt.date(2026, 1, 2))
-    services.faturala_cihaz_taksit(bugun=dt.date(2026, 1, 5))
+    services.faturala_cihaz_taksit(bugun=dt.date(2026, 2, 15))
+    services.faturala_cihaz_taksit(bugun=dt.date(2026, 2, 20))
     assert Fatura.objects.filter(tip=Fatura.Tip.CIHAZ_TAKSIT, donem="2026-01").count() == 1
 
 
 def test_cihaz_taksiti_dolunca_plan_tamamlanir(cihaz_plani):
     for ay in range(1, 6):  # 5 ay → 4 taksit + 1 boş
-        services.faturala_cihaz_taksit(bugun=dt.date(2026, ay, 3))
+        services.faturala_cihaz_taksit(bugun=dt.date(2026, ay, 15))
     cihaz_plani.refresh_from_db()
     assert cihaz_plani.durum == CihazOdemePlani.Durum.TAMAMLANDI
     assert Fatura.objects.filter(tip=Fatura.Tip.CIHAZ_TAKSIT).count() == 4
@@ -379,36 +380,36 @@ def test_cihaz_taksiti_dolunca_plan_tamamlanir(cihaz_plani):
 # ── Gecikme + erişim kilidi ─────────────────────────────────────────────────
 
 def test_gecikmis_fatura_isaretlenir(sozlesme):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 15))
     f = Fatura.objects.get()
-    assert services.guncelle_gecikmis_faturalar(bugun=dt.date(2026, 7, 11)) == 0
-    updated = services.guncelle_gecikmis_faturalar(bugun=dt.date(2026, 7, 12))
+    assert services.guncelle_gecikmis_faturalar(bugun=dt.date(2026, 6, 25)) == 0
+    updated = services.guncelle_gecikmis_faturalar(bugun=dt.date(2026, 6, 26))
     assert updated == 1
     f.refresh_from_db()
     assert f.durum == Fatura.Durum.GECIKTI
 
 
 def test_erisim_grace_icinde_acik(sozlesme, eczane):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
-    assert services.eczane_erisim_kapali(eczane.id, bugun=dt.date(2026, 7, 18)) is False
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 15))
+    assert services.eczane_erisim_kapali(eczane.id, bugun=dt.date(2026, 7, 1)) is False
 
 
 def test_erisim_grace_sonrasi_kapali(sozlesme, eczane):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
-    assert services.eczane_erisim_kapali(eczane.id, bugun=dt.date(2026, 7, 20)) is True
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 15))
+    assert services.eczane_erisim_kapali(eczane.id, bugun=dt.date(2026, 7, 3)) is True
 
 
 def test_odeme_erisimi_acar(sozlesme, eczane):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 15))
     f = Fatura.objects.get()
     services.ode_fatura(f)
     f.refresh_from_db()
     assert f.durum == Fatura.Durum.ODENDI
-    assert services.eczane_erisim_kapali(eczane.id, bugun=dt.date(2026, 7, 20)) is False
+    assert services.eczane_erisim_kapali(eczane.id, bugun=dt.date(2026, 7, 3)) is False
 
 
 def test_odenmis_fatura_tekrar_odenemez(sozlesme):
-    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 7, 1))
+    services.faturala_kullanim_bedeli(bugun=dt.date(2026, 6, 15))
     f = Fatura.objects.get()
     services.ode_fatura(f)
     with pytest.raises(ValueError):
@@ -580,7 +581,7 @@ def test_aktif_fiyat_en_guncel_gecerli(db):
         abonelik_bedeli=Decimal("4200.00"), cihaz_kira_bedeli=Decimal("600.00"),
         gecerlilik_baslangic=dt.date(2026, 6, 1),
     )
-    f = services.aktif_fiyat(bugun=dt.date(2026, 7, 1))
+    f = services.aktif_fiyat(bugun=dt.date(2026, 7, 15))
     assert f.abonelik_bedeli == Decimal("4200.00")
     # Gelecekteki tarih henüz geçerli değil.
     f2 = services.aktif_fiyat(bugun=dt.date(2026, 3, 1))
@@ -599,12 +600,12 @@ def test_cihaz_kira_faturalanir(db, eczane):
         baslangic_tarihi=dt.date(2026, 1, 1), durum=Sozlesme.Durum.AKTIF,
         cihaz_durumu=Sozlesme.CihazDurum.KIRALIK, cihaz_kira_bedeli=Decimal("750.00"),
     )
-    # Aralık’ta çalıştırılır → Ocak 2026 faturası 1 ay önceden kesilir
-    created = services.faturala_cihaz_kira(bugun=dt.date(2025, 12, 3))
+    # Katılım ayı atlanır; ilk kira faturası Şubat 15 / 25 takvimindedir.
+    created = services.faturala_cihaz_kira(bugun=dt.date(2026, 2, 15))
     assert created == 1
     f = Fatura.objects.get(tip=Fatura.Tip.CIHAZ_KIRA)
     assert f.tutar == Decimal("750.00")
-    assert f.donem == "2026-01"
+    assert f.donem == "2026-02"
 
 
 def test_cihaz_kira_idempotent(db, eczane):
@@ -613,13 +614,13 @@ def test_cihaz_kira_idempotent(db, eczane):
         baslangic_tarihi=dt.date(2026, 1, 1), durum=Sozlesme.Durum.AKTIF,
         cihaz_durumu=Sozlesme.CihazDurum.KIRALIK, cihaz_kira_bedeli=Decimal("750.00"),
     )
-    services.faturala_cihaz_kira(bugun=dt.date(2025, 12, 3))
-    services.faturala_cihaz_kira(bugun=dt.date(2025, 12, 6))
-    assert Fatura.objects.filter(tip=Fatura.Tip.CIHAZ_KIRA, donem="2026-01").count() == 1
+    services.faturala_cihaz_kira(bugun=dt.date(2026, 2, 15))
+    services.faturala_cihaz_kira(bugun=dt.date(2026, 2, 20))
+    assert Fatura.objects.filter(tip=Fatura.Tip.CIHAZ_KIRA, donem="2026-02").count() == 1
 
 
 def test_satilik_cihaz_kira_faturalanmaz(sozlesme):
-    created = services.faturala_cihaz_kira(bugun=dt.date(2026, 1, 3))
+    created = services.faturala_cihaz_kira(bugun=dt.date(2026, 2, 15))
     assert created == 0
 
 
@@ -636,6 +637,8 @@ def test_talep_yeni_onay_detayli_sozlesme(db, eczane):
         eczane=eczane, talep_tipi=SozlesmeTalebi.Tip.YENI,
         istenen_tur=Sozlesme.Tur.STANDART, istenen_tip_ay=24,
     )
+    from apps.pharmacies.models import FizikselCihaz
+    device = FizikselCihaz.objects.create(seri_no="PC-02", model="FHD kiosk", ekran_boyutu="15.6")
     services.karar_ver_talep(t, onayla=True, detail_data={
         "baslangic_tarihi": dt.date(2026, 2, 1),
         "oteleme_ay": 3,
@@ -643,7 +646,7 @@ def test_talep_yeni_onay_detayli_sozlesme(db, eczane):
         "pesin_fiyat": "40000.00",
         "vade_farki_orani": "20.00",
         "taksit_sayisi": 4,
-        "cihaz_planlari": [{"tip": "SATILIK", "cihaz_bilgisi": "15.6 inç FHD kiosk", "taksit_sayisi": 4}],
+        "cihaz_planlari": [{"tip": "SATILIK", "cihazlar": [device.pk], "taksit_sayisi": 4}],
     })
     s = Sozlesme.objects.get(eczane=eczane, durum=Sozlesme.Durum.AKTIF)
     assert s.oteleme_ay == 3
@@ -652,13 +655,15 @@ def test_talep_yeni_onay_detayli_sozlesme(db, eczane):
 
 
 def test_talep_yeni_onay_tahsis_cihaz(db, eczane):
+    from apps.pharmacies.models import FizikselCihaz
+    device = FizikselCihaz.objects.create(seri_no="PC-03", model="K21")
     t = SozlesmeTalebi.objects.create(
         eczane=eczane, talep_tipi=SozlesmeTalebi.Tip.YENI,
         istenen_tur=Sozlesme.Tur.STANDART, istenen_tip_ay=24,
     )
     services.karar_ver_talep(t, onayla=True, detail_data={
         "cihaz_durumu": "TAHSIS",
-        "cihaz_planlari": [{"tip": "TAHSIS", "adet": 1}],
+        "cihaz_planlari": [{"tip": "TAHSIS", "cihazlar": [device.pk]}],
     })
     s = Sozlesme.objects.get(eczane=eczane, durum=Sozlesme.Durum.AKTIF)
     assert s.cihaz_durumu == "TAHSIS"

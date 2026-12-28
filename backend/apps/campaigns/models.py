@@ -74,12 +74,17 @@ class SponsorlukTarifesi(BaseModel):
         ECZANE = "ECZANE", "Eczane Sponsorluğu"
         BOLGE = "BOLGE", "Bölge Sponsorluğu"
 
+    class Ucretlendirme(models.TextChoices):
+        SABIT = "SABIT", "Sabit bedel"
+        CIHAZ_BASI = "CIHAZ_BASI", "Cihaz başı ücret"
+
     kod = models.CharField(max_length=40)
     ad = models.CharField(max_length=160)
     tur = models.CharField(max_length=12, choices=Tur.choices)
     min_cihaz = models.PositiveSmallIntegerField(default=1)
     max_cihaz = models.PositiveSmallIntegerField(null=True, blank=True)
     brut_bedel = models.DecimalField(max_digits=14, decimal_places=2)
+    ucretlendirme = models.CharField(max_length=12, choices=Ucretlendirme.choices, default=Ucretlendirme.SABIT)
     kdv_orani = models.PositiveSmallIntegerField(default=20)
     gecerlilik_baslangic = models.DateField(db_index=True)
     gecerlilik_bitis = models.DateField(null=True, blank=True, db_index=True)

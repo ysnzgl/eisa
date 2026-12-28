@@ -1,5 +1,11 @@
 # Backend — Django 5 + DRF + PostgreSQL
 
+## Belge Merkezi (2026-12-28)
+
+`apps.belgeler` içinde `Dosya` belgeyi, `Surum` ana metin ve eklerin birlikte kaydedilen sürümünü, `SozlesmeBelgesi` sözleşmenin kullandığı sürümü ve `OncekiSozlesme` önceki kopyayı tutar. Geçişler hazır taslakları yayınlamaz. Yeni kayıtta önce eczaneye özel yayın, ardından standart yayın aranır. Yayın yoksa mevcut Word üretimi devam eder.
+
+`revisions.py` seçilen kayıtları denetler ve eski kopyayı arşivler. ZIP içindeki kayıt bilgileri imzalı taramaların depolama anahtarlarını içerir. Depolama temizliğinde bu başvuruları koruyun. PDF üretimi ReportLab ve DejaVu kullanır. [Kurulum ve doğrulama](../belge-merkezi.md).
+
 ## Sözleşme arşivi (2026-12-13)
 
 `Sozlesme.objects` yalnız silinmemiş kayıtları döndürür. Yönetici arşivi `tum_kayitlar` kullanır. Silme ve dönem üretimi aynı sözleşme satırını kilitler. Eski faturalar ve onay kanıtı korunur. Yeni sözleşmelerde ilk planlanan vade geçmişte olabilir, gerçek kesim her zaman fiili gündür.
@@ -14,7 +20,7 @@ Yeni sürüm `2026-12-13-v2.1` Ek-1 E'de 10 takvim günü vade kullanır. Günl�
 
 ## Sözleşme v2 ve SMS onayı (2026-12-13)
 
-Yeni sözleşmeler `2026-12-13-v2` sürüm/tarih ve Ek-1/Ek-2 DOCX kopyalarıyla oluşturulur. `contract_versions`, `contract_v2`, `contract_approval` modülleri; migration `abonelik.0026/0027`. Önemli hükümler kabulü + süreli, deneme/gönderim sınırlı SMS kodu; sürüm, hash, IP, cihaz ve zaman kanıtı. Onaylı koşullar/planlar düzenlenemez. Ek-2 yüklemesi ana sözleşmenin onayını değiştirmez. Sözleşme yalnız Word (DOCX) olarak indirilir; PDF dönüşümü ve LibreOffice 2026-12-15'te kaldırıldı (imaj boyutu). SMS sağlayıcısı henüz seçilmedi; yapılandırma yokken onay kapalıdır. [Ayrıntı ve kurulum](../abonelik-sozlesme-v2-2026-12-13.md).
+İlk v2 kayıtları `2026-12-13-v2` sürüm/tarih ve Ek-1/Ek-2 DOCX kopyalarıyla oluşturulur. `contract_versions`, `contract_v2`, `contract_approval` modülleri; migration `abonelik.0026/0027`. Önemli hükümler kabulü + süreli, deneme/gönderim sınırlı SMS kodu; sürüm, hash, IP, cihaz ve zaman kanıtı. Onaylı koşullar/planlar düzenlenemez. Ek-2 yüklemesi ana sözleşmenin onayını değiştirmez. DOCX ve PDF çıktıları LibreOffice gerektirmez. SMS sağlayıcısı henüz seçilmedi; yapılandırma yokken onay kapalıdır. [Ayrıntı ve kurulum](../abonelik-sozlesme-v2-2026-12-13.md).
 
 ## Abonelik sözleşmesi ve sponsorluk mali akışı (2026-11-08)
 
@@ -368,7 +374,7 @@ Notlar (QR contract, 2026-07-20):
 
 **JWT ayarları:** `core_api/settings.py` içinde `SIMPLE_JWT` dict (access/refresh token TTL, algorithm, vb.)
 
-**Loglama (2026-07-16):** Dosyaya YAZILMAZ; JSON stdout. Env: `LOG_LEVEL`, `LOG_FORMAT`, `SERVICE_NAME`, `APP_ENV`, `APP_VERSION`. Middleware: `apps.core.logging.middleware.CorrelationIdMiddleware` + `RequestLoggingMiddleware`. Formatter: `apps.core.logging.formatters.JsonFormatter`. Detay: [docs/operations/logging.md](../operations/logging.md). Ek endpoint'ler: `POST /api/kiosk/v1/diagnostics/` (AppKey+MAC; DB'ye yazmaz, JSON log üretir), `POST /api/analytics/client-events/` (JWT; rate limited).
+**Loglama (2026-07-16):** Dosyaya YAZILMAZ; JSON stdout. Env: `LOG_LEVEL`, `LOG_FORMAT`, `SERVICE_NAME`, `APP_ENV`, `APP_VERSION`. Middleware: `apps.core.logging.middleware.CorrelationIdMiddleware` + `RequestLoggingMiddleware`. Formatter: `apps.core.logging.formatters.JsonFormatter`. Ek endpoint'ler: `POST /api/kiosk/v1/diagnostics/` (AppKey+MAC; DB'ye yazmaz, JSON log üretir), `POST /api/analytics/client-events/` (JWT; rate limited).
 
 ---
 

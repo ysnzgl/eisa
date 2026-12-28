@@ -11,6 +11,7 @@ import { toast } from 'vue-sonner';
 import HedeflemeSecici from '../../components/shared/HedeflemeSecici.vue';
 import GunlukGosterimGrafigi from '../../components/shared/GunlukGosterimGrafigi.vue';
 import { useConfirm } from '../../composables/useConfirm.js';
+import { toDateTimeLocal } from '../../lib/dateTime';
 
 const { confirm } = useConfirm();
 
@@ -69,8 +70,8 @@ async function openEdit(c) {
     name: c.name,
     media_url: c.media_url,
     object_key: c.object_key || '',
-    start_at: c.start_at?.slice(0, 16) ?? '',
-    end_at:   c.end_at?.slice(0, 16) ?? '',
+    start_at: toDateTimeLocal(c.start_at),
+    end_at:   toDateTimeLocal(c.end_at),
     duration_seconds: ALLOWED_DURATIONS.includes(c.duration_seconds) ? c.duration_seconds : 15,
     is_active: c.is_active,
     target_pharmacies: [...(c.target_pharmacies ?? [])],

@@ -1,5 +1,41 @@
 # DB and API Contracts
 
+## Kiosk ve provizyon cihaz kimliği
+
+`POST /api/pharmacies/kiosks/` için `fiziksel_cihaz_id` zorunludur. Mevcut kiosk `POST /api/pharmacies/cihazlar/{id}/eslestir/` ile bağlanır. Kiosk ve provizyon yanıtları aynı `fiziksel_cihaz` özetini içerir. Provizyonda `bildirilen_seri` seçilen kayıtla çelişirse onay geri alınır.
+
+Panel iki onay akışında da cihaz kimliğini gönderir. Eski istemciler kimlik göndermediğinde geçerli seri numarasıyla envanter kaydı bulunur veya oluşturulur. İkisi de yoksa eski akış eşleşmesiz devam eder. Sonraki donanım bildirimi veya yönetici seçimi bu kaydı tamamlayabilir. Eşleşme ve taşıma işlemleri aktif sözleşmedeki eczane ile çelişemez.
+
+## Sözleşmede cihaz seçimi
+
+`GET /api/pharmacies/cihazlar/?sozlesme_secimi=1` her cihazın `sozlesmeler` alanında geçerli sözleşmelerin kimliklerini ve eczane adlarını döndürür. İptal edilmiş planlar ve silinmiş, iptal edilmiş veya süresi bitmiş sözleşmeler dışlanır. Ödeme planının tamamlanması tek başına cihazı serbest bırakmaz. Kayıt sırasında fiziksel cihaz satırı kilitlenir ve bağlantılar yeniden kontrol edilir.
+
+## Cihaz teslim tutanağı (2026-12-28)
+
+`belgeler.0003_teslim_tutanagi` her sözleşme için ayrı numaralandırılmış form, şablon, HTML, PDF ve DOCX kopyalarını saklar. Yönetici listesi `teslim_surumu` değerini döndürür.
+
+- `GET /api/abonelik/sozlesmeler/{id}/teslim-formu/` formu, sürümü, kontrol listesini ve geçmişi verir. `?surum=1` ilk PDF’yi açar.
+- Aynı adrese POST ile `version`, `eden`, `gorev`, `telefon`, `alan`, `tarih`, `kontroller`, `hasar`, `aciklama` gönderilir. `telefon` tam 10 rakam olmalıdır. İlk kayıt için sürüm 0’dır. Satır kilidi altında eski sürümle kayıt reddedilir.
+- `islak-imza-yukle/` için `belge_turu=EK2` ve güncel `teslim_surumu` gönderilir. İmzalı tarama tekrar yüklenemez. Eczacı yalnız kendi sözleşmesinin teslim çıktısını okuyabilir.
+
+## Belge Merkezi API’si (2026-12-28)
+
+`belgeler.0001_initial` ve `belgeler.0002_oncekisozlesme` sonrasında süper yönetici aşağıdaki uçları kullanır.
+
+| İstek | İşlev |
+| --- | --- |
+| `GET /api/belgeler/` | Belge listesi ve düzenleme verileri |
+| `GET /api/belgeler/?fields=1` | Editör ipuçları için şirket ve varsa seçilen `contract` veya `campaign` değerlerini düz metin olarak döndürür. `sample=1` sözleşme seçilmediğinde örnek eczane verileri sağlar. |
+| `POST /api/belgeler/` | `action` alanıyla içe aktarma, kontrol ve çıktı (`import`, `check`, `pdf`, `docx`, `diff`), sürüm işlemleri (`save`, `publish`, `apply`), kabul, kilitleme veya teslim (`accept`, `final`, `delivery`) |
+| `GET /api/belgeler/{id}/` | İçerik ve geçmiş. `?rev=` sürüm kaydının kimliğini alır. Kilitli çıktı için `?format_name=pdf` veya `?format_name=docx` kullanılır. |
+| `GET /api/belgeler/arsiv/{id}/` | Önceki kopyanın PDF’si. `download=zip` arşivi, `files` tarama listesini, `signed` ve `delivery` ilgili imzalı dosyayı getirir. |
+
+Mevcut dosyada `id` ve `version` ile eşzamanlı değişiklikler denetlenir. Eczane şablonunu yayınlayan panel hedef göndermez. Sözleşmeler listesi `GET /api/belgeler/?updates=1` ile farklı içerikleri ve bekleyen revizyonları alır. `action=applyLatest` için `contract` ve listeden gelen `update` nesnesi gönderilir. Özel metinlerde `overwrite=true` gerekir. Korumalı revizyonu tamamlamak için `action=apply` ve `confirmRevision=true` kullanılır. Sponsorluk yayınında seçilen belgeler `targets` ve sürüm numaraları `expected` ile gönderilir.
+
+### Sözleşme çıktısı
+
+Yönetici `GET /api/abonelik/sozlesmeler/{id}/belge-olustur/`, eczacı kendi kaydı için `GET /api/abonelik/sozlesmelerim/{id}/belge-olustur/` kullanır. `belge_turu=EK1` ana metin ve Ek-1’i, `belge_turu=EK2` teslim tutanağını verir. İkisi de `dosya_tipi=docx` veya `dosya_tipi=pdf` destekler. Birleşik çıktı için `belge_turu=TUM&dosya_tipi=pdf` kullanılır. İmzalı taramalar ayrı tutulur. [Kullanım ve arşiv](../belge-merkezi.md).
+
 ## Ürün kutusu, manuel fatura ve vergi daireleri (2026-12-14)
 
 Ücretli ürün kutusu şemasını kullanmış ortamlarda `campaigns.0039` önce eski kayıtları kontrol eder. Kayıt varsa şema değişikliğini durdurur. [Geçiş koşulları](08-dooh-advertising.md).
@@ -28,7 +64,7 @@
 - `Sozlesme`: sürüm tarihi, forma ait eczane/iletişim/banka/depozito/teslim alanları, iki DOCX snapshot, kabul öncesi özgün DOCX, belge hash'i ve onay kanıtı. `SozlesmeSMSDogrulama`: hash'lenmiş kod, süre/deneme/gönderim sınırları, bağlı kullanıcı/telefon/belge. Migration `0026/0027` eski sürümleri dönüştürmez.
 - `cihaz_planlari`: `ilk_taksit_tarihi`, `taksit_gunu`, salt okunur `birim_satis_bedeli`; v2 satışta peşin/2/4, kullanım ötelemesi 0–6. Sabit Ek-1 matrisi uygulanır.
 - Eczacı `POST /api/abonelik/sozlesmelerim/{id}/onay-kodu/`: `{belge_hash, onemli_hukumler_okundu:true}` → maskeli telefon + süreler. `onayla/`: aynı alanlar + `kod`; yalnız kendi eczanesi, etkin kayıt, güncel belge.
-- Admin/eczacı `belge-olustur/?belge_turu=EK1|EK2` aynı saklanan belgeyi Word (DOCX) olarak indirir; `dosya_tipi=pdf` 400 (2026-12-15, PDF dönüşümü kaldırıldı). `metin/` taslakta `belge_hash`, `sozlesme_surumu`, `metin_tarihi`, `sms_onay` içerir; onaylı metin ve Ek-2 ayrı döner.
+- `metin/` taslakta `belge_hash`, `sozlesme_surumu`, `metin_tarihi`, `sms_onay` içerir; onaylı metin ve Ek-2 ayrı döner.
 - Yeni sözleşmede ana belgeyi ıslak imzaya çevirme reddedilir. `islak-imza-yukle` Ek-2 yükleyebilir, SMS onayını etkilemez. Onaylı koşul/plan düzenleme ve silme reddedilir.
 - Sağlayıcı/proxy/PDF ayarları: [v2 uygulama notu](../abonelik-sozlesme-v2-2026-12-13.md).
 
@@ -37,9 +73,9 @@
 - `pharmacies.0019`: `FizikselCihaz` (tekil seri, marka/model/ekran, garanti, donanım değeri, opsiyonel eczane ve tekil kiosk bağı). `abonelik.0025`: cihaz ödeme planında fiziksel cihaz M2M bağı.
 - SuperAdmin `GET|POST /api/pharmacies/cihazlar/`, `GET|PATCH /{id}/`; `POST /{id}/eslestir/` gövdesi `{kiosk: id}`. Listede `eczane` stok ve o eczanenin cihazlarını, `eslesmemis` aktif eşleşmemiş cihazları filtreler.
 - Provizyon `approve` gövdesine `fiziksel_cihaz_id` eklendi. Panelde zorunlu seçimdir; eski API istemcileri için opsiyoneldir. Eczane ve tekillik doğrulamasıyla kiosk/seri eşleştirmesi atomiktir.
-- Sözleşme `cihaz_planlari[].cihazlar` fiziksel cihaz ID listesidir; seçim varsa adetle eşit olmalıdır. Diğer eczaneye ait/pasif cihaz ve aynı istekte tekrar seçim reddedilir.
+- Her plan için `cihaz_planlari[].cihazlar` kayıtlı fiziksel cihaz kimliklerini içermelidir. Kısmi güncellemede mevcut bağlantılar korunabilir. Sunucu model, adet ve donanım değerini envanterden belirler. Diğer eczaneye ait/pasif cihaz ve aynı istekte tekrar seçim reddedilir.
 - Admin `/api/abonelik/sozlesmeler/{id}/metin/?belge_turu=EK1|EK2`, eczacı `/api/abonelik/sozlesmelerim/{id}/metin/`: yeni sürümde tam doldurulan HTML + `belge_seti`, `belge_turu`, `eksik_alanlar`.
-- Her iki rol için aynı sözleşme yolunda `belge-olustur/?belge_turu=EK1|EK2`: DOCX indirme. Eczacı sorgusu kendi eczanesiyle sınırlıdır. Eski sözleşme yeni şablonla üretilemez. İmzalı dosya indirme ayrı endpoint'tir.
+- Belge indirme seçenekleri yukarıdaki Sözleşme çıktısı bölümünde yer alır. Eski kayıtlar kendiliğinden yeni şablona geçmez.
 - Bölge/tarife kaydında `kod` artık istemci için zorunlu değildir; sunucu dahili değer üretir. Bölge başlangıcı gönderilmezse bugün kullanılır.
 
 ## İş takibi dosya contract'ı (2026-11-07)
@@ -734,7 +770,7 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 - Response 202: `{ "accepted": N }`
 - Backend gelen kayıtları **DB'ye YAZMAZ**; sanitize edip JSON log stdout'a çevirir (`logger=eisa.client`). Allow-list dışı alanlar (`password`, `token` vb.) düşürülür.
 
-**Ortak:** Tüm response'lar `X-Correlation-ID` başlığı içerir. Detay: [docs/operations/logging.md](../operations/logging.md).
+**Ortak:** Tüm response'lar `X-Correlation-ID` başlığı içerir. Detay: [Backend loglama ayarları](01-backend.md#önemli-config--env-değerleri).
 
 ---
 

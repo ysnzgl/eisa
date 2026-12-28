@@ -28,6 +28,8 @@ import EisaMultiLookup from '../../components/shared/EisaMultiLookup.vue';
 import DateRangePicker from '../../components/shared/DateRangePicker.vue';
 import HedeflemeSecici from '../../components/shared/HedeflemeSecici.vue';
 import { useConfirm } from '../../composables/useConfirm.js';
+import { sponsorshipTotal, sponsorshipDeviceCount, sponsorshipMoney } from '../../composables/sponsorshipPricing';
+import { toDateTimeLocal } from '../../lib/dateTime';
 import {
   WEEKDAYS, weekdaysText, isVideoUrl, extractCapacityError,
 } from '../../composables/useSponsorship.js';
@@ -111,8 +113,8 @@ const STEP_LABELS = ['Bilgiler', 'Medya', 'Hedefleme'];
 const saving     = ref(false);
 const stepError  = ref('');
 
-const _defaultStart = () => new Date().toISOString().slice(0, 16);
-const _defaultEnd = () => { const d = new Date(); d.setMonth(d.getMonth() + 1); return d.toISOString().slice(0, 16); };
+const _defaultStart = () => toDateTimeLocal(new Date());
+const _defaultEnd = () => { const d = new Date(); d.setMonth(d.getMonth() + 1); return toDateTimeLocal(d); };
 
 const emptyForm = () => ({
   name: '', advertiser_name: '',
@@ -127,6 +129,12 @@ const form = reactive(emptyForm());
 const ilceDetaylari = ref([]);
 
 const seciliTarife = computed(() => tariffs.value.find((x) => String(x.id) === String(form.sponsorluk_tarifesi)));
+const kayitliKampanya = computed(() => campaigns.value.find(c => c.id === editingId.value));
+const hesapTarifesi = computed(() => {
+  const c = kayitliKampanya.value;
+  return c && String(c.sponsorluk_tarifesi) === String(form.sponsorluk_tarifesi) && c.tarife_snapshot?.brut_bedel != null
+    ? c.tarife_snapshot : seciliTarife.value;
+});
 /** Bölge tarifesinin bölgesi kaydedilince hedef bölgelere otomatik eklenir. */
 const tarifeBolgesiHedefte = computed(() => seciliTarife.value?.tur === 'BOLGE' && !!form.bolge);
 const hedefVar = computed(() => tarifeBolgesiHedefte.value || [form.hedef_eczaneler, form.hedef_iller,
@@ -142,17 +150,19 @@ function openCreate() {
   Object.assign(form, emptyForm());
   ilceDetaylari.value = [];
   assignedKiosks.value = [];
+  assignedError.value = false;
   otomatikSorunlar.value = [];
   step.value = 1; stepError.value = ''; drawerOpen.value = true;
 }
 
 async function openEdit(c) {
   editingId.value = c.id;
+  assignedKiosks.value = [];
   Object.assign(form, emptyForm(), {
     name: c.name,
     advertiser_name: c.advertiser_name || '',
-    start_date: c.start_date?.slice(0, 16) ?? '',
-    end_date: c.end_date?.slice(0, 16) ?? '',
+    start_date: toDateTimeLocal(c.start_date),
+    end_date: toDateTimeLocal(c.end_date),
     status: c.status,
     sponsorluk_tarifesi: c.sponsorluk_tarifesi || '',
     bolge: c.bolge || '',
@@ -332,14 +342,18 @@ async function confirmDelete() {
 // ─── Kiosklar sekmesi (atama özeti) ───────────────────────────────────────────
 const assignedKiosks = ref([]);
 const assignedLoading = ref(false);
+const assignedError = ref(false);
+const atanmisCihazSayisi = computed(() => sponsorshipDeviceCount(assignedKiosks.value));
+const kampanyaToplami = computed(() => assignedLoading.value || assignedError.value ? null : sponsorshipTotal(hesapTarifesi.value, atanmisCihazSayisi.value));
 const otomatikSorunlar = ref([]);
 async function loadAssignedKiosks(id) {
   assignedLoading.value = true;
+  assignedError.value = false;
   try {
     const [kiosklar, sorunlar] = await Promise.all([getCampaignKiosks(id), getCampaignOtomatikAtamaSorunlari(id)]);
     assignedKiosks.value = Array.isArray(kiosklar.data) ? kiosklar.data : (kiosklar.data?.results ?? []);
     otomatikSorunlar.value = Array.isArray(sorunlar.data) ? sorunlar.data : [];
-  } catch { assignedKiosks.value = []; otomatikSorunlar.value = []; } finally { assignedLoading.value = false; }
+  } catch { assignedKiosks.value = []; otomatikSorunlar.value = []; assignedError.value = true; } finally { assignedLoading.value = false; }
 }
 
 // Kiosklara Ata modalı
@@ -352,6 +366,10 @@ const assign = reactive({
 });
 const assignPreview = ref(null);
 const assignLoading = ref(false);
+const atamaCihazSayisi = computed(() => sponsorshipDeviceCount(assignedKiosks.value, assign.kiosk_ids));
+const atamaToplami = computed(() => assignedLoading.value || assignedError.value ? null : sponsorshipTotal(kayitliKampanya.value?.tarife_snapshot, atamaCihazSayisi.value));
+
+watch(() => [assign.kiosk_ids, assign.window_start, assign.window_end, assign.count, assign.weekdays, assign.start_date, assign.end_date], () => { assignPreview.value = null; }, { deep: true });
 
 const assignKioskOptions = computed(() =>
   assignKiosksList.value.map((k) => ({
@@ -488,7 +506,7 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
           <thead>
             <tr>
               <th>Sponsorluk</th><th>Tarih Aralığı</th>
-              <th class="sd-col-num">Medya</th><th class="sd-col-num">Kiosk</th><th>Durum</th><th class="sd-col-actions"></th>
+              <th class="sd-col-num">Medya</th><th class="sd-col-num">Kiosk</th><th>Toplam tutar</th><th>Durum</th><th class="sd-col-actions"></th>
             </tr>
           </thead>
           <tbody>
@@ -511,6 +529,7 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
               </td>
               <td class="sd-col-num"><span class="sd-count"><i class="fa-solid fa-photo-film fa-fw"></i>{{ (c.creatives || []).length }}</span></td>
               <td class="sd-col-num"><span class="sd-count"><i class="fa-solid fa-display fa-fw"></i>{{ c.assigned_kiosk_count ?? 0 }}</span></td>
+              <td><strong>{{ c.fiyat_ozeti ? sponsorshipMoney(c.fiyat_ozeti.toplam_tutar) : '—' }}</strong><span v-if="c.fiyat_ozeti" class="sd-sub">KDV dahil{{ c.fiyat_ozeti.ucretlendirme === 'CIHAZ_BASI' ? ` · ${sponsorshipMoney(c.fiyat_ozeti.brut_bedel)} / cihaz` : ' · sabit bedel' }}</span></td>
               <td><span class="eisa-pill" :class="campStatus(c).cls"><span class="sd-dot"></span>{{ campStatus(c).label }}</span></td>
               <td class="sd-col-actions">
                 <div class="sd-actions">
@@ -520,7 +539,7 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
               </td>
             </tr>
             <tr v-if="!filtered.length">
-              <td colspan="6">
+              <td colspan="7">
                 <div class="sd-empty">
                   <i class="fa-solid fa-bullhorn"></i>
                   <span>{{ campaigns.length ? 'Filtreye uyan sponsorluk bulunamadı.' : 'Henüz sponsorluk tanımlanmamış.' }}</span>
@@ -584,7 +603,7 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
                   <select v-model="form.sponsorluk_tarifesi" class="eisa-field">
                     <option value="">Seçiniz…</option>
                     <option v-for="tariff in tariffs" :key="tariff.id" :value="tariff.id">
-                      {{ tariff.ad }} · {{ Number(tariff.brut_bedel).toLocaleString('tr-TR') }} TL
+                      {{ tariff.ad }} · {{ sponsorshipMoney(tariff.brut_bedel) }}{{ tariff.ucretlendirme === 'CIHAZ_BASI' ? ' / cihaz' : ' (sabit)' }}
                     </option>
                   </select>
                 </div>
@@ -611,9 +630,10 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
                     <span class="sd-media-icon"><i class="fa-solid fa-mobile-screen"></i></span>
                     <div class="sd-media-titles">
                       <span class="sd-media-label">Bekleme Ekranı Medyası *</span>
-                      <span class="sd-media-hint">Önerilen 1080×1920 (9:16) · görsel veya video</span>
+                      <span class="sd-media-hint">Dikey (9:16) · görsel veya video</span>
                     </div>
                   </div>
+                  <p class="sd-media-size">İdeal ölçü (genişlik × yükseklik): <strong>1080 × 1920 px</strong></p>
                   <label v-if="!form.creatives.length" class="sd-upload sd-upload--portrait" :class="{ 'sd-upload--busy': saving }">
                     <input type="file" accept="image/*,video/mp4,video/webm" @change="onPickFile" :disabled="saving" />
                     <i class="fa-solid fa-cloud-arrow-up sd-upload-icon"></i>
@@ -646,9 +666,10 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
                     <span class="sd-media-icon"><i class="fa-solid fa-tv"></i></span>
                     <div class="sd-media-titles">
                       <span class="sd-media-label">İşlem Ekranı Medyası</span>
-                      <span class="sd-media-hint">Önerilen 1080×768 (yatay) · opsiyonel</span>
+                      <span class="sd-media-hint">Yatay · opsiyonel</span>
                     </div>
                   </div>
+                  <p class="sd-media-size">İdeal ölçü (genişlik × yükseklik): <strong>1080 × 768 px</strong></p>
                   <p class="sd-note"><i class="fa-solid fa-circle-info fa-fw"></i><span>Kiosk kullanılırken alt şeritte gösterilir. Yüklenmezse bekleme görseli kullanılır.</span></p>
                   <div v-if="form.creatives[0]?.active_media_url" class="sd-creative sd-creative--stack">
                     <div class="sd-preview sd-preview--landscape">
@@ -751,6 +772,11 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
                   </div>
                 </div>
               </section>
+              <div v-if="hesapTarifesi" class="sd-plan" aria-live="polite">
+                <strong>Toplam tutar (KDV dahil): {{ kampanyaToplami === null ? '—' : sponsorshipMoney(kampanyaToplami) }}</strong>
+                <span v-if="hesapTarifesi.ucretlendirme === 'CIHAZ_BASI'" class="sd-note">{{ sponsorshipMoney(hesapTarifesi.brut_bedel) }} × {{ atanmisCihazSayisi }} atanmış cihaz. Hedefleme kaydedildiğinde toplam, başarıyla atanan cihazlara göre güncellenir.</span>
+                <span v-else class="sd-note">Sabit tarife bedeli.</span>
+              </div>
               <p v-if="stepError" class="sd-error"><i class="fa-solid fa-circle-exclamation fa-fw"></i><span>{{ stepError }}</span></p>
             </div>
 
@@ -788,6 +814,10 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
               <div class="sd-fieldset">
                 <label class="eisa-field-label">Kiosklar *</label>
                 <EisaMultiLookup v-model="assign.kiosk_ids" :options="assignKioskOptions" placeholder="Kiosk ara / seç…" />
+                <p v-if="atamaToplami !== null" class="sd-plan" aria-live="polite">
+                  <strong>Seçim sonrası toplam: {{ sponsorshipMoney(atamaToplami) }} (KDV dahil)</strong>
+                  <span class="sd-note">Mevcut atamalar ve seçilenler: {{ atamaCihazSayisi }} farklı cihaz. Toplam, atama başarıyla kaydedildiğinde kesinleşir.</span>
+                </p>
               </div>
 
               <div class="sd-fieldset">
@@ -959,6 +989,8 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
 .sd-media-titles { display: flex; flex-direction: column; min-width: 0; }
 .sd-media-label { font-weight: 700; font-size: .86rem; color: #111827; }
 .sd-media-hint { font-size: .72rem; color: #9CA3AF; }
+.sd-media-size { margin: 0; padding: .5rem .65rem; border-radius: 8px; background: #F1F5F9; color: #475569; font-size: .78rem; line-height: 1.5; }
+.sd-media-size strong { color: #111827; white-space: nowrap; }
 .sd-note { display: flex; align-items: flex-start; gap: .4rem; margin: 0; font-size: .76rem; color: #6B7280; line-height: 1.4; }
 .sd-note i { color: #94A3B8; margin-top: .12rem; }
 

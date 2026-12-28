@@ -12,7 +12,8 @@ const emit = defineEmits(['close', 'saved']);
 const saving = ref(false);
 const error = ref('');
 const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
-const plusTenDays = date => new Date(Date.parse(date) + 10 * 86400000).toISOString().slice(0, 10);
+const [year, monthNumber, day] = today.split('-').map(Number);
+const defaultIssueMonth = new Date(Date.UTC(year, monthNumber - 1 + (day > 15 ? 1 : 0), 15)).toISOString().slice(0, 7);
 const money = value => value.toLocaleString('tr-TR', { style: 'currency', currency: 'TRY' });
 const selected = ref(props.contractId ?? (props.contracts.length === 1 ? props.contracts[0].id : null));
 const options = computed(() => props.contracts.map(s => ({
@@ -26,11 +27,9 @@ const plan = computed(() => plans.value.find(p => p.id === planId.value));
 const source = computed(() => props.source?.sozlesme === selected.value ? props.source : null);
 const kind = ref('abonelik');
 const month = ref('');
-const issued = ref(today);
-const due = ref(plusTenDays(today));
-watch(issued, date => {
-  if (date) due.value = plusTenDays(date);
-}, { flush: 'sync' });
+const issueMonth = ref(defaultIssueMonth);
+const issued = computed(() => issueMonth.value ? `${issueMonth.value}-15` : '');
+const due = computed(() => issueMonth.value ? `${issueMonth.value}-25` : '');
 const note = ref('');
 const lines = reactive([
   { key: 'abonelik', label: 'Abonelik' },
@@ -59,8 +58,7 @@ watch(selected, () => {
   planId.value = oldDevice.value?.cihaz_plani ?? f?.cihaz_plani ?? plans.value[0]?.id ?? null;
   const start = (s?.kullanim_bedeli_baslangic || s?.baslangic_tarihi || today).slice(0, 7);
   month.value = f?.donem || (today.slice(0, 7) < start ? start : today.slice(0, 7));
-  issued.value = f?.kesim_tarihi || today;
-  due.value = f?.vade_tarihi || plusTenDays(issued.value);
+  issueMonth.value = f?.kesim_tarihi?.slice(0, 7) || defaultIssueMonth;
   note.value = f?.manuel ? f.aciklama : '';
   error.value = '';
   Object.assign(lines[0], {
@@ -152,11 +150,11 @@ async function save() {
               <label><span class="eisa-field-label">Dönem</span>
                 <input v-model="month" name="donem" type="month" class="eisa-field" placeholder="YYYY-AA" required />
               </label>
-              <label><span class="eisa-field-label">Kesim tarihi</span>
-                <input v-model="issued" name="kesim_tarihi" type="date" class="eisa-field" required />
+              <label><span class="eisa-field-label">Kesim ayı (ayın 15’i)</span>
+                <input v-model="issueMonth" name="kesim_ayi" type="month" class="eisa-field" required />
               </label>
               <label><span class="eisa-field-label">Son ödeme tarihi</span>
-                <input v-model="due" name="vade_tarihi" type="date" class="eisa-field" :min="issued" required />
+                <input :value="due" name="vade_tarihi" type="date" class="eisa-field" readonly />
               </label>
             </div>
             <label v-if="hasDevice && plans.length"><span class="eisa-field-label">Cihaz planı</span>

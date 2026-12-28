@@ -60,7 +60,10 @@ def preview(fatura):
             s = fatura.sozlesme
             if not s or s.is_demo:
                 raise ValueError("Standart sözleşme bulunamadı; faturayı iptal edebilirsiniz.")
-            if not (s.kullanim_bedeli_baslangic.strftime('%Y-%m') <= fatura.donem <= s.bitis_tarihi.strftime('%Y-%m')):
+            # Yeni katılım ayı kampanyası daha önce kesilmiş faturayı silmez.
+            original_start = services.add_months(s.baslangic_tarihi, int(s.oteleme_ay))
+            original_start = min(original_start, s.kullanim_bedeli_baslangic)
+            if not (original_start.strftime('%Y-%m') <= fatura.donem <= s.bitis_tarihi.strftime('%Y-%m')):
                 continue
             tutar = services.kullanim_matrahi(s.aylik_kullanim_bedeli, fatura.kullanim_tam_ay,
                                                fatura.kullanim_ek_gun, fatura.kullanim_baz_gun)

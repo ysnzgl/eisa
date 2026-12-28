@@ -9,6 +9,7 @@ import copy
 import io
 import html
 import os
+import re
 import xml.etree.ElementTree as ET
 from decimal import Decimal
 from pathlib import Path
@@ -176,7 +177,7 @@ def missing_fields(sozlesme, kind: str) -> list[str]:
     if kind == "EK2":
         if any("[SERİ NO" in row[1] for row in devices):
             missing.append("Cihaz seri numaraları")
-        missing.extend(["Teslim eden personel adı, görevi ve telefonu", "Teslim saati"])
+        missing.append("Teslim eden personel adı, görevi ve telefonu")
     # Hukuki görüşme sonrasına bırakılan alanlar bilinçli olarak otomatik doldurulmaz.
     return list(dict.fromkeys(missing))
 
@@ -269,8 +270,9 @@ def _fill_ek1(root, sozlesme) -> None:
     tariff_rows = []
     for tariff in tariffs:
         maximum = tariff.get("max_cihaz") or "∞"
+        birim = " / cihaz" if tariff.get("ucretlendirme") == "CIHAZ_BASI" else ""
         tariff_rows.append([tariff.get("ad", ""),
-                            f"{tariff.get('min_cihaz', 1)}-{maximum} cihaz; {_fmt_money(tariff.get('brut_bedel'))} KDV dahil (%{tariff.get('kdv_orani', 0)})"])
+                            f"{tariff.get('min_cihaz', 1)}-{maximum} cihaz; {_fmt_money(tariff.get('brut_bedel'))}{birim} KDV dahil (%{tariff.get('kdv_orani', 0)})"])
     # Bu tablo başlıksızdır. Paket kapsamı, sponsor üst sınırı/teyit ve süre
     # hükümleri değişken fiyat satırlarıyla birlikte silinmemelidir.
     tariff_table = tables[7]
@@ -306,8 +308,9 @@ def _fill_ek2(root, sozlesme) -> None:
     metadata = tables[0].findall("./w:tr", NS)
     _set_cell(_cells(metadata[0])[1], f"EK2-{sozlesme.baslangic_tarihi.year}-{sozlesme.pk:06d}")
     _set_cell(_cells(metadata[1])[1], _fmt_date(sozlesme.gercek_imza_tarihi) or "[İMZA / ONAY TARİHİ GİRİLMELİ]")
-    _set_cell(_cells(metadata[2])[1], f"{_fmt_date(sozlesme.baslangic_tarihi)} / [SAAT GİRİLMELİ]")
-    _set_cell(_cells(metadata[3])[1], pharmacy.adres or "[TAM ADRES GİRİLMELİ]")
+    _set_cell(_cells(metadata[2])[0], "Teslim tarihi")
+    _set_cell(_cells(metadata[2])[1], _fmt_date(sozlesme.baslangic_tarihi))
+    tables[0].remove(metadata[3])
     labels = sorted({_plan_label(row[3]) for row in devices})
     _set_cell(_cells(metadata[4])[1], ", ".join(labels) or "Tahsis")
 
@@ -348,7 +351,7 @@ def generate_contract_docx(sozlesme, kind: str, *, fresh=False) -> tuple[bytes, 
     kind = kind.upper()
     if kind not in ("EK1", "EK2"):
         raise ContractTemplateError("Belge türü EK1 veya EK2 olmalıdır.")
-    if not fresh and sozlesme.sozlesme_surumu in SMS_VERSIONS:
+    if not fresh and (sozlesme.sozlesme_surumu in SMS_VERSIONS or sozlesme.ek1_docx_snapshot):
         snapshot = getattr(sozlesme, f"{kind.lower()}_docx_snapshot")
         if snapshot:
             return bytes(snapshot), sozlesme.belge_eksikleri.get(kind, [])
@@ -380,28 +383,60 @@ def contract_preview_html(sozlesme, kind="EK1"):
     return docx_preview_html(content), missing
 
 
-def docx_preview_html(content):
+def docx_preview_html(content, *, template=False):
     with ZipFile(io.BytesIO(content)) as archive:
         root = ET.fromstring(archive.read("word/document.xml"))
 
+    def bookmark(node):
+        return next((item.get(f"{{{W}}}name", "") for item in node.findall("./w:bookmarkStart", NS)
+                     if item.get(f"{{{W}}}name", "").startswith("eisa_")), "")
+
     def paragraph(node):
-        pieces = []
+        runs = []
         for run in node.findall(".//w:r", NS):
-            text = "".join(html.escape(item.text or "").replace(chr(10), "<br>")
-                           if item.tag == f"{{{W}}}t" else "<br>"
-                           for item in run.iter() if item.tag in (f"{{{W}}}t", f"{{{W}}}br"))
-            for property_name, tag in (("b", "strong"), ("i", "em")):
-                setting = run.find(f"./w:rPr/w:{property_name}", NS)
+            raw = "".join(item.text or "" if item.tag == f"{{{W}}}t" else "\n"
+                          for item in run.iter() if item.tag in (f"{{{W}}}t", f"{{{W}}}br"))
+            marks = []
+            for prop, tag in (("b", "strong"), ("i", "em")):
+                setting = run.find(f"./w:rPr/w:{prop}", NS)
                 if setting is not None and setting.get(f"{{{W}}}val", "1") not in ("0", "false", "off"):
-                    text = f"<{tag}>{text}</{tag}>"
-            pieces.append(text)
+                    marks.append(tag)
+            runs.append((raw, marks))
+
+        # Keep the surrounding formatting but emit a single unbroken placeholder.
+        plain = "".join(raw for raw, _ in runs)
+        tokens = iter(re.finditer(r"{{[^{}\n]*}}", plain) if template else ())
+        token = next(tokens, None)
+        pieces = []
+        offset = 0
+        for raw, marks in runs:
+            end = offset + len(raw)
+            while offset < end:
+                if token and token.start() <= offset:
+                    if token.start() == offset:
+                        pieces.append(html.escape(token.group()))
+                    offset = min(end, token.end())
+                    if offset == token.end():
+                        token = next(tokens, None)
+                else:
+                    stop = min(end, token.start()) if token else end
+                    fragment = html.escape(plain[offset:stop]).replace("\n", "<br>")
+                    for tag in marks:
+                        fragment = f"<{tag}>{fragment}</{tag}>"
+                    pieces.append(fragment)
+                    offset = stop
         text = "".join(pieces)
         if not text.strip():
             return ""
         align = node.find("./w:pPr/w:jc", NS)
         align = align.get(f"{{{W}}}val", "left") if align is not None else "left"
         align = align if align in ("left", "right", "center", "justify") else "left"
-        return f'<p style="text-align:{align}">{text}</p>'
+        condition = ""
+        if template:
+            match = re.fullmatch(r"eisa_condition_(tahsis|pesin|vadeli|oteleme)_\d+", bookmark(node))
+            if match:
+                condition = f' data-condition="{match[1]}"'
+        return f'<p style="text-align:{align}"{condition}>{text}</p>'
 
     def table(node):
         rows = []
@@ -413,9 +448,25 @@ def docx_preview_html(content):
                 body = "".join(paragraph(p) for p in cell.findall("./w:p", NS))
                 cells.append(f'<td colspan="{colspan}">{body}</td>')
             rows.append("<tr>" + "".join(cells) + "</tr>")
-        return '<table class="sz-table"><tbody>' + "".join(rows) + "</tbody></table>"
+        edges = node.findall("./w:tblPr/w:tblBorders/*", NS)
+        hidden = edges and all(edge.get(f"{{{W}}}val") in ("none", "nil") for edge in edges)
+        attr = ' data-border="none"' if hidden else ""
+        return f'<table class="sz-table"{attr}><tbody>' + "".join(rows) + "</tbody></table>"
 
     body = root.find("./w:body", NS)
+    if template:
+        sections = [[]]
+        for node in body:
+            if node.tag == f"{{{W}}}p":
+                if bookmark(node) == f"eisa_section_{len(sections)}" and not node.findall(".//w:t", NS):
+                    sections.append([])
+                elif node.find(".//w:br[@w:type='page']", NS) is not None and not node.findall(".//w:t", NS):
+                    sections[-1].append("<hr>")
+                else:
+                    sections[-1].append(paragraph(node))
+            elif node.tag == f"{{{W}}}tbl":
+                sections[-1].append(table(node))
+        return ["".join(section) for section in sections]
     rendered = "".join(paragraph(node) if node.tag == f"{{{W}}}p" else table(node)
                        if node.tag == f"{{{W}}}tbl" else "" for node in body)
     return '<article class="sz-contract sz-official-document">' + rendered + "</article>"

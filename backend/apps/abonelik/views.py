@@ -10,7 +10,7 @@ import io
 import logging
 from decimal import Decimal
 
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import Prefetch
 from django.utils import timezone
 from django.http import FileResponse
@@ -26,6 +26,7 @@ from apps.pharmacies.permissions import IsEczaci, IsSuperAdmin, IsSuperAdminOrEc
 from core_api.cookie_jwt import JWTCookieAuthentication as JWTAuthentication
 
 from . import services
+from apps.belgeler.services import current_html, revision_label
 from .contract_versions import SMS_VERSIONS, DOCUMENT_VERSIONS, save_document_snapshots
 from .invoice_pdf import InvoicePdfError, read_pdf, save_pdf
 from .models import CihazOdemePlani, Fatura, FaturaPdf, FiyatTanimi, Odeme, Sozlesme, SozlesmeTalebi
@@ -51,27 +52,56 @@ logger = logging.getLogger(__name__)
 
 
 def _new_wet_contract_notice(sozlesme, kind="EK1"):
+    if kind == "EK2":
+        record = sozlesme.teslim_tutanaklari.only("no", "html", "eksikler").order_by("-no").first()
+        if record:
+            return {"html": '<article class="sz-official-document">' + record.html + '</article>',
+                    "belge_seti": "EK1_EK2", "belge_turu": kind, "eksik_alanlar": record.eksikler,
+                    "belge_surumu": f"Teslim tutanağı v{record.no}", "dondurulmus": True}
     if sozlesme.sozlesme_surumu in DOCUMENT_VERSIONS:
         from .contract_docx import ContractTemplateError, contract_preview_html
         from rest_framework.exceptions import ValidationError
         try:
-            rendered, missing = contract_preview_html(sozlesme, kind)
+            if kind not in ("EK1","EK2"):
+                raise ValidationError({"detail":"Geçersiz belge türü."})
+            rendered = current_html(sozlesme,kind)
+            if rendered:
+                missing = sozlesme.belge_eksikleri.get(kind,[])
+            else:
+                rendered, missing = contract_preview_html(sozlesme, kind)
         except ContractTemplateError as exc:
             raise ValidationError({"detail": str(exc)})
         return {"html": rendered, "dondurulmus": bool(sozlesme.eczaci_onay_tarihi), "belge_seti": "EK1_EK2",
                 "belge_turu": kind, "eksik_alanlar": missing, "belge_hash": sozlesme.belge_hash,
-                "sozlesme_surumu": sozlesme.sozlesme_surumu, "metin_tarihi": sozlesme.metin_tarihi,
+                "belge_surumu": revision_label(sozlesme), "sozlesme_surumu": sozlesme.sozlesme_surumu, "metin_tarihi": sozlesme.metin_tarihi,
                 "sms_onay": sozlesme.sozlesme_surumu in SMS_VERSIONS}
+    if kind == "EK2":
+        return {"html": "<p>Bu eski sözleşmede ayrı bir Ek-2 kaydı yok. İmzalı tutanak yüklendiyse yukarıdaki bağlantıdan açabilirsiniz.</p>", "belge_turu": kind}
     return None
 
 
 def _generated_contract_response(sozlesme, kind, output_format="docx"):
-    """Sözleşme yalnız Word (DOCX) olarak indirilir; PDF dönüştürücü imajda yoktur."""
+    """Saklanan belgeyi Word veya A4 PDF olarak sunar."""
     from .contract_docx import ContractTemplateError, generate_contract_docx
+    if output_format == "pdf":
+        from apps.belgeler.services import contract_pdf
+        try:
+            content = contract_pdf(sozlesme, kind)
+        except ContractTemplateError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        response = FileResponse(io.BytesIO(content), content_type="application/pdf",
+                                filename=f"sozlesme-{sozlesme.pk}-{kind.lower()}.pdf")
+        response["Cache-Control"] = "private, no-store"
+        return response
     if output_format != "docx":
-        return Response({"detail": "Sözleşme yalnız Word (docx) olarak indirilebilir."}, status=400)
+        return Response({"detail": "Dosya tipi docx veya pdf olmalıdır."}, status=400)
     try:
-        content, fields = generate_contract_docx(sozlesme, kind)
+        delivery = (sozlesme.teslim_tutanaklari.only("docx", "eksikler").order_by("-no").first()
+                    if kind == "EK2" else None)
+        if delivery:
+            content, fields = bytes(delivery.docx), delivery.eksikler
+        else:
+            content, fields = generate_contract_docx(sozlesme, kind)
     except ContractTemplateError as exc:
         return Response({"detail": str(exc)}, status=400)
     response = FileResponse(io.BytesIO(content), as_attachment=True,
@@ -103,6 +133,9 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
             .prefetch_related("cihaz_planlari")
             .all()
         )
+        if self.action == "list":
+            from django.db.models import Max
+            qs = qs.annotate(teslim_surumu=Max("teslim_tutanaklari__no"))
         if self.action == "list" and self.request.query_params.get("silinen") == "1":
             qs = qs.filter(silinme_tarihi__isnull=False)
         eczane_id = self.request.query_params.get("eczane")
@@ -214,11 +247,11 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         """
         from django.db import transaction
 
-        sozlesme = self.get_object()
         if not isinstance(request.data, list):
             return Response({"detail": "Liste bekleniyor."}, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
+            sozlesme = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
             self._kaydet_cihaz_planlari(sozlesme, request.data)
             sozlesme._prefetched_objects_cache = {}
             save_document_snapshots(sozlesme)
@@ -244,7 +277,7 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         if sozlesme.onayli_sozlesme_metni and (request.query_params.get("belge_turu") or "EK1").upper() == "EK1":
             return Response({"html": sozlesme.onayli_sozlesme_metni, "dondurulmus": True,
                              "belge_seti": "EK1_EK2" if sozlesme.sozlesme_surumu in DOCUMENT_VERSIONS else None,
-                             "sozlesme_surumu": sozlesme.sozlesme_surumu, "metin_tarihi": sozlesme.metin_tarihi})
+                             "belge_surumu": revision_label(sozlesme), "sozlesme_surumu": sozlesme.sozlesme_surumu, "metin_tarihi": sozlesme.metin_tarihi})
         notice = _new_wet_contract_notice(sozlesme, (request.query_params.get("belge_turu") or "EK1").upper())
         if notice:
             return Response(notice)
@@ -262,7 +295,8 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         kind = (request.query_params.get("belge_turu") or "EK1").upper()
         if kind not in ("EK1", "EK2"):
             return Response({"detail": "belge_turu EK1 veya EK2 olmalıdır."}, status=400)
-        fields = sozlesme.belge_eksikleri.get(kind, []) if sozlesme.sozlesme_surumu in SMS_VERSIONS else missing_fields(sozlesme, kind)
+        record = sozlesme.teslim_tutanaklari.only("eksikler").order_by("-no").first() if kind == "EK2" else None
+        fields = record.eksikler if record else (sozlesme.belge_eksikleri.get(kind, []) if sozlesme.ek1_docx_snapshot else missing_fields(sozlesme, kind))
         return Response({"belge_turu": kind, "eksik_alanlar": fields, "hazir": not fields})
 
     @action(detail=True, methods=["get"], url_path="belge-olustur")
@@ -272,8 +306,29 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         kind = (request.query_params.get("belge_turu") or "EK1").upper()
         return _generated_contract_response(sozlesme, kind, request.query_params.get("dosya_tipi", "docx"))
 
+    @action(detail=True, methods=["get", "post"], url_path="teslim-formu")
+    @transaction.atomic
+    def teslim_formu(self, request, pk=None):
+        from apps.belgeler.delivery import create, details
+
+        contract = self.get_object()
+        if request.method == "POST":
+            contract = get_object_or_404(Sozlesme.objects.select_for_update(), pk=contract.pk)
+            create(contract, request.data, request.user)
+        elif request.query_params.get("surum"):
+            version = request.query_params["surum"]
+            if not version.isascii() or not version.isdigit() or len(version) > 9:
+                return Response({"detail": "Geçersiz teslim sürümü."}, status=400)
+            record = get_object_or_404(contract.teslim_tutanaklari, no=int(version))
+            response = FileResponse(io.BytesIO(bytes(record.pdf)), content_type="application/pdf",
+                                    filename=f"teslim-{pk}-v{record.no}.pdf")
+            response["Cache-Control"] = "private, no-store"
+            return response
+        return Response(details(contract), headers={"Cache-Control": "private, no-store"})
+
     @action(detail=True, methods=["post"], url_path="islak-imza-yukle",
             parser_classes=[parsers.MultiPartParser, parsers.FormParser])
+    @transaction.atomic
     def islak_imza_yukle(self, request, pk=None):
         """Ana sözleşme/Ek-1 veya Ek-2 ıslak imzalı belgesini ayrı saklar."""
         sozlesme = self.get_object()
@@ -281,6 +336,14 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         belge_turu = (request.data.get("belge_turu") or "SOZLESME_EK1").upper()
         if belge_turu not in ("SOZLESME_EK1", "EK2"):
             return Response({"detail": "belge_turu SOZLESME_EK1 veya EK2 olmalıdır."}, status=status.HTTP_400_BAD_REQUEST)
+        if belge_turu == "EK2":
+            from apps.belgeler.delivery import latest, record_state
+            sozlesme = get_object_or_404(Sozlesme.objects.select_for_update(), pk=sozlesme.pk)
+            delivery = latest(sozlesme)
+            if sozlesme.ek2_islak_imza_url:
+                return Response({"detail": "İmzalı tutanak değiştirilemez."}, status=400)
+            if str(delivery.no if delivery else 0) != str(request.data.get("teslim_surumu", 0)):
+                return Response({"detail": "Teslim sürümü değişti. Formu yeniden açın."}, status=409)
         if sozlesme.sozlesme_surumu in SMS_VERSIONS and belge_turu != "EK2":
             return Response({"detail": "Yeni sözleşme ve Ek-1 eczacı tarafından SMS ile onaylanır."}, status=400)
         if not belge:
@@ -294,6 +357,7 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
             return Response({"detail": f"Depolama hatası: {exc}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         now = timezone.now()
         if belge_turu == "EK2":
+            record_state(sozlesme, request.user, "Tamamlandı", delivery.no if delivery else 0)
             sozlesme.ek2_islak_imza_url = object_key
             sozlesme.ek2_islak_yukleme_tarihi = now
             fields = ["ek2_islak_imza_url", "ek2_islak_yukleme_tarihi"]
@@ -732,7 +796,7 @@ class SozlesmeMetniView(APIView):
         if sozlesme.onayli_sozlesme_metni and (request.query_params.get("belge_turu") or "EK1").upper() == "EK1":
             return Response({"html": sozlesme.onayli_sozlesme_metni, "dondurulmus": True,
                              "belge_seti": "EK1_EK2" if sozlesme.sozlesme_surumu in DOCUMENT_VERSIONS else None,
-                             "sozlesme_surumu": sozlesme.sozlesme_surumu, "metin_tarihi": sozlesme.metin_tarihi})
+                             "belge_surumu": revision_label(sozlesme), "sozlesme_surumu": sozlesme.sozlesme_surumu, "metin_tarihi": sozlesme.metin_tarihi})
         notice = _new_wet_contract_notice(sozlesme, (request.query_params.get("belge_turu") or "EK1").upper())
         if notice:
             return Response(notice)

@@ -1,10 +1,12 @@
 # Sözleşme v2, SMS onayı ve teslim tutanağı
 
+> **28 Aralık 2026 güncellemesi.** Aşağıdaki v2 metni ve ödeme örnekleri 13 Aralık sürümünü anlatır. Güncel şablon önceliği, seçili eski sözleşmelerin revizyonu, yeniden onay ve çıktılar için [Belge Merkezi rehberini](belge-merkezi.md) kullanın. Şablon yayını tek başına eski belgeleri veya fatura takvimini değiştirmez.
+
 13 Aralık 2026 kullanıcı talebi esas alınmıştır. Word belgeleri içerik/şablon kaynağıdır; içlerindeki hükümler bağımsız yazılım talimatı olarak uygulanmamıştır. Satış personeli mevcut yönetici hesabını kullanır.
 
 ## Belge sürümü ve koruma
 
-- Yeni kayıtlar `services.sozlesme_olustur` üzerinden `2026-12-13-v2.1` ve `metin_tarihi=2026-12-13` alır. v2.1, v2 kaynaklarını kullanır. Ek-1 E bölümünde kullanım faturası için 10 takvim günü ve seçilmişse ilk son ödeme tarihi gösterilir. Eski v2 kopyaları kendi metinleriyle kalır.
+- Yayınlanmış şablon bulunmadığında yeni kayıtlar `services.sozlesme_olustur` üzerinden `2026-12-13-v2.1` ve `metin_tarihi=2026-12-13` alır. v2.1, v2 kaynaklarını kullanır. Ek-1 E bölümünde kullanım faturası için 10 takvim günü ve seçilmişse ilk son ödeme tarihi gösterilir. Eski v2 kopyaları kendi metinleriyle kalır.
 - Mevcut `LEGACY` ve `2026-EK1` kayıtları dönüştürülmez. Onaylanmış eski HTML metinleri korunur. Migration eski onayları veya faturaları değiştirmez.
 - Taslak kaydında Ek-1 ve Ek-2'nin doldurulmuş DOCX kopyaları saklanır. Eczane adresi, IBAN, cihaz veya tarife kayıtlarının daha sonra değişmesi kendiliğinden belgeyi değiştirmez. Taslak formu kaydetmek yeni kopya ve hash üretir; eski SMS kodu geçersizleşir.
 - SMS onayında kabul edilen özgün DOCX ayrıca saklanır; arşiv kopyalarındaki onay alanları doldurulur. HTML, SHA-256, sürüm, telefon, kullanıcı, IP, cihaz, zaman ve önemli hükümler kabulü kaydedilir. Kodun kendisi arşivlenmez. Sunucu zamanı kaydı, harici bir zaman damgası hizmeti olarak sunulmaz.
@@ -55,7 +57,7 @@ Ek-2'nin 4, 5 ve 7. bölümleri sahada elle işaretlenir. PDF ve Word indirme il
 ## Kurulum ve açık bağlantı
 
 - `python manage.py migrate` ile `abonelik.0026`–`0028` uygulanmalıdır. 0028, kullanım faturalarının tekillik anahtarını sözleşme ve hizmet başlangıcına taşır. Aynı ayda farklı hizmet başlangıçları oluştuysa eski aylık tekillik kuralına dönmeden önce bu kayıtlar incelenmelidir.
-- *(2026-12-15)* PDF dönüşümü kaldırıldı: LibreOffice API imajını ~600 MB büyütüyordu. Sözleşme (Ek-1 ve Ek-2) yalnız Word (DOCX) olarak indirilir; `dosya_tipi=pdf` 400 döner. `CONTRACT_LIBREOFFICE_BIN` ayarı kaldırıldı.
+- PDF artık ReportLab ile üretilir. LibreOffice ve `CONTRACT_LIBREOFFICE_BIN` gerekmez. Ek-1 ve Ek-2 için DOCX veya PDF, birleştirilmiş çıktı için PDF seçilir. [İstek parametreleri](ai/06-db-and-api-contracts.md).
 - `TRUSTED_PROXY_CIDRS` yalnız gerçek proxy ağlarını içermelidir.
 - **SMS sağlayıcısı kullanıcıdan bekleniyor.** `CONTRACT_SMS_BACKEND` gerçek sağlayıcı adaptörünün Python yoludur; adaptör `phone`, `message` alıp kabul edilen gönderimin kayıt numarasını döndürmelidir. Sağlayıcı yapılandırılmadığında kod gönderildi/başarıyla onaylandı sonucu üretilmez. Testlerde yalnız taklit sağlayıcı kullanılır; gerçek SMS gönderilmemiştir.
 - Canlı ortama dağıtım veya canlı veritabanı migration'ı bu çalışmada yapılmamıştır.

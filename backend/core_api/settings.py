@@ -65,6 +65,7 @@ INSTALLED_APPS = [
     "apps.gorevler",
     "apps.announcements",
     "apps.abonelik",
+    "apps.belgeler",
     "apps.sirket",
     "apps.website",
 ]

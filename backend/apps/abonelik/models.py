@@ -18,6 +18,8 @@ from __future__ import annotations
 from decimal import Decimal
 
 from django.conf import settings
+from django.db.models.signals import m2m_changed
+from django.dispatch import receiver
 from django.db import models
 
 from apps.core.models import BaseModel
@@ -232,12 +234,14 @@ class Sozlesme(BaseModel):
 
     @property
     def kullanim_bedeli_baslangic(self):
-        """Öteleme sonrası ücretli hizmetin başladığı gün."""
+        """Ötelemesiz katılım ayı ücretsiz; ötelemede katılım ayı birinci aydır."""
         from apps.abonelik.services import add_months
 
         if self.is_demo:
             return None
-        return add_months(self.baslangic_tarihi, int(self.oteleme_ay))
+        if not self.oteleme_ay:
+            return add_months(self.baslangic_tarihi.replace(day=1), 1)
+        return add_months(self.baslangic_tarihi, int(self.oteleme_ay) - 1)
 
     @property
     def bitis_tarihi(self):
@@ -310,7 +314,7 @@ class Sozlesme(BaseModel):
         if self.is_demo:
             return Decimal("0.00")
         from django.utils import timezone
-        if self.sozlesme_surumu == "LEGACY":
+        if self.sozlesme_surumu.startswith("LEGACY"):
             kalan_gun = max(0, (self.bitis_tarihi - timezone.localdate()).days)
             return (self.aylik_kullanim_bedeli * Decimal(kalan_gun) / 30
                     * self.iptal_ceza_orani).quantize(Decimal("0.01"))
@@ -864,3 +868,16 @@ class SozlesmeTalebi(BaseModel):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"Talep #{self.pk} — {self.talep_tipi} ({self.durum})"
+
+
+@receiver(m2m_changed, sender=CihazOdemePlani.cihazlar.through)
+def cihaz_sozlesme_gecmisini_koru(sender, instance, action, reverse, pk_set, using, **kwargs):
+    """Plan değişse veya kaldırılsa bile cihazın kullanım geçmişini koru."""
+    if action == "post_add" and pk_set:
+        from apps.pharmacies.models import FizikselCihaz
+        ids = [instance.pk] if reverse else pk_set
+        FizikselCihaz.objects.using(using).filter(pk__in=ids, sozlesmede_kullanildi=False).update(
+            sozlesmede_kullanildi=True
+        )
+        if reverse:
+            instance.sozlesmede_kullanildi = True

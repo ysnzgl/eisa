@@ -1,6 +1,11 @@
 # AI Context Index — e-isa Project
 
-**Son güncelleme:** 2026-10-01
+## Sözleşme ve belgeler
+
+- [Kullanım rehberi](../KULLANIM_REHBERI.md) ve [Belge Merkezi](../belge-merkezi.md) kurulum, yayınlama, eski kayıtlara uygulama, sponsorluk ekleri ve PDF çıktısını açıklar.
+- [Backend](01-backend.md), [panel](02-web-panels.md), [revizyon akışı](05-cross-project-flows.md) ve [API](06-db-and-api-contracts.md) notlarında 28 Aralık 2026 güncellemesini izleyin.
+
+**Son güncelleme:** 2026-12-28
 **Amaç:** Token-ekonomik AI context; kod yapısını hızlı anlamak ve geliştirmelerde doğru noktadan başlamak.
 
 ---
@@ -44,7 +49,7 @@ Backend'de kampanya/creative tanımı → Merkezi playlist üretimi → Kiosk'a 
 | **DOOH Advertising** | [08-dooh-advertising.md](08-dooh-advertising.md) — Campaign, playlist, slot calculation, proof-of-play; Faz 1-7 durumu |
 | **Cross-Project Flows** | [05-cross-project-flows.md](05-cross-project-flows.md) — Proje arası veri akışları |
 | **API Contracts** | [06-db-and-api-contracts.md](06-db-and-api-contracts.md) — DB schema, API endpoints, Faz 7 deprecated alanlar |
-| **Logging (2026-07-16)** | [../operations/logging.md](../operations/logging.md) — JSON stdout, correlation ID, diagnostic outbox, hassas veri politikası |
+| **Logging (2026-07-16)** | [Backend loglama ayarları](01-backend.md#önemli-config--env-değerleri) — JSON stdout, correlation ID, diagnostic outbox, hassas veri politikası |
 
 ---
 
@@ -54,6 +59,7 @@ Backend'de kampanya/creative tanımı → Merkezi playlist üretimi → Kiosk'a 
 |------|-------|
 | **Workflow** | [AI-WORKFLOW.md](AI-WORKFLOW.md) — Yeni özellik/bug fix prosedürleri |
 | **Rules** | [AI-RULES.md](AI-RULES.md) — Kalıcı davranış kuralları |
+| **Yardım Sistemi** | [09-yardim-sistemi.md](09-yardim-sistemi.md) — Panel içi yardım standardı: konu şeması, yazım kuralları, yeni ekran/özellik adımları |
 | **Changelog** | [99-ai-changelog.md](99-ai-changelog.md) — Değişiklik kaydı |
 
 ---
@@ -77,6 +83,8 @@ Backend'de kampanya/creative tanımı → Merkezi playlist üretimi → Kiosk'a 
 | **Kiosk provisioning/onay akışı** | **05-cross-project-flows.md + 01-backend.md + 03-kiosk-edge-api-node.md + 06-db-and-api-contracts.md** |
 | Eczane paneli sponsorluğu (Eczacı Ekran, Ürün Kutucuğu) | 08-dooh-advertising.md + 02-web-panels.md + 06-db-and-api-contracts.md |
 | Abonelik/sözleşme, faturalandırma, erişim kilidi | 01-backend.md + 02-web-panels.md + 06-db-and-api-contracts.md |
+| Panelde yeni ekran ekleme / kullanıcının gördüğü akışı değiştirme | 02-web-panels.md + **09-yardim-sistemi.md** (yardım konusu ve `meta.yardim` zorunlu) |
+| Panel yardım metni, Yardım Merkezi, yenilik duyurusu | 09-yardim-sistemi.md |
 
 ---
 
@@ -104,6 +112,9 @@ SuperAdmin → web_panels duyuru yönetimi → `/api/announcements/admin/` → g
 
 ### 7. Abonelik / Faturalandırma Akışı *(2026-10-01)*
 SuperAdmin → web_panels AbonelikYonetimi → `Sozlesme` (+ opsiyonel `CihazOdemePlani`) → scheduler `gunluk_faturalandirma` (02:00 UTC) idempotent `Fatura` üretir (kullanım bedeli öteleme sonrası + cihaz taksiti ayın ilk haftası) → eczacı `/pharmacist/hesabim` → "Ödeme Yap" (mock) → `Odeme` → Fatura ODENDI. Ödenmeyen fatura vade+7 gün → GECIKTI → eczacı panel girişi 403 ile kilitlenir.
+
+### 8. Panel İçi Yardım *(2026-12-28)*
+Rota `meta.yardim` (router) → `data/yardim` konuları → `YardimCekmecesi` (AdminLayout, her ekranda "Yardım" düğmesi) ve `YardimMerkezi` (`/admin/yardim`, `/admin/web-sitesi/yardim`, `/pharmacist/yardim`). İçerik yalnız frontend'dedir; API yoktur. Kullanıcının gördüğü her panel değişikliği yardıma işlenir (bkz. 09-yardim-sistemi.md).
 
 ---
 

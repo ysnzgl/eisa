@@ -19,7 +19,7 @@ def gunluk_faturalandirma() -> None:
 
     1) Aktif sözleşmeler için içinde bulunulan dönemin kullanım bedelini üret
        (öteleme dönemi ve sözleşme bitişi dikkate alınır).
-    2) Ayın ilk haftasında cihaz taksitlerini üret.
+    2) Cihaz kira/taksit faturalarını da 15 kesim / 25 vade takviminde üret.
     3) Vadesi geçmiş faturaları GECIKTI yap.
     """
     from apps.abonelik.services import (

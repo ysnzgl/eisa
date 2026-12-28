@@ -1,5 +1,7 @@
 # Sözleşme geçişi kod incelemesi — 8 Kasım 2026
 
+> **Tarihsel not.** Güncel belge düzenleme, Ek-2, PDF ve eski sözleşmelere sürüm uygulama adımları için [28 Aralık 2026 tarihli Belge Merkezi rehberine](belge-merkezi.md) bakın.
+
 Kapsam: yeni Ek-1/Ek-2 belge seti, tahsis, ayrı abonelik/cihaz faturaları, öteleme, bölge ve tarife yönetimi, sponsor tahsilatı ve katkı hakedişleri.
 
 ## Eczacı ödeme ekranı yetki düzeltmesi — 13 Kasım 2026

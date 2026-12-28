@@ -133,7 +133,7 @@ class KioskProvisioningListView(APIView):
 
     def get(self, request):
         qs = KioskProvisioningRequest.objects.select_related(
-            "approved_by", "rejected_by", "kiosk"
+            "approved_by", "rejected_by", "kiosk__fiziksel_cihaz__eczane"
         )
         status_filter = request.query_params.get("status")
         if status_filter:
@@ -160,7 +160,7 @@ class KioskProvisioningDetailView(APIView):
     def get(self, request, pk):
         try:
             obj = KioskProvisioningRequest.objects.select_related(
-                "approved_by", "rejected_by", "kiosk"
+                "approved_by", "rejected_by", "kiosk__fiziksel_cihaz__eczane"
             ).get(pk=pk)
         except KioskProvisioningRequest.DoesNotExist:
             return Response({"detail": "Bulunamadi."}, status=status.HTTP_404_NOT_FOUND)
@@ -252,9 +252,9 @@ class KioskProvisioningApproveView(APIView):
             )
             with UnitOfWork(user=request.user) as uow:
                 uow.add(new_kiosk)
-                if serializer.validated_data.get("fiziksel_cihaz_id"):
-                    from .device_inventory import eslestir_cihaz
-                    eslestir_cihaz(serializer.validated_data["fiziksel_cihaz_id"], new_kiosk.pk, user=request.user)
+                from .device_inventory import provizyon_eslestir
+                provizyon_eslestir(new_kiosk, provision_req.device_metadata,
+                                    serializer.validated_data.get("fiziksel_cihaz_id"), request.user)
                 uow.add(KioskEczaneAtama(
                     kiosk=new_kiosk, eczane=eczane, baslangic_zamani=now,
                     tasiyan_admin=request.user,
@@ -333,7 +333,7 @@ class KioskProvisioningRejectView(APIView):
 
 # ── Eczane & Kiosk CRUD Gorunumleri ─────────────────────────────────────────
 
-class FizikselCihazViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
+class FizikselCihazViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.DestroyModelMixin,
                           mixins.RetrieveModelMixin, mixins.UpdateModelMixin,
                           viewsets.GenericViewSet):
     authentication_classes = [JWTAuthentication]
@@ -343,8 +343,30 @@ class FizikselCihazViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
 
     def get_queryset(self):
         qs = super().get_queryset()
-        if self.request.query_params.get("eczane"):
-            from django.db.models import Q
+        from django.db.models import Exists, OuterRef, Q
+        from django.db.models.fields.json import KeyTextTransform
+        from django.db.models.functions import Trim
+        from apps.abonelik.models import CihazOdemePlani
+
+        # Eski provizyonlarda cihaz ilişkisi kurulmadan seri numarası kaydedilebiliyordu.
+        approved = KioskProvisioningRequest.objects.filter(status="APPROVED").annotate(
+            serial=Trim(KeyTextTransform("serial_no", "device_metadata")),
+            alternate=Trim(KeyTextTransform("device_serial", "device_metadata")),
+            local_serial=Trim(KeyTextTransform("seri_no", "device_metadata")),
+        ).filter(Q(serial__iexact=OuterRef("seri_no")) | Q(alternate__iexact=OuterRef("seri_no"))
+                 | Q(local_serial__iexact=OuterRef("seri_no")))
+        qs = qs.annotate(
+            provizyon_aldi=Exists(approved),
+            plana_bagli=Exists(CihazOdemePlani.objects.filter(cihazlar=OuterRef("pk"))),
+        )
+        if self.request.query_params.get("sozlesme_secimi") == "1":
+            from django.db.models import Prefetch
+            from apps.abonelik.services import cihaz_sozlesme_planlari
+
+            qs = qs.prefetch_related(Prefetch(
+                "odeme_planlari", queryset=cihaz_sozlesme_planlari(), to_attr="sozlesme_planlari",
+            ))
+        elif self.request.query_params.get("eczane"):
             qs = qs.filter(Q(eczane_id=self.request.query_params["eczane"]) | Q(eczane__isnull=True))
         if self.request.query_params.get("eslesmemis") in ("1", "true"):
             qs = qs.filter(kiosk__isnull=True, aktif=True)
@@ -355,10 +377,31 @@ class FizikselCihazViewSet(mixins.CreateModelMixin, mixins.ListModelMixin,
             serializer.instance = uow.add(FizikselCihaz(**serializer.validated_data))
 
     def perform_update(self, serializer):
-        with UnitOfWork(user=self.request.user) as uow:
+        from .device_inventory import kontrol_et_sozlesme
+        with transaction.atomic(), UnitOfWork(user=self.request.user) as uow:
+            device = FizikselCihaz.objects.select_for_update().get(pk=serializer.instance.pk)
+            if "eczane" in serializer.validated_data:
+                kontrol_et_sozlesme(device, getattr(serializer.validated_data["eczane"], "pk", None))
             for field, value in serializer.validated_data.items():
                 setattr(serializer.instance, field, value)
-            uow.update(serializer.instance)
+            uow.update(serializer.instance, update_fields=list(serializer.validated_data))
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        from .device_inventory import silme_engeli
+        # Kilit alındıktan sonra ilişkileri yeni sorguda tekrar oku.
+        get_object_or_404(FizikselCihaz.objects.select_for_update(), pk=kwargs["pk"])
+        device = self.get_object()
+        reason = silme_engeli(device)
+        if reason:
+            return Response({"detail": reason}, status=status.HTTP_409_CONFLICT)
+        with UnitOfWork(user=request.user) as uow:
+            uow.delete(device)
+        kayit_birak(
+            eylem=DenetimLogu.Eylem.SIL, aktor=request.user, hedef_tipi="FizikselCihaz",
+            hedef_id=kwargs["pk"], ozet=f"Cihaz silindi: {device.seri_no}", ip_adresi=_client_ip(request),
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"], url_path="eslestir")
     def eslestir(self, request, pk=None):
@@ -463,7 +506,7 @@ class EczaneViewSet(viewsets.ModelViewSet):
 class KioskViewSet(viewsets.ModelViewSet):
     """Kiosk CRUD (super admin) + /me/ (kiosk) + /regenerate-key/ (admin)."""
 
-    queryset = Kiosk.objects.select_related("eczane__il", "eczane__ilce").prefetch_related(
+    queryset = Kiosk.objects.select_related("fiziksel_cihaz__eczane", "eczane__il", "eczane__ilce").prefetch_related(
         "eczane_atamalari__eczane", "idle_audio_files"
     ).all()
     serializer_class = KioskSerializer
@@ -482,12 +525,16 @@ class KioskViewSet(viewsets.ModelViewSet):
         return [IsSuperAdmin()]
 
     def perform_create(self, serializer):
+        from .device_inventory import eslestir_cihaz
+        cihaz_id = serializer.validated_data.pop("fiziksel_cihaz_id")
         instance = Kiosk(
             uygulama_anahtari=secrets.token_urlsafe(48),
             **serializer.validated_data,
         )
         with transaction.atomic(), UnitOfWork(user=self.request.user) as uow:
             uow.add(instance)
+            eslestir_cihaz(cihaz_id, instance.pk, user=self.request.user)
+            instance.refresh_from_db()
             uow.add(KioskEczaneAtama(
                 kiosk=instance, eczane=instance.eczane,
                 baslangic_zamani=timezone.now(), tasiyan_admin=self.request.user,
@@ -769,6 +816,8 @@ class KioskViewSet(viewsets.ModelViewSet):
                 uow.update(kiosk, update_fields=["eczane_id", "eczane_kiosk_no"])
                 physical = FizikselCihaz.objects.select_for_update().filter(kiosk=kiosk).first()
                 if physical:
+                    from .device_inventory import kontrol_et_sozlesme
+                    kontrol_et_sozlesme(physical, target.pk)
                     physical.eczane = target
                     uow.update(physical, update_fields=["eczane"])
             # UoW optimistic UPDATE kullandığı için Django post_save sinyali
@@ -789,6 +838,9 @@ class KioskViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         target_id = instance.pk
         mac = instance.mac_adresi
+        if FizikselCihaz.objects.filter(kiosk=instance).exists():
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError({"detail": "Envantere bağlı kiosk silinemez. Pasife alın veya taşıyın."})
         with UnitOfWork(user=self.request.user) as uow:
             uow.delete(instance)
         kayit_birak(

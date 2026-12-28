@@ -24,6 +24,7 @@ import {
 } from '../../services/urunSponsorluk';
 import EisaMultiLookup from '../../components/shared/EisaMultiLookup.vue';
 import DateRangePicker from '../../components/shared/DateRangePicker.vue';
+import { toDateTimeLocal } from '../../lib/dateTime';
 import HedeflemeSecici from '../../components/shared/HedeflemeSecici.vue';
 import GunlukGosterimGrafigi from '../../components/shared/GunlukGosterimGrafigi.vue';
 import { useConfirm } from '../../composables/useConfirm.js';
@@ -124,7 +125,7 @@ const adim = ref(1);
 const kaydediliyor = ref(false);
 const adimHatasiMetni = ref('');
 
-const yerelTarih = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const yerelTarih = toDateTimeLocal;
 let anahtar = 0;
 const yeniUrun = () => ({ key: ++anahtar, id: null, ad: '', gorsel_url: '', object_key: '', etken_maddeler: [], aktif: true, yukleniyor: false, hata: '' });
 const bosForm = () => {
@@ -149,7 +150,7 @@ function duzenleAc(c) {
   ilceDetaylari.value = c.hedef_ilce_detaylari || [];
   Object.assign(form, bosForm(), {
     name: c.name, sponsor_adi: c.sponsor_adi || '', is_active: c.is_active,
-    start_at: c.start_at?.slice(0, 16) ?? '', end_at: c.end_at?.slice(0, 16) ?? '',
+    start_at: toDateTimeLocal(c.start_at), end_at: toDateTimeLocal(c.end_at),
     target_pharmacies: [...(c.target_pharmacies || [])], target_iller: [...(c.target_iller || [])],
     target_ilceler: [...(c.target_ilceler || [])], target_bolgeler: [...(c.target_bolgeler || [])],
     urunler: (c.urunler || []).map((u) => ({ ...yeniUrun(), id: u.id, ad: u.ad, gorsel_url: u.gorsel_url, object_key: u.object_key || '', etken_maddeler: [...(u.etken_maddeler || [])], aktif: u.aktif })),

@@ -1,5 +1,60 @@
 # e-isa Admin Panel — Kullanım Rehberi
 
+## Panel İçi Yardım
+
+Ekranların güncel kullanım adımları panelin içindedir; bu rehber yalnızca seçili konuların ayrıntılı anlatımını içerir.
+
+- **Bulunduğunuz ekranın yardımı:** sol menünün altındaki **Yardım** düğmesine basın (telefonda veya dar ekranda üst çubuğun sağındaki soru işareti). Sağdan açılan pencerede ekranın ne işe yaradığını ve "Nasıl yapılır?" sorularını görürsünüz; bir soruya tıklayınca adımları açılır.
+- **Başka bir konu:** aynı penceredeki arama kutusuna en az 2 harf yazın ("fatura", "dosya", "nöbet"); seçtiğiniz konu aynı pencerede açılır.
+- **Tüm konular:** sol menüden **Yardım Merkezi**'ni açın. Konular menü gruplarına göre listelenir; her konunun altındaki "Ekrana git" bağlantısı ilgili ekranı açar.
+- **Yenilikler:** panele eklenen özellikler Yardım Merkezi'nin açılış sayfasında ve yardım penceresinin üstünde duyurulur. Görmediğiniz bir yenilik varken Yardım düğmesinde kırmızı nokta belirir.
+
+Yardım, yönetici, editör ve eczacı panellerinde aynı şekilde çalışır; herkes yalnızca kendi ekranlarının konularını görür. Yardım içeriğinin nasıl yazılıp güncellendiği: [ai/09-yardim-sistemi.md](ai/09-yardim-sistemi.md).
+
+## Kiosk bakım bilgileri
+
+Kiosk bekleme ekranındaki e-ISA logosuna yaklaşık 10 saniye basılı tutun. Açılan **Cihaz Bakımı** penceresinin üstünde **Uygulamayı yenile** butonu bulunur; altında **Cihaz Bilgileri** kartı otomatik açılır.
+
+- En üstteki **Seri Numarası** cihaz envanterinde kayıtlı seri numarasıdır.
+- Kart ayrıca cihaz adı, eczane, marka, model, ekran boyutu, garanti süresi, MAC adresi, disk doluluk yüzdesi ve boş/ toplam disk alanı, bellek, çalışma süresi, işletim sistemi, uygulama sürümü ve Device ID gösterir.
+- Bilgiler merkezi envanterden veya cihazın kendisinden alınır. Seri numarası cihazın kendisinden DMI/dmidecode/disk seri yöntemiyle alınır ve provision sırasında ilk kayıtta envantere yazılır. Zaten kayıtlı kiosklarda seri numarası sonraki ping ile boş envanter kayıtlarına tamamlanır; merkezde aynı seri numarasıyla fiziksel cihaz kaydı varsa marka/model/kiosk eşleşmesi güncellenir.
+
+## Kiosk ile cihazı eşleştirme
+
+1. **Cihaz Tanımları** ekranında seri numarasını ve eczaneyi kontrol edin. Kayıt yoksa cihazı ekleyin. Stoktaki cihaz ilk eşleştirmede seçtiğiniz eczaneye atanır.
+2. **Eczane ve Kiosk** ekranında mevcut kiosk kartından **Cihaz eşleştir** düğmesini kullanın. Yeni kayıt için eczanenin **Kiosk Ekle** düğmesine basın. Her iki işlemde de listeden seri numarasını seçin.
+3. Provizyon bekleyen cihazlarda eczaneyi ve kayıtlı cihazı seçip kiosk adını girin. Kiosk seri numarası bildirmişse yalnızca aynı numara seçilebilir. Listede görünmüyorsa cihazın aktif olduğunu, başka kioska bağlanmadığını ve eczane bilgisini kontrol edin.
+4. Kiosk kartında seri numarası ve model, **Cihaz Tanımları** ekranında kiosk adı, MAC ve varsa sözleşme numarası görünür. Aktif sözleşmeye bağlı cihazı başka eczaneye taşımadan önce sözleşme bağlantısını kontrol edin.
+
+## Sözleşmeye cihaz ekleme
+
+Yeni cihazları önce **Cihaz Tanımları** ekranında kaydedin. Sözleşmede her cihaz planına **Fiziksel cihazlar / seri numaraları** listesinden en az bir seri numarası ekleyin. Model, adet ve donanım değeri envanterden gelir. Seri numarası bağlanmamış eski planları güncellerken de kayıtlı cihaz seçin. Başka bir aktif sözleşmeye bağlı cihazlar pasif görünür. Alt satırda eczane adı ve sözleşme numarası yer alır. Aynı sözleşmede farklı bir plana eklenmiş cihazlar da ikinci kez seçilemez.
+
+## Cihaz teslim formu oluşturma
+
+1. **Abonelik ve Ödeme → Sözleşmeler** ekranında eczane adının altındaki **Teslim formu oluştur** düğmesine basın.
+2. Cihaz seri numaralarını kontrol edin. Teslim eden personelin adını, görevini ve 10 rakamlı telefonunu girin (ör. `5551112233`). Teslim alan kişiyi ve tarihi doğrulayın.
+3. Aksesuar ve kurulum listesinden tamamlanan maddeleri işaretleyin. Kusur, hasar veya eksik varsa açıklayın.
+4. **Tutanağı oluştur** ile kaydedin. **PDF / Yazdır** veya **Word** ile çıktıyı alın. İmzadan önceki değişiklikler ayrı sürüm olarak saklanır.
+5. İmzalı dosyayı seçip **Yükle ve kilitle** ile tamamlayın. Satırdaki **İmzalı tutanak** bağlantısından dosyayı tekrar açabilirsiniz.
+
+Teslim formunu kaydetmek ana sözleşmenin SMS onayını, aktivasyon ve fatura tarihlerini değiştirmez. [Sürüm ve arşiv ayrıntıları](belge-merkezi.md).
+
+## Sözleşme ve Belgeler
+
+Süper yönetici hesabıyla **Yönetim → Sözleşme ve Belgeler** ekranını açın.
+
+1. **Şablonlar** sekmesinde standart metni veya ilgili eczaneye özel şablonu açın. Ana metni ve ekleri ayrı ayrı düzenleyin. Şirket unvanı için `{{sirket.ticari_unvan}}`, cihaz listesi için ayrı bir paragrafta `{{tablo.cihazlar}}` kullanabilirsiniz.
+2. **Bölümde ara** kutusuyla açık metinde arama yapın. Enter sonraki, Shift+Enter önceki sonuca gider. Şablon önizlemesinde ve alan ipuçlarında örnek eczane bilgileri kullanılır. Taslağı kaydedin ve PDF önizlemesini kontrol edin.
+3. **Yayınla** adımında gerekçe girin. Varsayılan seçim yalnızca yeni sözleşmeleri etkiler. Yeni kayıtta eczaneye özel yayın varsa o kullanılır. Yoksa standart yayın, o da yoksa Word şablonu kullanılır.
+4. **Abonelik ve Ödeme → Sözleşmeler** ekranında içeriği güncel yayından farklı olan kayıtta **Yeni sözleşmeyi uygula** düğmesine basın. Onaysız standart kayıt hemen yenilenir. İmzalı veya özel metinli kayıtta **Revizyonu incele → Sözleşmeye uygula** adımlarını tamamlayın. Eski kopya **Önceki belgeler** altında saklanır. Yeni metin için yeniden onay veya imza gerekir.
+
+**Tablo** ile boyut seçin. Çizgisiz bir imza alanı için **Kenarlıksız** seçeneğini işaretleyin. **Word** düğmesi düzenlenebilir dosyada `{{…}}` alanlarını korur. **Word al** ile geri yüklerken hangi bölümlerin değişeceğini kontrol edin. Kırmızı dalgalı çizgili alanları düzeltmeden belge kaydedilemez.
+
+**Sözleşmeyi Görüntüle** ekranında ana sözleşme ve Ek-1 birlikte, Ek-2 cihaz teslim tutanağı ayrı sekmede açılır. Eski kayıtta tutanak yoksa sekmede açıklama görünür. **Tümünü yazdır / PDF** ile mevcut belgeleri tek PDF olarak açıp PDF görüntüleyicisinden yazdırın. İmzalı taramalar ayrıca indirilir.
+
+Genel ve bölgesel sponsorluk şablonlarını da ekleriyle yönetebilirsiniz. Seçtiğiniz eski sponsorluk belgeleri için kampanyaya bağlı yeni taslaklar açılır. Ayrıntılar için [Belge Merkezi rehberine](belge-merkezi.md) bakın.
+
 ## İş Takibine Dosya Ekleme
 
 İş Takibi → Yeni İş veya mevcut işi açın → Dosyalar alanından birden fazla PDF, Word (.doc/.docx) veya Excel (.xls/.xlsx) seçin → Kaydet. Dosya başına sınır 25 MB'dir. Kaydedilen dosyalar işin içinde listelenir; İndir ile özgün dosya alınır. Dosyalar RustFS'te tutulur ve uygulama tarafından zaman aşımıyla silinmez; erişim yalnız SuperAdmin içindir.

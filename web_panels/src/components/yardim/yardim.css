@@ -1,0 +1,150 @@
+/**
+ * Yardım sistemi stilleri — YardimIcerik, YardimCekmecesi, YardimButonu, YardimMerkezi
+ * ve AdminLayout yardım düğmeleri. main.js içinde global yüklenir.
+ */
+
+/* ─── Konu içeriği ve İçindekiler ──────────────────────────────── */
+.ws-yardim-btn i { color: #B1121B; }
+.ws-yardim-konu + .ws-yardim-konu { margin-top: 1.6rem; padding-top: 1.4rem; border-top: 1px solid #E5EBF1; }
+.ws-yardim-baslik { display: flex; align-items: center; gap: .55rem; margin: 0 0 .5rem; font-family: 'Syne', sans-serif; font-size: 1.05rem; font-weight: 700; color: #111827; }
+.ws-yardim-baslik i { color: #B1121B; width: 1.2rem; text-align: center; }
+.ws-yardim-ozet { margin: 0 0 1rem; font-size: .9rem; line-height: 1.6; color: #374151; }
+.ws-yardim-adimlar { margin: 0 0 1rem; padding: 0; list-style: none; counter-reset: adim; display: grid; gap: .55rem; }
+.ws-yardim-adimlar li { counter-increment: adim; position: relative; padding-left: 2.1rem; font-size: .86rem; line-height: 1.55; color: #374151; }
+.ws-yardim-adimlar li::before {
+  content: counter(adim); position: absolute; left: 0; top: -.05rem; width: 1.5rem; height: 1.5rem; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center; background: #B1121B; color: #fff; font-size: .72rem; font-weight: 700;
+}
+.ws-yardim-maddeler { margin: 0 0 1rem; display: grid; gap: .6rem; }
+.ws-yardim-madde { padding: .65rem .8rem; border: 1px solid #E5EBF1; border-radius: 10px; background: #FAFBFC; }
+.ws-yardim-madde dt { font-size: .84rem; font-weight: 700; color: #111827; }
+.ws-yardim-madde dd { margin: .2rem 0 0; font-size: .82rem; line-height: 1.55; color: #4B5563; }
+.ws-yardim-bloklar { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.ws-yardim-ipucu { display: flex; gap: .6rem; padding: .7rem .85rem; border-radius: 10px; background: #FFFBEB; border: 1px solid #FDE68A; }
+.ws-yardim-ipucu > i { color: #B45309; margin-top: .15rem; }
+.ws-yardim-ipucu ul { margin: 0; padding-left: 1rem; display: grid; gap: .3rem; font-size: .82rem; line-height: 1.5; color: #78350F; }
+.ws-yardim-duzen { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.ws-yardim-icindekiler { position: sticky; top: 1rem; padding: 1rem; display: flex; flex-direction: column; gap: 2px; }
+.ws-yardim-toc { display: flex; align-items: center; gap: .55rem; padding: .45rem .6rem; border-radius: 8px; font-size: .83rem; font-weight: 600; color: #4B5563; text-decoration: none; }
+.ws-yardim-toc i { width: 1rem; text-align: center; color: #94A3B8; }
+.ws-yardim-toc:hover { background: #F3F4F6; color: #111827; }
+.ws-yardim-toc.is-active { background: rgba(177, 18, 27, .08); color: #991B1B; }
+.ws-yardim-toc.is-active i { color: #B1121B; }
+.ws-yardim-govde { display: grid; gap: 1rem; }
+.ws-yardim-kart { scroll-margin-top: 1rem; }
+.ws-yardim-git { display: inline-flex; align-items: center; gap: .4rem; font-size: .82rem; font-weight: 600; color: #B1121B; text-decoration: none; }
+.ws-yardim-git:hover { text-decoration: underline; }
+@media (max-width: 1024px) {
+  .ws-yardim-duzen { grid-template-columns: 1fr; }
+  .ws-yardim-icindekiler { position: static; flex-direction: row; flex-wrap: wrap; }
+}
+
+/* ─── Nasıl yapılır? (YardimIcerik) ───────────────────────────── */
+.ws-yardim-altbaslik { margin: 1.1rem 0 .55rem; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #6B7280; }
+.ws-yardim-nasil { margin: 0 0 1rem; display: grid; gap: .45rem; }
+.ws-yardim-nasil .ws-yardim-altbaslik { margin-bottom: .1rem; }
+.ws-yardim-soru { border: 1px solid #E5EBF1; border-radius: 10px; background: #fff; }
+.ws-yardim-soru > summary {
+  display: flex; align-items: center; gap: .6rem; padding: .65rem .8rem; cursor: pointer; list-style: none;
+  font-size: .86rem; font-weight: 600; line-height: 1.4; color: #111827; border-radius: 10px;
+}
+.ws-yardim-soru > summary::-webkit-details-marker { display: none; }
+.ws-yardim-soru > summary::before {
+  content: ''; width: .4rem; height: .4rem; flex-shrink: 0; margin: 0 .25rem 0 .1rem;
+  border-right: 2px solid #B1121B; border-bottom: 2px solid #B1121B; transform: rotate(-45deg); transition: transform .15s ease;
+}
+.ws-yardim-soru[open] > summary::before { transform: rotate(45deg); }
+.ws-yardim-soru > summary:hover { background: #FAFBFC; }
+.ws-yardim-soru > summary:focus-visible { outline: 2px solid rgba(177, 18, 27, .35); outline-offset: 2px; }
+.ws-yardim-soru[open] { border-color: #F3C6C9; }
+.ws-yardim-soru > .ws-yardim-adimlar { margin: 0; padding: .2rem .8rem .85rem; }
+
+/* ─── Arama kutusu ve sonuçlar (YardimCekmecesi / YardimMerkezi) ─ */
+.yardim-arama { position: relative; display: flex; align-items: center; margin-bottom: 1rem; }
+.yardim-arama > i { position: absolute; left: .85rem; color: #9CA3AF; font-size: .85rem; pointer-events: none; }
+.yardim-arama > input {
+  width: 100%; padding: .6rem .85rem .6rem 2.3rem; border: 1px solid #D9E1EA; border-radius: 10px;
+  font: inherit; font-size: .88rem; color: #111827; background: #fff;
+}
+.yardim-arama > input:focus { outline: 0; border-color: #B1121B; box-shadow: 0 0 0 3px rgba(177, 18, 27, .12); }
+.yardim-arama > input::-webkit-search-cancel-button { cursor: pointer; }
+.yardim-arama--buyuk { margin-bottom: 1.25rem; }
+.yardim-arama--buyuk > input { padding-top: .8rem; padding-bottom: .8rem; font-size: .95rem; border-radius: 12px; }
+.yardim-sonuc-sayisi { margin: 0 0 .6rem; font-size: .78rem; color: #6B7280; }
+.yardim-sonuclar { display: grid; gap: .45rem; }
+.yardim-sonuc {
+  display: flex; flex-direction: column; gap: .3rem; width: 100%; padding: .7rem .85rem; text-align: left; cursor: pointer;
+  border: 1px solid #E5EBF1; border-radius: 10px; background: #fff; font: inherit; color: inherit;
+}
+.yardim-sonuc:hover, .yardim-sonuc:focus-visible { border-color: #F3C6C9; background: #FFFBFB; outline: 0; }
+.yardim-sonuc-baslik { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .88rem; font-weight: 700; color: #111827; }
+.yardim-sonuc-baslik > i { color: #B1121B; width: 1.1rem; text-align: center; }
+.yardim-sonuc-grup { padding: .05rem .45rem; border-radius: 999px; background: #F1F5F9; font-size: .66rem; font-weight: 600; color: #64748B; }
+.yardim-sonuc-soru { display: flex; gap: .45rem; font-size: .82rem; line-height: 1.45; color: #374151; }
+.yardim-sonuc-soru > i { color: #94A3B8; font-size: .72rem; margin-top: .22rem; }
+.yardim-sonuc-ozet { font-size: .8rem; line-height: 1.5; color: #6B7280; }
+.yardim-geri {
+  display: inline-flex; align-items: center; gap: .4rem; margin: 0 0 .9rem; padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: .8rem; font-weight: 600; color: #B1121B;
+}
+.yardim-geri:hover { text-decoration: underline; }
+
+/* ─── Yenilikler ──────────────────────────────────────────────── */
+.yardim-yenilikler { margin: 0; padding: 0; list-style: none; display: grid; gap: .6rem; }
+.yardim-yenilik { padding: .7rem .85rem; border: 1px solid #C7D2FE; border-radius: 10px; background: #EEF2FF; }
+.yardim-yenilik-ust { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; }
+.yardim-yenilik-ust strong { font-size: .86rem; color: #1E1B4B; }
+.yardim-yenilik-ust time { font-size: .7rem; font-weight: 600; color: #6366F1; }
+.yardim-yenilik p { margin: .25rem 0 0; font-size: .82rem; line-height: 1.5; color: #3730A3; }
+.yardim-yenilik .yardim-geri { margin: .4rem 0 0; color: #4338CA; }
+.yardim-cekmece-yenilikler { margin-bottom: 1.1rem; }
+
+/* ─── Yardım Merkezi (views/YardimMerkezi.vue) ────────────────── */
+.yardim-merkez .ws-yardim-icindekiler { max-height: calc(100vh - 2rem); overflow-y: auto; }
+.yardim-grup-etiket { margin: .8rem 0 .15rem; padding: 0 .6rem; text-transform: uppercase; letter-spacing: .06em; }
+.yardim-kartlar { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .65rem; }
+.yardim-kart {
+  display: flex; flex-direction: column; gap: .3rem; padding: .8rem .9rem; text-decoration: none;
+  border: 1px solid #E5EBF1; border-radius: 12px; background: #FAFBFC; transition: border-color .15s, background .15s;
+}
+.yardim-kart:hover, .yardim-kart:focus-visible { border-color: #F3C6C9; background: #fff; outline: 0; }
+.yardim-kart strong { display: flex; align-items: center; gap: .5rem; font-size: .88rem; color: #111827; }
+.yardim-kart strong i { color: #B1121B; width: 1.1rem; text-align: center; }
+.yardim-kart span {
+  font-size: .78rem; line-height: 1.5; color: #6B7280;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.yardim-konu-ust { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.yardim-konu-ust .yardim-geri { margin: 0; }
+.yardim-konu-ust .ws-mini-label { margin: 0; text-transform: uppercase; letter-spacing: .06em; }
+.yardim-merkez .ws-yardim-kart > .ws-yardim-konu { margin-top: .8rem; }
+.yardim-merkez .ws-yardim-govde { scroll-margin-top: 1rem; }
+@media (max-width: 1024px) {
+  .yardim-merkez .ws-yardim-icindekiler { display: none; }
+  /* Sabit üst çubuğun (56px) altında kalmasın. */
+  .yardim-merkez .ws-yardim-govde { scroll-margin-top: 72px; }
+}
+
+/* ─── Yardım düğmeleri (AdminLayout) ──────────────────────────── */
+.admin-sidebar .yardim-btn {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: .5rem; width: 100%;
+  padding: .55rem .7rem; border: 1px solid #F3C6C9; border-radius: 10px; background: #FFF7F7; color: #991B1B;
+  font-family: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; transition: all .15s;
+}
+.admin-sidebar .yardim-btn:hover { background: #FEECEC; border-color: #E9A5AA; }
+.yardim-nokta {
+  position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%;
+  background: #B1121B; box-shadow: 0 0 0 2px #fff;
+}
+.admin-topbar-yardim { display: none; }
+@media (max-width: 1024px) {
+  .admin-topbar-yardim {
+    position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 40px; height: 40px; margin-left: .25rem; border: 1px solid #D9E1EA; border-radius: 10px;
+    background: #fff; color: #B1121B; font-size: 1.05rem; cursor: pointer;
+  }
+  .admin-topbar-yardim:active { background: #F3F4F6; }
+}
+@media (max-width: 480px) {
+  .admin-topbar-yardim { margin-left: auto; }
+}

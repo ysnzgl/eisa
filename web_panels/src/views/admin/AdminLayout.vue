@@ -11,6 +11,7 @@ import { getBasvuruOzet } from '../../services/website';
 import DutyAlertModal from '../../components/pharmacist/DutyAlertModal.vue';
 import EisaConfirm from '../../components/shared/EisaConfirm.vue';
 import SiteArama from '../../components/website/SiteArama.vue';
+import YardimCekmecesi from '../../components/yardim/YardimCekmecesi.vue';
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -42,6 +43,13 @@ const isWebsiteYetkili = computed(() => isAdmin.value || isEditor.value);
 // "Sitede ara" (Ctrl/⌘+K) — yalnızca Web Sitesi yetkilileri.
 const siteArama = ref(null);
 const aramaKisayolu = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl K';
+
+// Ekran yardımı: bulunulan rotanın konularını (meta.yardim) açar.
+const yardim = ref(null);
+function yardimAc() {
+  closeNav();
+  yardim.value?.ac();
+}
 
 const navBadges = reactive({ destekYeni: 0, bekleyenCihazlar: 0, bekleyenTalepler: 0, onayBekleyen: 0, basvuruYeni: 0 });
 // Eczacı abonelik durumu (demo / panel kısıtı) — nav görünürlüğünü belirler.
@@ -155,9 +163,13 @@ const adminNavGroups = [
     { to: '/admin/announcements', icon: 'fa-bell',       label: 'Duyuru Yönetimi' },
   ] },
   { key: 'yonetim', title: 'Yönetim', icon: 'fa-gear', items: [
+    { to: '/admin/belgeler', icon: 'fa-folder-open', label: 'Sözleşme ve Belgeler' },
     { to: '/admin/abonelik',      icon: 'fa-file-invoice-dollar', label: 'Abonelik ve Ödeme', badgeKey: 'bekleyenTalepler' },
     { to: '/admin/sirket-tanimi', icon: 'fa-building',            label: 'Şirket Tanımı' },
     { to: '/admin/users',         icon: 'fa-user-gear',           label: 'Kullanıcı Yönetimi' },
+  ] },
+  { key: 'yardim', title: '', items: [
+    { to: '/admin/yardim', icon: 'fa-circle-question', label: 'Yardım Merkezi' },
   ] },
 ];
 
@@ -169,7 +181,7 @@ const pharmacistNavItems = [
    { to: '/pharmacist/destek',                icon: 'fa-headset',    label: 'Görüş ve Destek' },
    { to: '/pharmacist/announcements',         icon: 'fa-bullhorn', label: 'Duyurular' },
    { to: '/pharmacist/duty',                  icon: 'fa-calendar-days', label: 'Nöbet Takvimi' },
-
+   { to: '/pharmacist/yardim',                icon: 'fa-circle-question', label: 'Yardım Merkezi' },
 ];
 
 // Web Sitesi (eisa.com.tr CMS) grubu — superadmin'de gruplardan biri, editor'de tek (sabit açık) grup.
@@ -182,12 +194,14 @@ const websiteNavItems = [
   { to: '/admin/web-sitesi/medya',                   icon: 'fa-photo-film',  label: 'Medya' },
   { to: '/admin/web-sitesi/basvurular',              icon: 'fa-inbox',       label: 'Başvurular', badgeKey: 'basvuruYeni' },
   { to: '/admin/web-sitesi/ayarlar',                 icon: 'fa-sliders',     label: 'Site Ayarları' },
-  { to: '/admin/web-sitesi/yardim',                  icon: 'fa-circle-question', label: 'Yardım' },
+  // Yalnız editör menüsünde görünür; superadmin tüm konuları '/admin/yardim' altında bulur.
+  { to: '/admin/web-sitesi/yardim',                  icon: 'fa-circle-question', label: 'Yardım Merkezi' },
 ];
 
 const navGroups = computed(() => {
   if (isAdmin.value) {
-    return adminNavGroups.map((g) => (g.web ? { ...g, items: websiteNavItems } : g));
+    const webOgeleri = websiteNavItems.filter((i) => i.to !== '/admin/web-sitesi/yardim');
+    return adminNavGroups.map((g) => (g.web ? { ...g, items: webOgeleri } : g));
   }
   if (isEditor.value) {
     return [{ key: 'web-sitesi', title: 'Web Sitesi', icon: 'fa-globe', sabit: true, items: websiteNavItems }];
@@ -257,6 +271,10 @@ const roleLabel  = computed(() => {
       </button>
       <img :src="logoUrl" alt="E-ISA logo" class="admin-topbar-logo" />
       <span class="admin-topbar-sub">{{ brandSub }}</span>
+      <button type="button" class="admin-topbar-yardim" aria-label="Bu ekranın yardımı" title="Bu ekranın yardımı" @click="yardimAc">
+        <i class="fa-solid fa-circle-question"></i>
+        <span v-if="yardim?.yeniVar" class="yardim-nokta" aria-hidden="true"></span>
+      </button>
     </header>
     <div class="admin-nav-backdrop" aria-hidden="true" @click="closeNav"></div>
 
@@ -308,6 +326,11 @@ const roleLabel  = computed(() => {
       </nav>
 
       <div class="footer">
+        <button type="button" class="yardim-btn" title="Bu ekran ne işe yarar, ne nasıl yapılır?" @click="yardimAc">
+          <i class="fa-solid fa-circle-question"></i>
+          <span>Yardım</span>
+          <span v-if="yardim?.yeniVar" class="yardim-nokta" aria-hidden="true"></span>
+        </button>
         <div class="user">
           <div class="user-meta">
             <span class="user-name">{{ auth.user?.first_name || auth.user?.username }}</span>
@@ -329,5 +352,6 @@ const roleLabel  = computed(() => {
     <DutyAlertModal v-if="isPharmacist" />
     <EisaConfirm />
     <SiteArama v-if="isWebsiteYetkili" ref="siteArama" />
+    <YardimCekmecesi ref="yardim" />
   </div>
 </template>

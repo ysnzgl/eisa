@@ -2,6 +2,7 @@
 // Svelte UI yalnizca bu API ile (localhost:8765) konusur. Offline-First.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { safeJson } from './db.js';
@@ -707,6 +708,88 @@ export async function buildServer({ db, settings, logger, maintenance = null }) 
     const eczaneRow = db.prepare("SELECT value FROM kiosk_meta WHERE key = 'eczane_adi'").get();
     const kioskRow  = db.prepare("SELECT value FROM kiosk_meta WHERE key = 'kiosk_adi'").get();
     return { eczane_adi: eczaneRow?.value || '', kiosk_adi: kioskRow?.value || '' };
+  });
+
+  // Cihaz bakımı bilgileri. Endpoint yalnız loopback'ten kullanılabilir.
+  app.get('/api/device-info', async (req, reply) => {
+    const remoteAddress = String(req.ip || req.socket?.remoteAddress || '').replace(/^::ffff::/, '').replace(/^::ffff:/, '');
+    if (remoteAddress !== '127.0.0.1' && remoteAddress !== '::1') {
+      return fail(reply, 403, 'Cihaz bilgileri yalniz bu cihazdan goruntulenebilir.');
+    }
+
+    const metaKeys = [
+      'kiosk_mac', 'device_id', 'kiosk_id', 'pharmacy_id',
+      'eczane_adi', 'kiosk_adi', 'eczane_kiosk_no',
+      'cihaz_seri_no', 'cihaz_marka', 'cihaz_model',
+      'cihaz_ekran_boyutu', 'cihaz_garanti_ay',
+      'kiosk_build_number',
+    ];
+    const meta = {};
+    for (const key of metaKeys) {
+      const row = db.prepare('SELECT value FROM kiosk_meta WHERE key = ?').get(key);
+      if (row?.value) meta[key] = row.value;
+    }
+
+    const readDmi = (name) => {
+      try {
+        const value = fs.readFileSync(`/sys/class/dmi/id/${name}`, 'utf8').trim();
+        return value && !/^to be filled/i.test(value) ? value : '';
+      } catch {
+        return '';
+      }
+    };
+    const dmiSerial = readDmi('product_serial');
+    const dmiVendor = readDmi('sys_vendor');
+    const dmiProduct = readDmi('product_name');
+
+    let disk = null;
+    try {
+      const stat = typeof fs.statfsSync === 'function' ? fs.statfsSync('/') : null;
+      if (stat) {
+        const blockSize = Number(stat.bsize || 0);
+        const totalBytes = Number(stat.blocks || 0) * blockSize;
+        const freeBytes = Number(stat.bfree || 0) * blockSize;
+        const availableBytes = Number(stat.bavail || 0) * blockSize;
+        const usedBytes = Math.max(0, totalBytes - freeBytes);
+        const usedPercent = totalBytes > 0 ? Math.round((usedBytes / totalBytes) * 100) : null;
+        disk = {
+          total_gb: totalBytes ? Math.round(totalBytes / 1073741824 * 10) / 10 : null,
+          used_gb: totalBytes ? Math.round(usedBytes / 1073741824 * 10) / 10 : null,
+          free_gb: totalBytes ? Math.round(availableBytes / 1073741824 * 10) / 10 : null,
+          used_percent: usedPercent,
+        };
+      }
+    } catch {}
+
+    let uptimeSeconds = null;
+    try { uptimeSeconds = Math.floor(os.uptime()); } catch {}
+    let totalMemoryMb = null;
+    try { totalMemoryMb = Math.round(os.totalmem() / 1048576); } catch {}
+
+    return {
+      seri_no: meta.cihaz_seri_no || dmiSerial || '',
+      marka: meta.cihaz_marka || dmiVendor || '',
+      model: meta.cihaz_model || dmiProduct || '',
+      ekran_boyutu: meta.cihaz_ekran_boyutu || '',
+      garanti_ay: meta.cihaz_garanti_ay ? Number(meta.cihaz_garanti_ay) : null,
+      cihaz_adi: meta.kiosk_adi || os.hostname(),
+      eczane_adi: meta.eczane_adi || '',
+      kiosk_id: meta.kiosk_id ? Number(meta.kiosk_id) : null,
+      eczane_kiosk_no: meta.eczane_kiosk_no ? Number(meta.eczane_kiosk_no) : null,
+      mac_adresi: meta.kiosk_mac || '',
+      device_id: meta.device_id || '',
+      hostname: os.hostname(),
+      os_type: os.type(),
+      os_platform: os.platform(),
+      os_release: os.release(),
+      arch: os.arch(),
+      build_number: meta.kiosk_build_number || settings.buildNumber,
+      ui_version: settings.kioskUiVersion,
+      node_version: process.version,
+      uptime_seconds: uptimeSeconds,
+      total_memory_mb: totalMemoryMb,
+      disk,
+    };
   });
 
   // Kiosk UI yalniz lokal, son basarili cihaz config snapshot'ini okur.

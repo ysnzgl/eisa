@@ -18,7 +18,7 @@ TODAY = dt.date(2027, 3, 15)
 def contract(eczane, monkeypatch):
     monkeypatch.setattr(timezone, "localdate", lambda *a, **kw: TODAY)
     return Sozlesme.objects.create(
-        eczane=eczane, baslangic_tarihi=dt.date(2027, 3, 1), sozlesme_tipi_ay=24,
+        eczane=eczane, baslangic_tarihi=dt.date(2027, 2, 1), oteleme_ay=2, sozlesme_tipi_ay=24,
         ilk_fatura_odeme_tarihi=dt.date(2027, 3, 25), aylik_kullanim_bedeli=Decimal("3100.00"),
         kdv_orani=20, tevkifat_orani="5/10",
     )
@@ -27,7 +27,7 @@ def contract(eczane, monkeypatch):
 @pytest.fixture
 def plan(contract):
     return CihazOdemePlani.objects.create(
-        sozlesme=contract, tip="SATILIK", baslangic_tarihi=contract.baslangic_tarihi,
+        sozlesme=contract, tip="SATILIK", baslangic_tarihi=dt.date(2027, 3, 1), oteleme_ay=1,
         pesin_fiyat=Decimal("800"), taksit_sayisi=1, cihaz_kdv_orani=10,
     )
 
@@ -73,8 +73,8 @@ def test_replace_separate_invoices_with_combined(admin_client, contract, plan, p
     invoice = Fatura.objects.get(pk=response.data["id"])
     assert invoice.manuel and invoice.tip == "BIRLESIK" and invoice.taksit_no == 1
     assert invoice.eczane_id == contract.eczane_id and invoice.sozlesme_id == contract.id
-    assert invoice.hizmet_bitis == usage.hizmet_bitis == dt.date(2027, 4, 15)
-    assert invoice.kullanim_ek_gun == 14 and invoice.kalemler.count() == 2
+    assert invoice.hizmet_bitis == usage.hizmet_bitis == dt.date(2027, 4, 1)
+    assert invoice.kullanim_ek_gun == 0 and invoice.kalemler.count() == 2
     assert (invoice.matrah, invoice.kdv_tutari, invoice.tevkifat_tutari, invoice.tutar) == (180, 28, 10, 198)
     assert run() == 0
     assert issue(admin_client, contract, **values).status_code == 400
@@ -94,7 +94,7 @@ def test_same_type_replacement_of_cancelled_automatic_invoice(admin_client, cont
     assert change(admin_client, old, "iptal").status_code == 200
     line = {"matrah": "12.34", "kdv_orani": 0, "tevkifat_orani": ""}
     values = dict(abonelik=line) if kind == "KULLANIM_BEDELI" else dict(cihaz=line, cihaz_plani=plan.pk)
-    result = issue(admin_client, contract, **values, kesim_tarihi="2027-03-01", vade_tarihi="2027-03-14")
+    result = issue(admin_client, contract, **values, kesim_tarihi="2027-02-15", vade_tarihi="2027-02-25")
     assert result.status_code == 201, result.data
     assert result.data["id"] != old.id and result.data["tip"] == kind
     assert result.data["durum"] == "GECIKTI" and result.data["tutar"] == "12.34"
@@ -155,6 +155,9 @@ def test_invalid_requests_are_atomic_and_admin_only(contract, plan, admin_client
     for invalid in [
         {}, {"abonelik": {"matrah": "0"}}, {**values, "donem": "2027-13"},
         {**values, "donem": "2027-01"}, {**values, "vade_tarihi": "2027-03-14"},
+        {**values, "kesim_tarihi": "2027-03-14"},
+        {**values, "vade_tarihi": "2027-03-26"},
+        {**values, "vade_tarihi": "2027-04-25"},
         {**values, "cihaz": {"matrah": "10"}, "cihaz_plani": plan.pk + 99},
         {**values, "cihaz": {"matrah": "10"}, "cihaz_plani": plan.pk, "donem": "2027-05"},
     ]:

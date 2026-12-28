@@ -15,7 +15,7 @@ import pytest
 
 from apps.analytics.models import OturumLogu
 from apps.lookups.models import Cinsiyet, YasAraligi
-from apps.pharmacies.models import Kiosk, KioskProvisioningRequest
+from apps.pharmacies.models import FizikselCihaz, Kiosk, KioskProvisioningRequest
 from apps.products.models import Kategori
 
 FLEET_KEY = "kiosk-api-fleet-key"
@@ -61,6 +61,19 @@ def _appkey_creds(client, kiosk: Kiosk):
 # ── Bootstrap / Provisioning ─────────────────────────────────────────────────
 
 class TestBootstrap:
+    def test_bootstrap_metadata_does_not_create_inventory_for_pending_device(self, db, api_client):
+        body = _bootstrap_body(NEW_MAC)
+        body["device_metadata"] = {
+            "serial_no": "SN-BOOT-001",
+            "system_vendor": "e-ISA",
+            "system_model": "K21",
+        }
+        r = api_client.post(BOOTSTRAP_URL, body, format="json", HTTP_X_KIOSK_KEY=FLEET_KEY)
+        assert r.status_code == 202
+        req = KioskProvisioningRequest.objects.get(mac_adresi__iexact=NEW_MAC)
+        assert req.device_metadata["serial_no"] == "SN-BOOT-001"
+        assert not FizikselCihaz.objects.filter(seri_no="SN-BOOT-001").exists()
+
     def test_unknown_device_pending_no_app_key(self, db, api_client):
         r = api_client.post(BOOTSTRAP_URL, _bootstrap_body(NEW_MAC), format="json",
                             HTTP_X_KIOSK_KEY=FLEET_KEY)
@@ -115,6 +128,48 @@ class TestBootstrap:
         # SQLite tarafinda saklanacak degerin backend'deki App Key ile ayni olmasi
         kiosk = Kiosk.objects.get(mac_adresi__iexact=NEW_MAC)
         assert data["app_key"] == kiosk.uygulama_anahtari
+
+    def test_approval_creates_physical_inventory_from_serial_metadata(self, db, api_client, admin_client, eczane):
+        body = _bootstrap_body(NEW_MAC)
+        body["device_metadata"] = {
+            "serial_no": "SN-PROVISION-001",
+            "system_vendor": "e-ISA",
+            "system_model": "K21",
+        }
+        api_client.post(BOOTSTRAP_URL, body, format="json", HTTP_X_KIOSK_KEY=FLEET_KEY)
+        req = KioskProvisioningRequest.objects.get(mac_adresi__iexact=NEW_MAC)
+        admin_client.post(
+            f"/api/pharmacies/kiosks/provisioning/{req.id}/approve/",
+            {"eczane_id": eczane.id, "ad": "Kiosk A"},
+            format="json",
+        )
+        physical = FizikselCihaz.objects.get(seri_no="SN-PROVISION-001")
+        assert physical.marka == "e-ISA"
+        assert physical.model == "K21"
+        assert physical.eczane_id == eczane.id
+        assert physical.kiosk_id is not None
+
+    def test_existing_approved_kiosk_syncs_physical_inventory_from_metadata(self, db, api_client, eczane):
+        kiosk = Kiosk.objects.create(
+            eczane=eczane,
+            ad="Kiosk Serial",
+            mac_adresi=NEW_MAC,
+            uygulama_anahtari="existing-key-serial-48chars",
+            aktif=True,
+        )
+        body = _bootstrap_body(NEW_MAC)
+        body["device_metadata"] = {
+            "serial_no": "SN-EXISTING-001",
+            "system_vendor": "e-ISA",
+            "system_model": "K21",
+        }
+        r = api_client.post(BOOTSTRAP_URL, body, format="json", HTTP_X_KIOSK_KEY=FLEET_KEY)
+        assert r.status_code == 200
+        physical = FizikselCihaz.objects.get(seri_no="SN-EXISTING-001")
+        assert physical.kiosk_id == kiosk.pk
+        assert physical.eczane_id == eczane.pk
+        assert physical.marka == "e-ISA"
+        assert physical.model == "K21"
 
     def test_repeat_bootstrap_same_app_key(self, db, api_client, admin_client, eczane):
         api_client.post(BOOTSTRAP_URL, _bootstrap_body(NEW_MAC), format="json", HTTP_X_KIOSK_KEY=FLEET_KEY)
@@ -201,11 +256,43 @@ class TestOperationalBehaviour:
         body = api_client.get("/api/kiosk/v1/catalog/").json()
         assert "kategoriler" in body and "etken_maddeler" in body and "danisma_kategorileri" in body
 
+    def test_catalog_includes_physical_device_meta(self, db, api_client, kiosk):
+        FizikselCihaz.objects.create(
+            seri_no="SN-MANT-001",
+            marka="e-ISA",
+            model="K21",
+            ekran_boyutu="21.5",
+            garanti_ay=24,
+            kiosk=kiosk,
+        )
+        _appkey_creds(api_client, kiosk)
+        body = api_client.get("/api/kiosk/v1/catalog/").json()
+        assert body["kiosk_meta"]["cihaz_seri_no"] == "SN-MANT-001"
+        assert body["kiosk_meta"]["cihaz_marka"] == "e-ISA"
+        assert body["kiosk_meta"]["cihaz_model"] == "K21"
+        assert body["kiosk_meta"]["cihaz_ekran_boyutu"] == "21.5"
+        assert body["kiosk_meta"]["cihaz_garanti_ay"] == 24
+
     def test_ping_shape(self, db, api_client, kiosk):
         _appkey_creds(api_client, kiosk)
         body = api_client.get("/api/kiosk/v1/ping/").json()
         assert body["kiosk_id"] == kiosk.pk
         assert "playlist_version" in body
+
+    def test_ping_syncs_missing_physical_inventory_from_headers(self, db, api_client, kiosk):
+        _appkey_creds(api_client, kiosk)
+        body = api_client.get(
+            "/api/kiosk/v1/ping/",
+            HTTP_X_KIOSK_SERIAL="SN-PING-001",
+            HTTP_X_KIOSK_VENDOR="e-ISA",
+            HTTP_X_KIOSK_MODEL="K21",
+        )
+        assert body.status_code == 200
+        physical = FizikselCihaz.objects.get(seri_no="SN-PING-001")
+        assert physical.kiosk_id == kiosk.pk
+        assert physical.eczane_id == kiosk.eczane_id
+        assert physical.marka == "e-ISA"
+        assert physical.model == "K21"
 
     def test_sessions_ingest(self, db, api_client, kiosk):
         Kategori.objects.create(ad="Uyku", slug="uyku")

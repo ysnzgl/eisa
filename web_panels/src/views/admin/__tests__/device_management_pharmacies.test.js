@@ -44,7 +44,8 @@ describe('Yeni eczane ve sözleşme bilgileri', () => {
   ])('%s ile kayıt sırasında kimlik ve adresi tek formdan sözleşmeye aktarır', async (phone, sms, expected) => {
     const section = wrapper.get('#pharmacy-modal .sf-wrapper');
     expect(section.text()).not.toMatch(/Eczane unvanı|Eczacı adı soyadı|Eczane tam adresi|SMS onayı/);
-    expect(section.text()).toContain('Teslim eden personel');
+    expect(section.text()).not.toContain('Teslim eden personel');
+    expect(section.text()).toContain('Teslim formu oluştur');
     await wrapper.get('#ph-il').setValue('6');
     await flushPromises();
     await wrapper.get('#ph-ilce').setValue('1');

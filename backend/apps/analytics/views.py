@@ -12,7 +12,7 @@ import calendar
 from zoneinfo import ZoneInfo
 import re
 
-from django.db.models import Count, Q
+from django.db.models import Count, Min, Max, Q
 from django.db.models.functions import Coalesce, TruncDate, ExtractHour
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -958,6 +958,9 @@ class PharmacyReportView(APIView):
 
         # ── Etkileşim sayıları ───────────────────────────────────────────────
         toplam_oturum    = oturum_qs.count()
+        etkilesim_tarihleri = oturum_qs.aggregate(
+            ilk=Min("olusturulma_tarihi"), son=Max("olusturulma_tarihi"),
+        )
         satis_yapilan    = oturum_qs.filter(status=SD.SATIS_YAPILDI).count()
         satis_yapilmayan = oturum_qs.filter(status=SD.SATIS_YAPILMADI).count()
         danisma_ok       = oturum_qs.filter(danisma_tamamlandi=True).count()
@@ -1107,6 +1110,8 @@ class PharmacyReportView(APIView):
                 "bekleyen":        bekleyen,
                 "danisma_tamamlanan": danisma_ok,
                 "gunluk_ort":      gunluk_ort_etkilesim,
+                "ilk_etkilesim_tarihi": etkilesim_tarihleri["ilk"],
+                "son_etkilesim_tarihi": etkilesim_tarihleri["son"],
             },
             "satis": {
                 "toplam":     toplam_satis,

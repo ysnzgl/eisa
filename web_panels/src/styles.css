@@ -88,7 +88,7 @@
 }
 
 /* Hide blinking text cursor on non-editable elements */
-*:not(input):not(textarea):not(select):not([contenteditable="true"]) {
+*:not(input):not(textarea):not(select):not([contenteditable="true"]):not([contenteditable="true"] *) {
   caret-color: transparent;
 }
 /* Yazılabilir alanlarda caret görünür olsun (parent'tan inherit edilen

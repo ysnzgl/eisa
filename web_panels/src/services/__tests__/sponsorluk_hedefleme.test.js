@@ -129,6 +129,26 @@ describe('SponsorshipDefinitions — hedefleme ve varsayılan plan', () => {
     wrapper.unmount();
   });
 
+  it('cihaz seçiminde kayıtlı birim fiyatı kullanır ve aynı cihazı iki kez ücretlendirmez', async () => {
+    m.dooh.listCampaignsV2.mockResolvedValue({ data: [{ ...kampanya,
+      tarife_snapshot: { brut_bedel: '125.35', ucretlendirme: 'CIHAZ_BASI' },
+    }] });
+    m.dooh.getCampaignKiosks.mockResolvedValue({ data: [{ kiosk_id: 1 }, { kiosk_id: 2 }] });
+    const wrapper = await hedeflemeAdimi();
+    expect(wrapper.vm.kampanyaToplami).toBe(250.7);
+    wrapper.vm.assign.kiosk_ids = ['2', 3, 3];
+    wrapper.vm.assignOpen = true;
+    await flushPromises();
+    expect(wrapper.vm.atamaCihazSayisi).toBe(3);
+    expect(document.body.textContent).toContain('Seçim sonrası toplam: 376,05 TL');
+    // Formda kaydedilmemiş başka bir tarife seçilmesi atamanın fiyatını değiştirmez.
+    wrapper.vm.form.sponsorluk_tarifesi = '';
+    wrapper.vm.assign.kiosk_ids = [];
+    await flushPromises();
+    expect(wrapper.vm.atamaToplami).toBe(250.7);
+    wrapper.unmount();
+  });
+
   it('plan adedi boşsa kaydetmez; doluysa hedef ve planı gönderir (00:00 = gün sonu)', async () => {
     const wrapper = await hedeflemeAdimi();
     wrapper.vm.form.plan_adet = '';

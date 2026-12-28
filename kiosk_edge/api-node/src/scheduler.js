@@ -488,6 +488,21 @@ export async function pullFromCentral(db, settings, log = console) {
             "INSERT INTO kiosk_meta (key, value) VALUES ('kiosk_adi', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
           ).run(kioskMetaPayload.kiosk_adi);
         }
+        const fizikselMetaAnahtarlari = [
+          ['cihaz_seri_no', 'cihaz_seri_no'],
+          ['cihaz_marka', 'cihaz_marka'],
+          ['cihaz_model', 'cihaz_model'],
+          ['cihaz_ekran_boyutu', 'cihaz_ekran_boyutu'],
+          ['cihaz_garanti_ay', 'cihaz_garanti_ay'],
+        ];
+        for (const [anahtar, payloadAnahtari] of fizikselMetaAnahtarlari) {
+          const deger = kioskMetaPayload[payloadAnahtari];
+          if (deger !== undefined && deger !== null) {
+            db.prepare(
+              "INSERT INTO kiosk_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+            ).run(anahtar, String(deger));
+          }
+        }
       }
 
       // Barkod logo cache sync (snapshot reconciliation)

@@ -52,6 +52,18 @@ _MAC_RE = re.compile(r"^([0-9A-F]{2}:){5}[0-9A-F]{2}$")
 _PROVISIONING_RETRY_AFTER = 30  # saniye
 
 
+def _cihaz_envanterini_uzlastir(kiosk, device_metadata):
+    from rest_framework.exceptions import ValidationError
+    from apps.pharmacies.device_inventory import provizyon_eslestir
+
+    if kiosk:
+        try:
+            provizyon_eslestir(kiosk, device_metadata)
+        except ValidationError:
+            # Kiosk bağlantısını kesmeden mevcut eşleşmeyi koru.
+            return
+
+
 def _parse_date(raw):
     if not raw:
         return timezone.now().date()
@@ -211,6 +223,9 @@ class KioskBootstrapView(APIView):
             .first()
         )
         if kiosk:
+            raw_metadata = request.data.get("device_metadata") or {}
+            if isinstance(raw_metadata, dict):
+                _cihaz_envanterini_uzlastir(kiosk, raw_metadata)
             return Response(_approved_response(kiosk, request), status=status.HTTP_200_OK)
 
         # 6) Provision talebi kontrol/olustur (kimlik dogrulamasi gecti)
@@ -236,6 +251,7 @@ class KioskBootstrapView(APIView):
             if provision_req.status == KioskProvisioningRequest.Status.APPROVED:
                 linked = provision_req.kiosk
                 if linked and linked.aktif:
+                    _cihaz_envanterini_uzlastir(linked, device_metadata)
                     return Response(_approved_response(linked, request), status=status.HTTP_200_OK)
                 # Kiosk silinmis/pasif — PENDING'e geri don; yeni device_id/metadata ile guncelle.
                 KioskProvisioningRequest.objects.filter(pk=provision_req.pk).update(
@@ -313,6 +329,12 @@ class KioskPingView(KioskAPIView):
 
     def get(self, request):
         kiosk = self.kiosk
+        device_metadata = {
+            "serial_no": (request.headers.get("X-Kiosk-Serial") or "").strip(),
+            "system_vendor": (request.headers.get("X-Kiosk-Vendor") or "").strip(),
+            "system_model": (request.headers.get("X-Kiosk-Model") or "").strip(),
+        }
+        _cihaz_envanterini_uzlastir(kiosk, device_metadata)
         now = timezone.now()
         today = now.date()
         agg = (
@@ -423,6 +445,15 @@ class KioskCatalogView(KioskAPIView):
             "eczane_adi": kiosk.eczane.ad if kiosk.eczane else "",
             "kiosk_adi": kiosk.ad,
         }
+        fiziksel_cihaz = getattr(kiosk, "fiziksel_cihaz", None)
+        if fiziksel_cihaz:
+            kiosk_meta.update({
+                "cihaz_seri_no": fiziksel_cihaz.seri_no,
+                "cihaz_marka": fiziksel_cihaz.marka,
+                "cihaz_model": fiziksel_cihaz.model,
+                "cihaz_ekran_boyutu": fiziksel_cihaz.ekran_boyutu,
+                "cihaz_garanti_ay": fiziksel_cihaz.garanti_ay,
+            })
         ctx = {"request": request}
         return Response({
             **data,

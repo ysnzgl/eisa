@@ -9,6 +9,7 @@ import {
   cleanupLegacyIotToken,
   resolveRuntimeSettings,
   enrollDeviceId,
+  detectSystemSerialNumber,
 } from '../src/provisioning.js';
 
 function metaDb() {
@@ -41,16 +42,26 @@ describe('kiosk provisioning + App Key auth', () => {
   it('getAuthHeaders: yalniz AppKey + X-Kiosk-MAC (Bearer/Fleet yok)', () => {
     setMeta(db, 'kiosk_app_key', 'APPKEY123');
     setMeta(db, 'kiosk_mac', 'AA:BB:CC:DD:EE:FF');
+    setMeta(db, 'cihaz_seri_no', 'SN-TEST-001');
+    setMeta(db, 'cihaz_marka', 'e-ISA');
+    setMeta(db, 'cihaz_model', 'K21');
     const h = getAuthHeaders(db);
     expect(h['Authorization']).toBe('AppKey APPKEY123');
     expect(h['X-Kiosk-MAC']).toBe('AA:BB:CC:DD:EE:FF');
     expect(h['X-Kiosk-Key']).toBeUndefined();
     expect(h['Authorization']).not.toMatch(/Bearer/);
+    expect(h['X-Kiosk-Serial']).toBe('SN-TEST-001');
+    expect(h['X-Kiosk-Vendor']).toBe('e-ISA');
+    expect(h['X-Kiosk-Model']).toBe('K21');
   });
 
   it('getAuthHeaders: App Key yoksa bos header', () => {
     expect(getAuthHeaders(db)).toEqual({});
     expect(hasAppKeyCredentials(db)).toBe(false);
+  });
+
+  it('cihaz seri numarasi bulucu string doner veya bos kalir', () => {
+    expect(typeof detectSystemSerialNumber()).toBe('string');
   });
 
   it('hasAppKeyCredentials: app_key + mac varsa true', () => {

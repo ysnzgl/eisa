@@ -29,7 +29,7 @@
   - Prod'da INFO/DEBUG bastırılır; yalnızca WARNING+ işlenir.
   - `installGlobalHandlers()` `window.onerror` + `unhandledrejection`'ı yakalar (main.js içinde çağrılır).
   - Kritik hatalar yerel Fastify'ye `POST /api/log/client` ile gönderilir; sadece allow-list edilen event kodları kabul edilir (`screen_render_failed`, `local_api_unreachable`, `media_playback_failed`, `session_submit_failed`, `playlist_invalid`, `window_error`, `unhandled_rejection`, `wifi_operation_failed`).
-  - Kullanıcı verisi, QR içeriği, cevaplar, öneri listesi GÖNDERİLMEZ. Rate limit (15sn) ile aynı hata yüzlerce kez tetiklenmez. Detay: [docs/operations/logging.md](../operations/logging.md).
+  - Kullanıcı verisi, QR içeriği, cevaplar, öneri listesi GÖNDERİLMEZ. Rate limit (15sn) ile aynı hata yüzlerce kez tetiklenmez. Detay: [Backend loglama ayarları](01-backend.md#önemli-config--env-değerleri).
 - `kiosk_edge/ui/src/lib/ingredients.js` — Etken madde recommendation
 - `kiosk_edge/ui/src/lib/i18n.js` *(2026-09-29, TR/EN)* — Dil altyapısı: `language` store (localStorage `kiosk_lang`, default `tr`), sabit metin çevirisi `$t('anahtar', {vars})` ve DB içeriği dil seçici `$localize(obj, base)` (`ad`/`ad_en`, `metin`/`metin_en`; `_en` boşsa Türkçe'ye döner). `toggleLanguage()`/`setLanguage()`.
 - `kiosk_edge/ui/src/lib/deviceConfigStore.js` — Lokal edge `GET /api/device-config` ayar cache'i; hata halinde son başarılı ayarı/defaultları korur
@@ -100,6 +100,7 @@
 - `onMount`: WiFi durumu kontrol, kategori cache kontrol, global aktivite dinleyicileri
 - Global inaktivite: idle/wifi_setup disindaki HER ekranda cihaz ayarındaki süre (default 20 sn) işlem yoksa idle'a döner; herhangi bir dokunma/tuş zamanlayıcıyı sıfırlar
 - Idle ekranındaki e-isa logosuna 10 saniye basılı tutmak lokal bakım menüsünü açar. Basılı tutma sırasında logo üstünde belirgin halka ilerlemesi ve kalan saniye görünür; bırakınca gösterge iptal olur. Menü yalnız provisioning durumunu koruyarak sunucu ayarları/içerikleri yeniden çeken **Uygulamayı yenile** işlemini sunar (cihazı yeniden başlat/kapat butonları sahada çalışmadığı için 2026-11-07'de kaldırıldı).
+- Bakım menüsünün yenile butonu altında **Cihaz Bilgileri** kartı yer alır. En üstte fiziksel envanterde eşleşen seri numarası gösterilir; ayrıca cihaz adı, eczane, marka, model, ekran boyutu, garanti, MAC adresi, disk doluluk/yüzde/boş alan, toplam bellek, çalışma süresi, işletim sistemi ve uygulama sürümü bulunur. Seri numarası önce merkez envanterinden okunur; yoksa kiosk Edge'inde DMI/dmidecode/disk seri bilgilerinden alınır ve provision/ping akışında merkeze kaydedilir. Marka/model yine bulunamazsa boş bilgi olarak gösterilir.
 
 **Session lifecycle:**
 - Kategori seçiminde `sessionId` atanır

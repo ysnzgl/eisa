@@ -8,6 +8,7 @@ import { ref, reactive, onMounted, watch } from 'vue';
 import { http } from '../../services/api';
 import { toast } from 'vue-sonner';
 import HedeflemeSecici from '../../components/shared/HedeflemeSecici.vue';
+import { toDateTimeLocal } from '../../lib/dateTime';
 
 const LOGO_URL    = '/api/barkod-logo/logolar/';
 const UPLOAD_URL  = '/api/barkod-logo/upload-gorsel/';
@@ -83,8 +84,8 @@ function openEdit(logo) {
     media_url: logo.media_url,
     object_key: logo.object_key || '',
     checksum: logo.checksum || '',
-    baslangic_zamani: logo.baslangic_zamani?.slice(0, 16) ?? '',
-    bitis_zamani: logo.bitis_zamani?.slice(0, 16) ?? '',
+    baslangic_zamani: toDateTimeLocal(logo.baslangic_zamani),
+    bitis_zamani: toDateTimeLocal(logo.bitis_zamani),
     aktif: logo.aktif,
     gunluk_baski_limiti: logo.gunluk_baski_limiti ?? '',
     hedef_eczaneler: [...(logo.hedef_eczaneler ?? [])],

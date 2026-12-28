@@ -128,9 +128,12 @@ def approve(pk, *, user, data, ip, user_agent):
                 from .contract_docx import docx_preview_html
                 contract.onaya_sunulan_ek1_docx = bytes(contract.ek1_docx_snapshot)
                 _stamp_documents(contract)
-                contract.onayli_sozlesme_metni = docx_preview_html(bytes(contract.ek1_docx_snapshot)) + (
+                from apps.belgeler.services import current_html
+                accepted_html = current_html(contract, "EK1") or docx_preview_html(bytes(contract.ek1_docx_snapshot))
+                version = contract.onay_kaniti.get("belge_surumu", contract.sozlesme_surumu)
+                contract.onayli_sozlesme_metni = accepted_html + (
                     '<section class="sz-imza sz-imza--onayli"><strong>SMS ile onaylandı</strong>'
-                    f'<p>Kayıt: {contract.onay_kayit_no}<br>Sürüm: {html.escape(contract.sozlesme_surumu)}'
+                    f'<p>Kayıt: {contract.onay_kayit_no}<br>Sürüm: {html.escape(version)}'
                     f'<br>Tarih: {timezone.localtime(now):%d.%m.%Y %H:%M:%S %z}'
                     f'<br>IP: {html.escape(ip or "")}'
                     f'<br>Cihaz: {html.escape(contract.eczaci_onay_cihaz)}</p></section>')
@@ -150,6 +153,9 @@ def _stamp_documents(contract):
     from .contract_docx import NS, _parse_document, _serialize_document, _set_cell, _cells
     from .contract_v2 import _replace
 
+    from apps.belgeler.services import stamp
+    if stamp(contract):
+        return
     timestamp = timezone.localtime(contract.eczaci_onay_tarihi).strftime("%d.%m.%Y %H:%M:%S %z")
     for kind in ("EK1", "EK2"):
         field = f"{kind.lower()}_docx_snapshot"

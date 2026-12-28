@@ -24,10 +24,11 @@ export const restoreSozlesme = id => http.post(`/api/abonelik/sozlesmeler/${id}/
 export const saveCihazPlanlari = (sozlesmeId, plans) =>
   http.put(`/api/abonelik/sozlesmeler/${sozlesmeId}/cihaz-planlari/`, plans);
 
-export const uploadIslakImza = (sozlesmeId, file, belgeTuru = 'SOZLESME_EK1') => {
+export const uploadIslakImza = (sozlesmeId, file, belgeTuru = 'SOZLESME_EK1', teslimSurumu = 0) => {
   const fd = new FormData();
   fd.append('belge', file);
   fd.append('belge_turu', belgeTuru);
+  if (belgeTuru === 'EK2') fd.append('teslim_surumu', teslimSurumu);
   return http.post(`/api/abonelik/sozlesmeler/${sozlesmeId}/islak-imza-yukle/`, fd, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
@@ -41,9 +42,9 @@ export const getContractDataCheck = (sozlesmeId, belgeTuru = 'EK1') =>
     params: { belge_turu: belgeTuru },
   });
 
-export const downloadGeneratedContract = (sozlesmeId, belgeTuru = 'EK1', role = 'admin') =>
+export const downloadGeneratedContract = (sozlesmeId, belgeTuru = 'EK1', role = 'admin', format = 'docx') =>
   http.get(`/api/abonelik/${role === 'eczaci' ? 'sozlesmelerim' : 'sozlesmeler'}/${sozlesmeId}/belge-olustur/`, {
-    params: { belge_turu: belgeTuru, dosya_tipi: 'docx' }, responseType: 'blob',
+    params: { belge_turu: belgeTuru, dosya_tipi: format }, responseType: 'blob',
   });
 
 export const uzatSozlesme = (sozlesmeId, data) =>
