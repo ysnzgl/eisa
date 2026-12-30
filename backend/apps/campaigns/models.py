@@ -83,6 +83,8 @@ class SponsorlukTarifesi(BaseModel):
     tur = models.CharField(max_length=12, choices=Tur.choices)
     min_cihaz = models.PositiveSmallIntegerField(default=1)
     max_cihaz = models.PositiveSmallIntegerField(null=True, blank=True)
+    ek_kreatif_bedeli = models.DecimalField(max_digits=12, decimal_places=2, default=1000)
+    tavan_cihaz = models.PositiveSmallIntegerField(null=True, blank=True)
     brut_bedel = models.DecimalField(max_digits=14, decimal_places=2)
     ucretlendirme = models.CharField(max_length=12, choices=Ucretlendirme.choices, default=Ucretlendirme.SABIT)
     kdv_orani = models.PositiveSmallIntegerField(default=20)

@@ -44,6 +44,31 @@ async function fixtures(page) {
 }
 
 test.beforeEach(async ({ page }) => { await fixtures(page); });
+for (const width of [1440, 390]) {
+  test(`yeni eczane vadesi ve geçmiş aktivasyon (${width}px)`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.route('**/api/abonelik/sozlesmeler/fatura-onizleme/', route => route.fulfill({
+      json: { fatura: { kesim_tarihi: '2026-01-26', vade_tarihi: '2026-02-05', matrah: '7045.16',
+        tutar: '8454.19', aciklama: 'Kullanım bedeli · 01.01.2026 – 25.02.2026 · 1 ay + 25 günlük kıst (25/31)' } },
+    }));
+    await page.goto('/admin/devices');
+    await page.getByRole('button', { name: 'Yeni Eczane', exact: true }).click();
+    const modal = page.locator('#pharmacy-modal');
+    const due = modal.getByLabel('İlk faturanın son ödeme tarihi');
+    await expect(due).toHaveValue(/^\d{4}-\d{2}-25$/);
+    await modal.getByLabel('Aktivasyon Tarihi', { exact: true }).fill('2025-12-15');
+    await expect(due).toHaveValue('2026-01-25');
+    await due.fill('2026-02-05');
+    await expect(modal.getByLabel('İlk fatura kesim tarihi')).toHaveValue('2026-01-26');
+    const reset = modal.getByRole('button', { name: /Varsayılana dön/ });
+    await expect(modal.getByText(/25 günlük kıst/)).toBeVisible();
+    await reset.scrollIntoViewIfNeeded();
+    await capture(page, info, 'vade.png');
+    await reset.click();
+    await expect(due).toHaveValue('2026-01-25');
+  });
+}
+
 async function capture(page, testInfo, name) {
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: testInfo.outputPath(name), fullPage: true });

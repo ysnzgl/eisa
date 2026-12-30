@@ -30,10 +30,24 @@ def normalize_mobile(value):
     return "+" + value
 
 
+def delivery_hash(record):
+    return hashlib.sha256(f"EK2:{record.pk}:".encode() + bytes(record.pdf)).hexdigest()
+
+
 def _eligible(contract, user, data):
     if user.rol != "pharmacist" or contract.eczane_id != user.eczane_id:
         raise ValidationError({"detail": "Bu sözleşmeyi onaylama yetkiniz yok."})
-    if contract.sozlesme_surumu not in SMS_VERSIONS:
+    if data.get("belge_turu") == "EK2":
+        from apps.belgeler.delivery import latest
+        from apps.belgeler.revisions import eligible
+        record = latest(contract)
+        if (not eligible(contract) or contract.ek2_imza_tipi != "DIJITAL" or not record
+                or record.eksikler or contract.ek2_islak_imza_url or contract.ek2_onay_kaniti):
+            raise ValidationError({"detail": "Tutanak SMS onayına uygun değil."})
+        if data.get("teslim_okundu") is not True or data.get("belge_hash") != delivery_hash(record):
+            raise ValidationError({"detail": "Güncel teslim tutanağını okuyup işaretleyin."})
+        return record
+    if contract.imza_tipi != "DIJITAL" or contract.islak_imza_url or contract.sozlesme_surumu not in SMS_VERSIONS:
         raise ValidationError({"detail": "Bu sözleşme SMS onayı sürümüne ait değil."})
     if contract.durum != "AKTIF" or contract.suresi_doldu:
         raise ValidationError({"detail": "İptal edilmiş veya süresi dolmuş sözleşme onaylanamaz."})
@@ -59,10 +73,10 @@ def send_contract_sms(*, phone, message):
 @transaction.atomic
 def request_code(pk, *, user, data):
     contract = Sozlesme.objects.select_for_update().get(pk=pk, eczane_id=user.eczane_id)
-    _eligible(contract, user, data)
-    if contract.eczaci_onay_tarihi:
+    delivery = _eligible(contract, user, data)
+    if not delivery and contract.eczaci_onay_tarihi:
         raise ValidationError({"detail": "Sözleşme zaten onaylandı."})
-    missing = contract.belge_eksikleri.get("EK1", [])
+    missing = [] if delivery else contract.belge_eksikleri.get("EK1", [])
     if missing:
         raise ValidationError({"detail": "Sözleşmedeki eksik alanlar tamamlanmalı: " + ", ".join(missing)})
     phone = normalize_mobile(contract.eczaci_sms_telefon)
@@ -77,12 +91,13 @@ def request_code(pk, *, user, data):
     if count >= 5:
         raise ValidationError({"detail": "Saatlik SMS sınırına ulaşıldı. Daha sonra tekrar deneyin."})
     code = f"{secrets.randbelow(1000000):06d}"
+    subject = f"Ek-2 teslim tutanagi v{delivery.no}" if delivery else "sozlesme"
     provider_id = send_contract_sms(phone=phone, message=(
-        f"e-isa sozlesme #{contract.pk} ({contract.sozlesme_surumu}) onay kodunuz: {code}. "
+        f"e-isa {subject} #{contract.pk} ({contract.sozlesme_surumu}) onay kodunuz: {code}. "
         "5 dakika gecerlidir. Kodu kimseyle paylasmayin."))
     SozlesmeSMSDogrulama.objects.update_or_create(sozlesme=contract, defaults={
         "kullanici": user, "telefon": phone, "kod_hash": make_password(code),
-        "belge_hash": contract.belge_hash, "gonderildi": now,
+        "belge_hash": data["belge_hash"], "gonderildi": now,
         "son_gecerlilik": now + dt.timedelta(minutes=5), "deneme": 0, "kullanildi": None,
         "pencere_baslangic": window, "gonderim_sayisi": count + 1,
         "saglayici_kayit_no": provider_id,
@@ -95,15 +110,15 @@ def approve(pk, *, user, data, ip, user_agent):
     error = None
     with transaction.atomic():
         contract = Sozlesme.objects.select_for_update().get(pk=pk, eczane_id=user.eczane_id)
-        _eligible(contract, user, data)
-        if contract.eczaci_onay_tarihi:
+        delivery = _eligible(contract, user, data)
+        if not delivery and contract.eczaci_onay_tarihi:
             return contract
         challenge = SozlesmeSMSDogrulama.objects.filter(sozlesme=contract).first()
         now = timezone.now()
         if (not challenge or challenge.kullanici_id != user.pk or challenge.kullanildi
                 or challenge.son_gecerlilik <= now or challenge.deneme >= 5
                 or challenge.telefon != normalize_mobile(contract.eczaci_sms_telefon)
-                or challenge.belge_hash != contract.belge_hash):
+                or challenge.belge_hash != data["belge_hash"]):
             error = "Kod geçersiz veya süresi dolmuş. Yeni SMS kodu isteyin."
         else:
             challenge.deneme += 1
@@ -112,6 +127,18 @@ def approve(pk, *, user, data, ip, user_agent):
                 error = "Doğrulama kodu hatalı."
             else:
                 challenge.kullanildi = now
+                if delivery:
+                    from apps.belgeler.delivery import record_state
+                    contract.ek2_onay_kaniti = {
+                        "yontem": "SMS_OTP", "kullanici_id": user.pk, "telefon": challenge.telefon,
+                        "belge_sha256": challenge.belge_hash, "surum": delivery.no,
+                        "ip": ip, "cihaz": user_agent[:1000], "zaman": now.isoformat(),
+                        "sms_kayit_no": challenge.saglayici_kayit_no, "okundu": True,
+                    }
+                    challenge.save(update_fields=["deneme", "kullanildi"])
+                    contract.save(update_fields=["ek2_onay_kaniti"])
+                    record_state(contract, user, "Tamamlandı", delivery.no)
+                    return contract
                 contract.eczaci_onay_tarihi = now
                 contract.onemli_hukumler_onay_tarihi = now
                 contract.eczaci_onay_ip = ip

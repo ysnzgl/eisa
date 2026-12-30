@@ -80,7 +80,7 @@ const modalTarget  = ref(null);
 
 const EMPTY_FORM = () => ({
   name: '', il: '', ilce: '', adres: '', owner: '', tcNo: '',
-  vergiDairesi: null, vergiNo: '', telefon: '', eposta: '', eczaneKodu: '', isActive: true,
+  vergiDairesi: null, vergiNo: '', bankaAdi: '', iban: '', telefon: '', eposta: '', kepAdresi: '', eczaneKodu: '', isActive: true,
 });
 const form      = ref(EMPTY_FORM());
 const formError = ref('');
@@ -88,7 +88,7 @@ const saving    = ref(false);
 
 // Yeni eczane ile birlikte oluşturulacak sözleşme (sözleşmesiz eczane olmaz).
 const EMPTY_CONTRACT = () => ({
-  ...contractDetails(), sozlesme_surumu: CURRENT_CONTRACT_VERSION,
+  ...contractDetails(), imza_tipi: 'DIJITAL', sozlesme_surumu: CURRENT_CONTRACT_VERSION,
   tur: 'STANDART', sozlesme_tipi_ay: 24, demo_gun: 30,
   baslangic_tarihi: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }),
   oteleme_ay: 0, aylik_kullanim_bedeli: '3900.00', durum: 'AKTIF', notlar: '',
@@ -105,6 +105,7 @@ function buildSozlesmePayload() {
   const pharmacy = form.value;
   const base = {
     ...contractDetails(c),
+    imza_tipi: c.imza_tipi,
     eczane_unvani: pharmacy.name.trim(),
     eczane_adresi: pharmacy.adres.trim(),
     eczaci_adi: pharmacy.owner.trim(),
@@ -482,8 +483,11 @@ async function openEdit(pharmacy) {
     tcNo:       pharmacy.tcNo,
     vergiDairesi: pharmacy.vergiDairesi,
     vergiNo:    pharmacy.vergiNo,
+    bankaAdi:   pharmacy.bankaAdi,
+    iban:       pharmacy.iban,
     telefon:    pharmacy.telefon,
     eposta:     pharmacy.eposta,
+    kepAdresi:  pharmacy.kepAdresi ?? '',
     eczaneKodu: pharmacy.eczaneKodu,
     isActive:   pharmacy.isActive,
   };
@@ -1536,7 +1540,20 @@ async function copyAppKey() {
                   </template>
                 </div>
 
-                <!-- E-posta -->
+                <div class="eisa-form-row">
+                  <label for="ph-bank" class="eisa-field-label">Banka adı (isteğe bağlı)</label>
+                  <input id="ph-bank" name="bankaAdi" v-model.trim="form.bankaAdi" maxlength="120" class="eisa-field" />
+                </div>
+                <div class="eisa-form-row">
+                  <label for="ph-iban" class="eisa-field-label">IBAN (isteğe bağlı)</label>
+                  <input id="ph-iban" name="iban" v-model.trim="form.iban" placeholder="TR…" class="eisa-field" />
+                </div>
+
+                <!-- KEP ve e-posta -->
+                <div class="eisa-form-row">
+                  <label for="ph-kep" class="eisa-field-label">KEP adresi (isteğe bağlı)</label>
+                  <input id="ph-kep" name="kep_adresi" v-model.trim="form.kepAdresi" type="email" class="eisa-field" />
+                </div>
                 <div class="eisa-form-row">
                   <label for="ph-eposta" class="eisa-field-label">E-posta <span style="color:#EF4444;">*</span></label>
                   <input id="ph-eposta" name="eposta" v-model.trim="form.eposta" type="email" placeholder="eczane@ornek.com" class="eisa-field" />
@@ -1559,6 +1576,13 @@ async function copyAppKey() {
 
               <template v-if="modalMode === 'add'">
                 <p class="eisa-form-note" style="margin-block:1rem .5rem;">Eczane adı, adresi ve eczacı bilgileri sözleşmeye otomatik aktarılır.</p>
+                <label class="eisa-form-row"><span class="eisa-field-label">Sözleşme ve Ek-1 onayı</span>
+                  <select v-model="contractForm.imza_tipi" class="eisa-field">
+                    <option value="DIJITAL">SMS onayı</option><option value="ISLAK">Islak imza</option>
+
+                  </select>
+                  <span v-if="contractForm.imza_tipi === 'ISLAK'">İmzalı dosyayı kayıttan sonra Sözleşmeler ekranından yükleyin.</span>
+                </label>
                 <SozlesmeForm :form="contractForm" :show-pharmacy-fields="false" />
               </template>
             </div>

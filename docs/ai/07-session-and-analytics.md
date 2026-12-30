@@ -81,18 +81,17 @@
 ```
 Kategori seçimi → Soru akışı → Sonuç ekranı
   → UI: POST /api/oturum/gonder { oturum_tipi: "SIKAYET", kategori_slug, cevaplar, ... }
-  → Edge: Backend'e sync ilet, backend QR üret
-  → Backend: ingest_session_items() → generate_qr_candidate() + DB insert
-  → Response: { results: [{ idempotency_key, status, qr_kodu }] }
-  → UI: Backend QR'ı göster (sahte QR yok)
+  → Edge: QR'ı yerel üret + outbox insert → UI'a hemen döner
+  → Arka planda: POST /api/kiosk/v1/sessions/ → ingest_session_items()
+  → UI: edge'in döndürdüğü QR'ı gösterir
 ```
 
-### 2. Danışmanlık Session (DANISMANLIK)
+### 2. Danışmanlık Session (OZEL_DANISMANLIK)
 ```
 "Eczacıya Danış" butonu → Danışma kategorisi seçimi
-  → UI: POST /api/oturum/gonder { oturum_tipi: "DANISMANLIK", danisma_kategorisi_slug, ... }
+  → UI: POST /api/oturum/gonder { oturum_tipi: "OZEL_DANISMANLIK", danisma_kategorisi_slug, ... }
   → kategori_slug gönderilmez (nullable)
-  → Edge → Backend → QR
+  → Edge QR üretir, backend'e arka planda gönderir
   → Eczacı paneli: danisma_kategorisi_detay.ad gösterilir (kategori değil)
 ```
 
@@ -133,11 +132,6 @@ cihaz-bazlı inactivity (default 20 sn) → tamamlandi=false
 | OZEL_DANISMANLIK | null | zorunlu |
 
 ---
-  → POST http://localhost:5234/sessions
-    { ..., "tamamlandi": false }
-  → sessionFinalized = true
-  → Ekran idle'a döner
-```
 
 **Timeout ayarı:**
 - Kaynak: lokal edge `/api/device-config` → `deviceConfig.interaction_timeout_seconds`
@@ -148,9 +142,10 @@ cihaz-bazlı inactivity (default 20 sn) → tamamlandi=false
 ```
 WelcomeScreen → "Eczacınıza Danışın" butonu
   → ConsultScreen: danışma kategorisi seçimi
-  → Direkt QR üretimi (soru akışı atlanır)
-  → POST http://localhost:5234/sessions
-    { kategori: danisma_kategori_id, tamamlandi: true }
+  → Soru akışı atlanır
+  → POST http://127.0.0.1:8765/api/oturum/gonder
+    { oturum_tipi: "OZEL_DANISMANLIK", danisma_kategorisi_slug, tamamlandi: true }
+  → Edge QR döner
   → ResultScreen: "Eczacınız sizi bekliyor" mesajı
 ```
 
@@ -158,31 +153,7 @@ WelcomeScreen → "Eczacınıza Danışın" butonu
 
 ## QR Üretimi
 
-### Format
-```
-8 karakter Base36 (0-9A-Z)
-Örnek: "A1B2C3D4"
-```
-
-### Generation Logic (kiosk_edge/ui)
-```js
-import QrCreator from 'qr-creator';
-
-const qr_kodu = `EISA-${Date.now()}-${randomHex(8)}`;
-
-QrCreator.render({
-  text: qr_kodu,
-  radius: 0.5,
-  ecLevel: 'H',
-  fill: '#000000',
-  background: '#ffffff',
-  size: 256
-}, document.getElementById('qr-canvas'));
-```
-
-### Collision Risk
-- Timestamp (ms) + 8 hex chars → ~düşük collision riski
-- Backend'de `OturumLogu.qr_kodu` indexed ama unique constraint yok (Riskli)
+Format ve sayaç kuralları yukarıdaki "QR Tasarımı" bölümündedir. Kod: `kiosk_edge/api-node/src/qrGen.js` → `generateNextQr()`. Kiosk UI yalnız dönen metni çizer.
 
 ---
 
@@ -193,11 +164,9 @@ Aynı session'ın iki kez kaydedilmesini engellemek (network retry, double submi
 
 ### Implementation
 ```
-1. Kiosk UI → sessionId = uuid() (kategori seçiminde)
-2. Session log payload → idempotency_key = sessionId
-3. Lokal API → SQLite oturum_outbox → insert
-4. Backend sync → OturumLogu.objects.get_or_create(idempotency_anahtari=idempotency_key)
-5. Eğer zaten varsa → skip, yeni kayıt oluşturmaz
+1. Kiosk UI → sessionId → idempotency_anahtari olarak gönderilir (yoksa edge UUID üretir)
+2. Edge → aynı anahtar outbox'ta varsa mevcut QR'ı döner, yeni kayıt açmaz
+3. Backend → ingest_session_items(): aynı anahtar varsa mevcut kaydı "existing" olarak döner
 ```
 
 ### DB Constraint
@@ -206,27 +175,18 @@ CREATE UNIQUE INDEX idx_oturum_idempotency
   ON oturum_loglari(idempotency_anahtari);
 ```
 
-**Belirsiz:** Backend'de `get_or_create` mi kullanılıyor yoksa sadece unique constraint'e mi güveniliyor? (Doğrulanmalı)
-
 ---
 
 ## Session Log Outbox Pattern
 
 ### Flow
 ```
-1. Kiosk UI → POST http://localhost:5234/sessions → lokal API
-2. Lokal API → SQLite oturum_outbox INSERT
-   {
-     id: autoincrement,
-     payload: JSON,
-     olusturulma_tarihi: NOW(),
-     gonderilme_tarihi: NULL
-   }
-3. Scheduler (pushOutbox, 1dk interval)
-   → SELECT * FROM oturum_outbox WHERE gonderilme_tarihi IS NULL
-  → Batch POST /api/kiosk/v1/sessions/ { sessions: [...] }
-4. Backend → OturumLogu bulk create
-5. Lokal API → UPDATE oturum_outbox SET gonderilme_tarihi = NOW()
+1. Kiosk UI → POST http://127.0.0.1:8765/api/oturum/gonder → lokal API
+2. Lokal API → oturum_outbox INSERT (idempotency_anahtari, payload), ardından arka plan push
+3. Scheduler (pushToCentral, 5 dk) → bekleyenler, en fazla 50 satır, retry_count < 10
+   → POST /api/kiosk/v1/sessions/ { items: [...] }
+4. Backend → { results, errors }
+5. Edge → results: gonderilme_tarihi set; errors: retry_count + error_reason
 ```
 
 ### Retry Logic
@@ -284,12 +244,10 @@ OturumLogu.objects.filter(
 
 ### API Endpoints
 ```
-GET /api/analytics/oturum-loglari/
-  ?kiosk={id}
-  &start_date={YYYY-MM-DD}
-  &end_date={YYYY-MM-DD}
-  &kategori={id}
-  &tamamlandi={true/false}
+GET /api/analytics/sessions/
+  ?kiosk_id={id}&eczane_id={id}&il_id={id}&ilce_id={id}
+  &start_date={YYYY-MM-DD}&end_date={YYYY-MM-DD}
+  &kategori_slug={slug}&oturum_tipi={tip}&durum={durum}
 ```
 
 ---
@@ -336,10 +294,10 @@ GET /api/analytics/oturum-loglari/
 
 ## Bilinen Riskler
 
-1. **QR collision:** Unique constraint yok, sadece indexed
-2. **Idempotency doğrulanması:** Backend'de `get_or_create` kullanımı belirsiz
+1. **QR çakışması:** `(eczane, qr_kodu)` unique; çakışan kayıt `errors` içinde döner ve edge outbox'ında kalır
+2. **Tekrar sınırı:** `retry_count` 10'a ulaşan oturum artık gönderilmez, SQLite'ta kalır
 3. **Outbox tam dolunca:** Log kaybı riski, overwrite/block mekanizması yok
-4. **Session timeout:** 10sn çok kısa olabilir, configurable değil
+4. **Session timeout:** Cihaz bazında ayarlanır (`interaction_timeout_seconds`, varsayılan 20 sn)
 5. **Abandoned session tracking:** Terk edilmiş session'lar analytics'te görünüyor mu?
 - **Legacy sold:** nullable Boolean kolon fiziksel olarak geriye uyumluluk için kalır; iş kuralları ve yeni analytics `status` alanını authoritative kullanır. Migration `NULL/true/false -> 0/2/3` ve eski sonuç zamanını completion/creation zamanından backfill eder.
 - **Tarihsel sahiplik:** `OturumLogu.eczane` ingest anında snapshot'tır. Cihaz taşıma geçmiş oturumları değiştirmez; liste, satış yetkisi ve dashboard bu FK'yi kullanır.

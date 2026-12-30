@@ -18,10 +18,20 @@ export const YONETICI_ABONELIK_KONULARI = [
           '"Sözleşmeler" sekmesinde "Yeni Sözleşme" düğmesine basın.',
           '"Eczane" alanında eczaneyi arayıp seçin; unvan, adres ve eczacı adı eczane kaydından dolar.',
           '"Ek-1 ve Teslim Bilgileri" bölümünde "Eczacının cep telefonu (SMS onayı)" ile ödeme ve teslim bilgilerini doldurun.',
-          '"Sözleşme Bilgileri" bölümünde "Tür", "Süre" ve "Aktivasyon / Ek-2 İmza Tarihi" alanlarını doldurun; gerekiyorsa "Kullanım Bedeli Öteleme (ay)" girin.',
+          '"Sözleşme Bilgileri" bölümünde "Tür", "Süre" ve "Aktivasyon Tarihi" alanlarını doldurun. Geçmiş tarih seçebilir ve "Kullanım Bedeli Öteleme (ay)" girebilirsiniz.',
+          '"Kullanım faturası" bölümünde otomatik gelen son ödeme tarihini ve varsa geçmiş dönemlerin toplamını kontrol edin.',
           '"Abonelik & Ödeme" bölümünde "Aylık Kullanım Bedeli" ve "KDV Oranı" değerlerini kontrol edin.',
           '"Cihazlar" bölümünde "Cihaz Ekle" düğmesine basıp cihazın tipini, adedini, modelini ve seri numaralarını seçin.',
           '"Kaydet" düğmesine basın.',
+        ],
+      },
+      {
+        soru: 'İlk faturanın son ödeme tarihini nasıl değiştiririm?',
+        adimlar: [
+          'Sözleşme satırındaki "Düzenle" düğmesine basın. "Kullanım faturası" bölümünde "İlk faturanın son ödeme tarihi" alanını değiştirin.',
+          'Varsayılan kesim ayın 15’i, vade 25’idir. Başka bir tarih seçtiğinizde kesim 10 gün önceye gelir. İlk kesimi aktivasyon ayına alırsanız kullanım o ay da ücretlendirilir.',
+          'Önizlemede gün farkını ve ücretlendirilen tarihleri kontrol edin. Gerekirse "Varsayılana dön" düğmesini kullanın.',
+          'Kaydedin. Kesilmiş faturalar ve imzalı belgeler korunur.',
         ],
       },
       {

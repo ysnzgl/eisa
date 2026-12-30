@@ -1,29 +1,53 @@
-import { describe, expect, it } from 'vitest';
-import { buildPharmacyReportHtml } from '../pharmacyReport';
+import { mount, flushPromises } from '@vue/test-utils';
+import { afterEach, expect, it, vi } from 'vitest';
+import PharmacyReportModal from '../../components/PharmacyReportModal.vue';
+import { http } from '../api';
 
-const report = (dates = {}) => ({
-  rapor_tarihi: '21.12.2026 12:00', eczaneler: [{
-    eczane: { ad: 'Örnek Eczanesi', il: 'İstanbul', ilce: 'Kadıköy' },
-    oturum: { toplam: 2, gunluk_ort: 1, ...dates }, satis: { toplam: 0, gunluk_ort: 0 },
-    kategoriler: [], etken_maddeler: [], en_cok_onerilen_em: [],
-    en_cok_satis_tarihler: [], en_cok_satis_saatler: [], en_cok_etkilesim_saatler: [],
-  }],
+vi.mock('../api', () => ({ http: { get: vi.fn() } }));
+vi.mock('../../stores/auth', () => ({ useAuthStore: () => ({ role: 'superadmin' }) }));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
-describe('Dashboard PDF raporu', () => {
-  it('başlıkta gömülü logo ve Türkiye saatinde ilk/son etkileşim tarihlerini gösterir', () => {
-    const html = buildPharmacyReportHtml(report({
-      ilk_etkilesim_tarihi: '2026-12-02T07:30:00Z', son_etkilesim_tarihi: '2026-12-20T14:45:00Z',
-    }));
-    expect(html).toContain('class="brand-logo"');
-    expect(html).toContain('data:image/svg+xml');
-    expect(html).not.toContain('class="brand-name"');
-    expect(html).toContain('İlk Etkileşim Tarihi');
-    expect(html).toContain('02.12.2026 10:30');
-    expect(html).toContain('Son Etkileşim Tarihi');
-    expect(html).toContain('20.12.2026 17:45');
+it('seçili eczane ve dönem için PDF önizlemesini açar ve geri dönünce kaynağı bırakır', async () => {
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:report';
+    static revokeObjectURL = revokeObjectURL;
   });
-  it('etkileşim olmayan raporda uydurma tarih göstermez', () => {
-    expect(buildPharmacyReportHtml(report())).toContain('Etkileşim yok');
+  http.get.mockResolvedValue({ data: new Blob(['%PDF'], { type: 'application/pdf' }) });
+  const wrapper = mount(PharmacyReportModal, {
+    props: { defaultEczaneId: 8 },
+    global: { stubs: { teleport: true, EczanePicker: true } },
   });
+  await wrapper.get('input[type=date]').setValue('2026-12-01');
+  await wrapper.get('.eisa-btn-cta').trigger('click');
+  await flushPromises();
+  expect(http.get).toHaveBeenCalledWith('/api/analytics/pharmacy-report/', {
+    params: { eczane_id: 8, start_date: '2026-12-01', download: 'pdf' },
+    responseType: 'blob', signal: expect.anything(),
+  });
+  expect(wrapper.get('iframe').attributes('src')).toBe('blob:report');
+  expect(wrapper.get('a[download]').attributes('href')).toBe('blob:report');
+  const frame = wrapper.get('iframe');
+  const printPdf = vi.fn();
+  vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockReturnValue({ print: printPdf });
+  frame.element.dispatchEvent(new Event('load'));
+  await flushPromises();
+  expect(wrapper.get('button.eisa-btn-cta').element.disabled).toBe(false);
+  await wrapper.get('button.eisa-btn-cta').trigger('click');
+  expect(printPdf).toHaveBeenCalledTimes(1);
+  const shortcut = () => window.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'p', ctrlKey: true, cancelable: true,
+  }));
+  expect(shortcut()).toBe(false);
+  expect(printPdf).toHaveBeenCalledTimes(2);
+  await wrapper.get('.eisa-modal-footer button').trigger('click');
+  expect(shortcut()).toBe(true);
+  expect(printPdf).toHaveBeenCalledTimes(2);
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:report');
+  expect(wrapper.get('input[type=date]').element.value).toBe('2026-12-01');
+  wrapper.unmount();
 });

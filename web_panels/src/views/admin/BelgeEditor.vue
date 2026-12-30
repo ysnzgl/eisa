@@ -4,7 +4,7 @@ import { fieldRanges } from './belgeAlanlari';
 import { http } from '../../services/api';
 import { Plugin } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import { Extension } from '@tiptap/core';
+import { Extension, Mark } from '@tiptap/core';
 import { useEditor, EditorContent } from '@tiptap/vue-3';
 import Image from '@tiptap/extension-image';
 import { toast } from 'vue-sonner';
@@ -23,6 +23,11 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'import']);
 const filter = ref('');
 const options = computed(() => props.fields.filter((key) => key.includes(filter.value.toLowerCase())));
+const wordText = Mark.create({
+  name: 'wordText',
+  parseHTML: () => [{ tag: 'span[style]' }],
+  renderHTML: ({ HTMLAttributes }) => ['span', HTMLAttributes, 0],
+});
 const layout = Extension.create({
   name: 'pageLayout',
   addGlobalAttributes() {
@@ -33,7 +38,7 @@ const layout = Extension.create({
         renderHTML: (attrs) => (attrs.condition ? { 'data-condition': attrs.condition } : {}),
       },
     };
-    for (const key of ['textAlign', 'fontSize', 'fontFamily']) {
+    for (const key of ['textAlign', 'fontSize', 'fontFamily', 'borderTop', 'borderBottom', 'color', 'backgroundColor', 'marginTop', 'marginBottom', 'marginLeft', 'textIndent']) {
       const css = key.replace(/[A-Z]/g, (s) => '-' + s.toLowerCase());
       attributes[key] = {
         default: null,
@@ -43,6 +48,11 @@ const layout = Extension.create({
     }
     return [
       { types: ['paragraph', 'heading'], attributes },
+      { types: ['wordText'], attributes: {
+        color: attributes.color, backgroundColor: attributes.backgroundColor,
+        fontFamily: attributes.fontFamily, fontSize: attributes.fontSize,
+      } },
+      { types: ['tableCell', 'tableHeader'], attributes: { backgroundColor: attributes.backgroundColor } },
       { types: ['table'], attributes: {
         borderless: {
           default: false,
@@ -156,7 +166,8 @@ function showHint(event) {
 const editor = useEditor({
   content: props.modelValue,
   extensions: [
-    StarterKit.configure({ link: false, code: false, codeBlock: false, strike: false }),
+    StarterKit.configure({ link: false, code: false, codeBlock: false }),
+    wordText,
     fieldHints,
     layout,
     Image.configure({ allowBase64: true }),
@@ -339,7 +350,10 @@ defineExpose({ jump });
     </div>
     <div class="scroll" @mouseover="showHint" @mouseleave="hint = null" @keydown="hint = null" @pointerdown="hint = null">
       <div class="sheet">
-        <div class="head">{{ header }}</div>
+        <div class="head">
+          <img src="../../assets/belge-logo.png" alt="e-isa" />
+          <span v-if="header && header !== 'e-isa'">{{ header }}</span>
+        </div>
         <EditorContent :editor="editor" />
         <div class="foot">{{ footer }}</div>
       </div>
@@ -359,8 +373,8 @@ defineExpose({ jump });
 
 <style scoped>
 .sheet :deep([data-field]) {
-  background: #e2f4f1;
-  color: #075e58;
+  background: var(--accent-soft);
+  color: var(--accent);
   border-radius: 3px;
   cursor: text;
 }
@@ -372,11 +386,11 @@ defineExpose({ jump });
 }
 .table-panel {
   display:flex; align-items:center; flex-wrap:wrap; gap: 10px; padding: 8px 12px;
-  background:#f2f8fb; font-size:13px; color:#244567;
+  background:var(--bg); font-size:13px; color:var(--text);
 }
-.table-panel input[type=number] { width:58px; border:1px solid #bdcbd5; border-radius:5px; padding:4px; }
+.table-panel input[type=number] { width:58px; border:1px solid var(--border); border-radius:5px; padding:4px; }
 .table-panel button { cursor:pointer; padding:6px 10px; border-radius:6px; }
-.table-panel button:first-of-type { background:#087970; color:white; }
+.table-panel button:first-of-type { background:var(--accent); color:white; }
 .field-tip {
   position: fixed;
   z-index: 10000;
@@ -388,19 +402,19 @@ defineExpose({ jump });
   overflow-wrap: anywhere;
   white-space: pre-line;
   color: white;
-  background: #132d40;
+  background: var(--text);
   padding: 10px 14px;
   border-radius: 8px;
   font: 13px/1.5 Arial, sans-serif;
   box-shadow: 0 4px 15px #122b4233;
 }
-.field-tip strong {display:block;color:#91e4d5;font-size:12px;}
+.field-tip strong {display:block;color:#fecaca;font-size:12px;}
 .doc-find {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 5px 12px;
-  color: #486078;
+  color: var(--text-secondary);
   background: white;
   font-size: 13px;
 }
@@ -413,7 +427,7 @@ defineExpose({ jump });
   min-height: 0;
   overflow: hidden;
   min-width: 0;
-  background: #e7ecf2;
+  background: var(--faint);
   display: flex;
   flex-direction: column;
 }
@@ -423,7 +437,7 @@ defineExpose({ jump });
   flex-wrap: wrap;
   gap: 2px;
   background: white;
-  border-bottom: 1px solid #d8e1e9;
+  border-bottom: 1px solid var(--border);
   padding: 7px;
 }
 .canvas .tools button,
@@ -431,7 +445,7 @@ defineExpose({ jump });
 .upload {
   font-size: 12px;
   padding: 7px;
-  color: #314764;
+  color: var(--text-secondary);
   cursor: pointer;
   border-radius: 5px;
   background: white;
@@ -439,8 +453,8 @@ defineExpose({ jump });
 }
 .tools button:hover,
 .upload:hover {
-  background: #e3f4f1;
-  color: #007d75;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .scroll {
   min-height: 0;
@@ -462,18 +476,17 @@ defineExpose({ jump });
     sans-serif;
   overflow-wrap: anywhere;
 }
+.head { display: flex; align-items: center; gap: 6mm; }
+.head img { width: 22.225mm; height: auto; }
 .head,
 .foot {
   color: #146367;
   font-weight: bold;
   font-size: 11pt;
   padding: 10px 0;
-  border-bottom: 1px solid #268582;
   margin-bottom: 20px;
 }
 .foot {
-  border-bottom: 0;
-  border-top: 1px solid #268582;
   font-size: 9pt;
   margin-top: 24px;
 }
@@ -506,8 +519,10 @@ defineExpose({ jump });
 .sheet :deep(h3) {
   font-size: 11pt;
   font-weight: 700;
-  color: #123954;
   margin: 15px 0 6px;
+}
+.sheet :deep(strong) {
+  font-weight: 700;
 }
 .sheet :deep(p) {
   margin: 5px 0;
@@ -551,21 +566,21 @@ defineExpose({ jump });
   overflow: auto;
   padding: 14px;
   background: white;
-  color: #19344b;
+  color: var(--text);
   font-size: 13px;
 }
 .variables input {
   width: 100%;
   padding: 8px;
   margin: 14px 0;
-  border: 1px solid #dce3ea;
+  border: 1px solid var(--border);
   border-radius: 7px;
 }
 .variables.variables button {
   display: block;
   width: 100%;
   text-align: left;
-  color: #344963;
+  color: var(--text-secondary);
   padding: 7px 2px;
   border: 0;
   background: none;
@@ -574,10 +589,10 @@ defineExpose({ jump });
   overflow-wrap: anywhere;
 }
 .variables span {
-  color: #00887c;
+  color: var(--accent);
   font-weight: 700;
 }
 .variables button:hover {
-  background: #ecf8f5;
+  background: var(--accent-soft);
 }
 </style>

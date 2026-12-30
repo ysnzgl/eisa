@@ -31,7 +31,7 @@ import { istanbulNow } from './timezone.js';
 import { requestWithRetry } from './scheduler.js';
 import { handle401Error, handle403Error, hasAppKeyCredentials } from './provisioning.js';
 import { generateNextQr, CROCKFORD_QR_RE } from './qrGen.js';
-import { getDeviceAudioFile, getDeviceConfig } from './deviceConfig.js';
+import { getDeviceAudioFile, getDeviceConfig, getScheduledAudioFile } from './deviceConfig.js';
 import {
   seciSonrakiLogo,
   artirGunlukSayi,
@@ -804,6 +804,12 @@ export async function buildServer({ db, settings, logger, maintenance = null }) 
   app.get('/api/device-audio/:audioId', async (req, reply) => {
     const audio = getDeviceAudioFile(db, req.params.audioId);
     if (!audio) return reply.code(404).send({ error: 'Idle ses dosyasi hazir degil' });
+    return sendAudioFile(req, reply, audio);
+  });
+
+  app.get('/api/device-scheduled-audio/:audioId', async (req, reply) => {
+    const audio = getScheduledAudioFile(db, req.params.audioId);
+    if (!audio) return reply.code(404).send({ error: 'Saatli ses dosyasi hazir degil' });
     return sendAudioFile(req, reply, audio);
   });
 

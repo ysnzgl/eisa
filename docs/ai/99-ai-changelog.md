@@ -1,5 +1,32 @@
 # AI Changelog — Dokümantasyon ve Kod Değişiklikleri
 
+## 2026-12-31
+
+### [Abonelik ve panel] Geçmiş aktivasyon ve düzenlenebilir ilk vade
+
+`SozlesmeForm.vue`, `serializers.py` ve `services.py` ilk vadeyi otomatik önerir. Elle seçilen gün peşin dönemi ve gün farkını belirler. Geçmiş kayıtların önizlemesi fiilî kesimi gösterir.
+`abonelik.0035` mevcut sözleşmelerin sabit takvimini korur. Yeni özel takvim Ek-1 ödeme alanına yansır. İmzalı kopyalar ve kesilmiş faturalar korunur.
+Doğrulamada 344 Django, 308 Vitest ve iki tarayıcı testi geçti. Arşiv, Silinenler ve geri alma da sınandı.
+
+### [Panel] Sözleşme ve Belgeler görünümü
+
+- `BelgeMerkezi.vue` ve `BelgeEditor.vue` içinde liste, düzenleyici ve onay penceresi panel tasarımıyla uyumlu hale getirildi. Yardım ve yenilikler güncellendi.
+- Belge içeriği, API ve veri modeli değişmedi. Migration gerekmiyor.
+- Doğrulama kapsamında belge bileşenleri, yardım ve 1440/390 px tarayıcı kontrolleri yer alıyor.
+
+### [Doküman] Copilot ve Codex için ortak agent yapısı
+
+**Değişiklik:** Talimatlar kök `AGENTS.md`, skiller `.agents/skills` altında tek kaynağa toplandı. AI-RULES ve AI-WORKFLOW buraya taşındı, 00-AI-INDEX yeniden yazıldı. `npm run ai:check` skilleri, dosya yollarını, bağlantıları ve API adreslerini kodla karşılaştırır.
+**Düzeltilen doküman hataları:** Kiosk yerel API portu ve yolları (`5234` → `8765`), QR formatı ve üreticisi, `sync/` ile `catalog/` ayrımı, oturum isteğinin alanları, kiosk kimlik header'ı, S3 env adları, eczane/kiosk/analitik adresleri.
+**Etki:** Uygulama kodu değişmedi.
+
+### [Backend+WebPanel+Kiosk Edge/UI] Eczacının kendi kiosk sesleri ve yönetici denetimi
+
+**Değişiklik:** Eczacı `/pharmacist/sesler` ekranından en fazla 5 ses yükler. Her ses seçilen gün ve saat aralıklarında belirlenen sayıda ("09–19 arası 5 kez", eşit dağıtılır), yönetici sesleriyle karışık ya da ikisi birden çalar. Bir ses saatte en fazla 2 kez çalar ve iki çalma arasında en az 30 dakika olur. Zamanı gelen ses kiosk meşgulse ilk idle anında çalar; 30 dakika içinde boşluk oluşmazsa atlanır.
+Yönetici `/admin/eczane-sesleri` ekranından sesleri dinler, gerekçeyle engeller, siler, eczane adına yükler veya eczanenin seslerini tümden kapatır. Sesler ön onay beklemez.
+**Dosyalar:** `backend/apps/pharmacies/{models,sesler,urls}.py`, `backend/apps/kiosk_api/views.py`, `kiosk_edge/api-node/src/{deviceConfig,server}.js`, `kiosk_edge/ui/src/lib/{scheduledAudio,idleAudioController,deviceConfigStore,api}.js`, `components/IdleAudio.svelte`, `web_panels/src/views/{pharmacist/KioskSesleri,admin/EczaneSesleri}.vue`, `components/shared/{SesFormu,SesKarti}.vue`, `lib/sesPlani.js`, `services/eczaneSesleri.js`, yardım dosyaları.
+**Etki:** `pharmacies.0023_eczane_sesi` ve `0025_eczane_sesi_aralik_ve_engel` gerekir (0025, 0023 ile girilmiş tekil saatleri birer saatlik aralıklara çevirir). `device_config.scheduled_audios` ve `min_gap_minutes` additive alanlardır; saatli çalma için kiosklarda yeni edge + UI sürümü gerekir. Kioskun "Ses Aktif" ayarı kapalı olsa da eczacı sesleri çalar.
+
 ## 2026-12-28
 
 ### Kullanılmamış cihazları silme

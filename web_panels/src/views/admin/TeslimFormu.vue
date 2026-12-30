@@ -4,6 +4,7 @@ import { toast } from 'vue-sonner';
 import { http, humanError } from '../../services/api';
 import { getIslakImzaUrl, uploadIslakImza, downloadGeneratedContract } from '../../services/abonelik';
 
+const signatureMethod = ref('ISLAK');
 const props = defineProps({contract: {type:Object, required:true}});
 const emit = defineEmits(['saved','close']);
 const url = '/api/abonelik/sozlesmeler/' + props.contract.id + '/teslim-formu/';
@@ -33,11 +34,11 @@ async function run(operation) {
 }
 onMounted(() => {
   dialog.value.focus();
-  run(async () => { info.value = (await http.get(url)).data; });
+  run(async () => { info.value = (await http.get(url)).data; signatureMethod.value = info.value.imza_tipi || 'ISLAK'; });
 });
 function save() {
   run(async () => {
-    info.value = (await http.post(url, {...form.value, version:info.value.version})).data;
+    info.value = (await http.post(url, {...form.value, imza_tipi: signatureMethod.value, version:info.value.version})).data;
     dirty.value = false;
     emit('saved');
     toast.success('Teslim tutanağı kaydedildi. PDF çıktısı hazır.');
@@ -46,7 +47,7 @@ function save() {
 function upload() {
   if (!scan.value || dirty.value || !window.confirm('İmzalı tutanak yüklendikten sonra form kilitlenecek. Devam edilsin mi?')) return;
   run(async () => {
-    await uploadIslakImza(props.contract.id, scan.value, 'EK2', info.value.version);
+    await uploadIslakImza(props.contract.id, scan.value, 'EK2', info.value.version, signatureMethod.value);
     scan.value = null;
     info.value.signed = true;
     info.value.editable = false;
@@ -87,7 +88,8 @@ function download() {
               <strong>{{ info.devices || 'Cihaz ve seri numarası tanımlanmamış' }}</strong>
               <p>Aktivasyon {{ contract.baslangic_tarihi }} · Teslim kaydı sözleşme onayını ve fatura tarihlerini değiştirmez.</p>
             </div>
-            <a v-if="info.signed" :href="getIslakImzaUrl(contract.id,'EK2')" class="eisa-btn eisa-btn-ghost" target="_blank" rel="noopener">İmzalı tutanağı aç</a>
+            <p v-if="info.sms_onay">SMS ile onaylandı · {{ new Date(info.sms_onay).toLocaleString('tr-TR') }}</p>
+            <a v-else-if="info.signed" :href="getIslakImzaUrl(contract.id,'EK2')" class="eisa-btn eisa-btn-ghost" target="_blank" rel="noopener">İmzalı tutanağı aç</a>
             <form v-if="info.editable || info.version" id="delivery-form" @submit.prevent="save" @input="dirty = true">
               <fieldset :disabled="busy || !info.editable || !!scan">
                 <legend>Teslim eden</legend>
@@ -118,7 +120,11 @@ function download() {
               </a>
             </details>
             <div v-if="info.editable" class="upload">
-              <label>İmzalı tutanak yükle<input ref="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.tiff" :disabled="busy || dirty" @change="scan=$event.target.files[0]" /></label>
+              <label>İmza yöntemi<select v-model="signatureMethod" @change="dirty = true" :disabled="busy || !!scan" class="eisa-field">
+                <option value="ISLAK">Islak imza</option><option value="DIJITAL">SMS onayı</option>
+              </select></label>
+              <p v-if="signatureMethod === 'DIJITAL'">Kaydettikten sonra eczacı panelinde Ek-2 sekmesinden SMS onayı verilebilir.</p>
+              <label v-else>İmzalı tutanak yükle<input ref="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.tiff" :disabled="busy || dirty" @change="scan=$event.target.files[0]" /></label>
               <button v-if="scan" class="eisa-btn eisa-btn-ghost" :disabled="busy" @click="scan=null; $refs.file.value=''">Dosyayı kaldır</button>
               <button v-if="scan" class="eisa-btn eisa-btn-ghost" :disabled="busy || dirty" @click="upload">Yükle ve kilitle</button>
               <p v-if="dirty">İmzalı dosya yüklemeden önce değişiklikleri kaydedin.</p>

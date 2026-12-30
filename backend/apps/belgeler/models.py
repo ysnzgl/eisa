@@ -11,6 +11,7 @@ class Dosya(models.Model):
     yayin = models.ForeignKey("Surum", null=True, on_delete=models.PROTECT, related_name="+")
     durum = models.CharField(max_length=32, default="Taslak")
     kilitli = models.BooleanField(default=False)
+    imzali_pdf = models.BinaryField(null=True)
     pdf = models.BinaryField(null=True)
     word = models.BinaryField(null=True)
     ozet = models.CharField(max_length=64, blank=True)

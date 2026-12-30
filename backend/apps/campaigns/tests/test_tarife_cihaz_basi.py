@@ -70,3 +70,17 @@ def test_invalid_pricing_mode_rejected(admin_client):
     }, format='json')
     assert response.status_code == 400
     assert 'ucretlendirme' in response.data
+
+
+def test_capped_tariff_document_preserves_snapshot(priced_campaign):
+    from apps.belgeler.services import campaign_prices
+    from apps.campaigns.serializers import tarife_toplam
+    pricing = priced_campaign.tarife_snapshot
+    pricing.update(tavan_cihaz=10, max_cihaz=15, brut_bedel="4500.00")
+    assert tarife_toplam(pricing, 1) == 4500
+    assert tarife_toplam(pricing, 15) == 45000
+    assert tarife_toplam(pricing, 16) is None
+    values = campaign_prices(priced_campaign)
+    assert values["kampanya.net_bedel"] == "3.750,00 TL"
+    assert "45.000,00 TL" in values["tablo.tarife"]
+    assert "67.500,00 TL" not in values["tablo.tarife"]

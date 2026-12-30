@@ -209,6 +209,8 @@ export async function fetchDeviceConfig() {
       files: rawFiles.map((file) => ({ ...file, media_url: _normalizeMediaUrl(file.media_url || '') })),
       media_url: _normalizeMediaUrl(rawAudio.media_url || rawFiles[0]?.media_url || ''),
     },
+    scheduled_audios: (config?.scheduled_audios || [])
+      .map((file) => ({ ...file, media_url: _normalizeMediaUrl(file.media_url || '') })),
   };
 }
 

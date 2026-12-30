@@ -1,5 +1,7 @@
 > ⚠️ **TARİHSEL / GEÇERSİZ (superseded).** Bu uygulama planı (kural tabanlı ScheduleRule/DeliveryRule planlayıcı) uygulanmadı/terk edildi. DOOH sistemi 2026-10-16'da cihaz (kiosk) bazlı `KioskSponsorship` modeline yeniden tasarlandı. Güncel ve bağlayıcı tasarım: **docs/ai/08-dooh-advertising.md (2026-10-16)**. Bu dosya yalnız tarihçe için saklanır.
 
+> **Tarihsel doküman.** Burada geçen scheduler, placement engine ve kota modülleri koddan kaldırıldı. Güncel davranış: [08-dooh-advertising.md](08-dooh-advertising.md).
+
 # DOOH Kural Tabanlı Otomatik Sponsorluk Planlayıcı — Uygulama Planı
 
 **Durum:** ONAYLANDI (v4) — uygulamaya hazır. **Kapsam:** Backend (Django/DRF/PostgreSQL), Vue 3 admin panel, kiosk edge (Fastify + SQLite), Svelte UI. **Tarih:** 2026-07-21.

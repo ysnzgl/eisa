@@ -271,7 +271,7 @@ Kademe seçimi: kaydırıcı değeri `v` için `etkilesim_min <= v <= etkilesim_
 
 - **Idempotent:** slug veya konum bazlı upsert. Mevcut içeriğin üzerine yalnızca `--force` ile yazar.
 - Tüm sayfaları **yayınlanmış** olarak oluşturur.
-- Kaynak: mevcut site (`e-isa-company-websit/src/pages/*.tsx`) ve `eisa-website-brief.md`. İçerik tonu: teşhis veya tedavi vaadi yoktur, kazanç "örnek senaryo"dur, kontrol eczacıdadır.
+- Kaynak: mevcut site (`e-isa-company-websit/src/pages/*.tsx`) ve eisa-website-brief (depo dışı). İçerik tonu: teşhis veya tedavi vaadi yoktur, kazanç "örnek senaryo"dur, kontrol eczacıdadır.
 
 | slug | Bloklar (sırayla; `#` = anchor_id) |
 |------|-------------------------------------|

@@ -7,6 +7,13 @@ import SozlesmeMatbu from '../../components/shared/SozlesmeMatbu.vue';
 import { invalidField } from './belgeAlanlari';
 import BelgeEditor from './BelgeEditor.vue';
 
+import { signatureLabels } from '../../services/contractForm';
+const method = ref('ISLAK');
+const signed = ref(null);
+const phone = ref('');
+const code = ref('');
+const reference = ref('');
+watch([method, phone], () => { code.value = ''; reference.value = ''; signed.value = null; });
 const api = '/api/belgeler/';
 const route = useRoute();
 const db = ref({ catalog: {}, docs: [], contracts: [], campaigns: [], pharmacies: [], fields: [] });
@@ -398,14 +405,14 @@ function fork(scope) {
   });
   touch();
 }
-async function save(operation = 'save', auto = false) {
+async function save(operation = 'save', auto = false, sendCode = false) {
   if (saving.value || !form.value || fieldError.value) return;
   clearTimeout(timer);
   saving.value = true;
   error.value = '';
   const tick = generation;
   try {
-    const { data } = await http.post(api, {
+    const payload = {
       ...form.value,
       reason: auto ? 'Otomatik kayıt' : reason.value,
       action: operation,
@@ -416,7 +423,25 @@ async function save(operation = 'save', auto = false) {
           }
         : {}),
       confirmRevision: operation === 'apply' && confirmRevision.value,
-    });
+    };
+    let body = payload;
+    if (['accept', 'final'].includes(operation)) {
+      payload.method = method.value;
+      if (method.value === 'DIJITAL') {
+        Object.assign(payload, { phone: phone.value, code: code.value, sendCode });
+      } else {
+        body = new FormData();
+        body.append('payload', JSON.stringify(payload));
+        body.append('signed', signed.value);
+      }
+    }
+    const { data } = await http.post(api, body);
+    if (sendCode) {
+      reference.value = data.reference;
+      toast.success('Belge onay kodu gönderildi.');
+      return;
+    }
+    if (data.locked) form.value.approval = { method: method.value, file_sha256: !!signed.value };
     Object.assign(form.value, { id: data.id, version: data.version, locked: data.locked });
     if (tick === generation) dirty.value = false;
     const d = await detail(data.id);
@@ -451,6 +476,9 @@ async function save(operation = 'save', auto = false) {
   }
 }
 async function confirmAction() {
+  signed.value = null;
+  phone.value = code.value = reference.value = '';
+  method.value = 'ISLAK';
   if (fieldError.value) return;
   includeOld.value = false;
   targets.value = [];
@@ -474,7 +502,7 @@ async function output(fmt, one = false) {
       ? await http.get(api + f.id + '/', { params: { format_name: fmt }, responseType: 'blob' })
       : await http.post(api, { ...f, action: fmt, part: one ? part.value : null }, { responseType: 'blob' });
     const url = URL.createObjectURL(data);
-    if (fmt === 'pdf') {
+    if (fmt === 'pdf' || fmt === 'signed') {
       closeDialog();
       preview.value = url;
       dialog.value = 'pdf';
@@ -581,18 +609,19 @@ async function delivery(c, state) {
 }
 </script>
 <template>
-  <main class="bm">
+  <main class="bm eisa-page">
     <template v-if="!form">
-      <header class="bar">
+      <header class="eisa-page-header">
         <div>
-          <small>YÖNETİM / BELGELER</small>
-          <h1>Sözleşme ve belgeler</h1>
+          <p class="eisa-eyebrow">YÖNETİM / BELGELER</p>
+          <h1 class="eisa-page-title">Sözleşme ve Belgeler</h1>
+          <p class="eisa-page-subtitle">Şablonları düzenleyin, sözleşmelerin onay ve teslim durumunu takip edin.</p>
         </div>
-        <button class="primary" @click="create"><i class="fa-solid fa-plus" /> Yeni şablon</button>
+        <button class="primary eisa-btn eisa-btn-cta" @click="create"><i class="fa-solid fa-plus" /> Yeni şablon</button>
       </header>
-      <div v-if="failed" class="warning">{{ error }} <button @click="load">Yeniden dene</button></div>
-      <div class="stats">
-        <button
+      <div v-if="failed" class="warning">{{ error }} <button class="eisa-btn" @click="load">Yeniden dene</button></div>
+      <div class="stats eisa-stats">
+        <button class="eisa-stat-card"
           v-for="[name, count, icon, target] in [
             [
               'Yayındaki şablon',
@@ -607,27 +636,31 @@ async function delivery(c, state) {
               'clock',
               5,
             ],
-            ['İmzalı tutanak', db.contracts.filter((c) => c.ek2_islak_imza_url).length, 'signature', 4],
+            ['İmzalı tutanak', db.contracts.filter((c) => c.ek2_islak_imza_url || c.ek2_sms_onay).length, 'signature', 4],
           ]"
           :key="name"
           @click="tab = tabs[target]"
         >
           <i :class="'fa-solid fa-' + icon" />
-          <div>
-            <strong>{{ count }}</strong
-            >{{ name }}
-          </div>
+          <span class="eisa-stat-label">{{ name }}</span>
+          <strong class="eisa-stat-value">{{ count }}</strong>
         </button>
       </div>
-      <section class="library">
-        <nav>
-          <button v-for="item in tabs" :key="item" :class="{ active: tab === item }" @click="tab = item">
-            {{ item }}
-          </button>
-        </nav>
+      <nav aria-label="Belge kategorileri">
+        <button
+          v-for="item in tabs"
+          :key="item"
+          :aria-pressed="tab === item"
+          :class="{ active: tab === item }"
+          @click="tab = item"
+        >
+          {{ item }}
+        </button>
+      </nav>
+      <section class="library eisa-panel">
         <div class="bar filters">
           <h2>{{ tab }}</h2>
-          <input
+          <input class="eisa-field"
             v-model="search"
             type="search"
             placeholder="Başlık, eczane veya durum ara…"
@@ -652,8 +685,8 @@ async function delivery(c, state) {
             >
           </div>
           <span class="pill" :class="{ live: row.published || row.locked }">{{ row.status }}</span>
-          <button v-if="row.status === 'Kabul edildi'" @click="convert(row)">Sözleşmeye dönüştür</button>
-          <button
+          <button class="eisa-btn" v-if="row.status === 'Kabul edildi'" @click="convert(row)">Sözleşmeye dönüştür</button>
+          <button class="eisa-btn"
             v-if="
               !row.locked && row.scope === 'standart' && row.family !== 'eczane' && db.catalog[row.family]
             "
@@ -661,13 +694,13 @@ async function delivery(c, state) {
           >
             + Belge
           </button>
-          <button
+          <button class="eisa-btn"
             v-if="row.family === 'eczane' && row.scope === 'standart'"
             @click="open(row).then(() => (part = 2))"
           >
             Ek-2
           </button>
-          <button @click="open(row)">
+          <button class="eisa-btn" @click="open(row)">
             {{ row.locked ? 'Görüntüle' : 'Düzenle' }} <i class="fa-solid fa-angle-right" />
           </button>
         </article>
@@ -700,8 +733,8 @@ async function delivery(c, state) {
                     ? 'İmza bekliyor'
                     : 'Onay bekliyor'
             }}</span>
-            <span v-if="c.ek2_islak_imza_url">İmzalı Ek-2</span>
-            <select
+            <span v-if="c.ek2_islak_imza_url">İmzalı Ek-2</span><span v-else-if="c.ek2_sms_onay">SMS onaylı Ek-2</span>
+            <select class="eisa-field"
               v-if="tab === tabs[4]"
               :value="c.sozlesmebelgesi__teslim || ''"
               aria-label="Teslim durumu"
@@ -710,20 +743,20 @@ async function delivery(c, state) {
               <option value="" disabled>Durum seç</option>
               <option v-for="s in db.delivery" :key="s">{{ s }}</option>
             </select>
-            <button v-if="c.eligible && c.staged" class="primary" @click="editContract(c)">
+            <button v-if="c.eligible && c.staged" class="primary eisa-btn eisa-btn-cta" @click="editContract(c)">
               Revizyonu incele
             </button>
-            <button v-else-if="c.editable" @click="editContract(c)">Metni düzenle</button>
+            <button class="eisa-btn" v-else-if="c.editable" @click="editContract(c)">Metni düzenle</button>
             <details v-if="db.archives?.some((a) => a.sozlesme_id === c.id)" class="archive-list">
               <summary>Önceki belgeler</summary>
               <div v-for="a in db.archives.filter((a) => a.sozlesme_id === c.id)" :key="a.id">
                 {{ a.etiket }} · {{ new Date(a.tarih).toLocaleDateString('tr') }}
-                <button @click="previous(a)">PDF</button>
-                <button @click="signedArchive(a)">İmzalı kopyalar</button>
-                <button @click="previous(a, true)">Arşiv ZIP</button>
+                <button class="eisa-btn" @click="previous(a)">PDF</button>
+                <button class="eisa-btn" @click="signedArchive(a)">İmzalı kopyalar</button>
+                <button class="eisa-btn" @click="previous(a, true)">Arşiv ZIP</button>
               </div>
             </details>
-            <button
+            <button class="eisa-btn"
               @click="
                 viewing = c;
                 dialog = 'view';
@@ -736,8 +769,8 @@ async function delivery(c, state) {
       </section>
     </template>
     <template v-else>
-      <header class="bar">
-        <button @click="leave" aria-label="Listeye dön"><i class="fa-solid fa-arrow-left" /></button>
+      <header class="bar editor-header">
+        <button class="eisa-btn" @click="leave" aria-label="Listeye dön"><i class="fa-solid fa-arrow-left" /></button>
         <div class="grow">
           <small
             >{{ scopeNames[form.scope] }} · {{ form.version ? 'v' + form.version : 'Yeni' }} ·
@@ -747,7 +780,7 @@ async function delivery(c, state) {
           >
           <input
             v-model="form.title"
-            class="title"
+            class="title eisa-field"
             aria-label="Belge adı"
             maxlength="180"
             :disabled="form.locked"
@@ -755,28 +788,30 @@ async function delivery(c, state) {
             :readonly="saving"
           />
         </div>
-        <button v-if="form.id" @click="dialog = 'history'">
+        <button class="eisa-btn" v-if="form.id" @click="dialog = 'history'">
           <i class="fa-solid fa-clock-rotate-left" /> Sürümler
         </button>
-        <button :disabled="!!fieldError" :title="form.locked ? 'Arşiv kopyası' : 'Otomatik alanları koruyarak Word indir'" @click="output('docx')">Word</button
-        ><button :disabled="!!fieldError" @click="output('pdf')"><i class="fa-regular fa-eye" /> PDF / Yazdır</button>
+        <span v-if="form.locked && form.approval">{{ signatureLabels[form.approval.method] }}</span>
+        <button class="eisa-btn" v-if="form.locked && form.approval?.file_sha256" @click="output('signed')">İmzalı PDF</button>
+        <button class="eisa-btn" :disabled="!!fieldError" :title="form.locked ? 'Arşiv kopyası' : 'Otomatik alanları koruyarak Word indir'" @click="output('docx')">Word</button
+        ><button class="eisa-btn" :disabled="!!fieldError" @click="output('pdf')"><i class="fa-regular fa-eye" /> PDF / Yazdır</button>
         <template v-if="!form.locked">
-          <button :disabled="saving || !!fieldError" @click="save()">Taslağı kaydet</button>
-          <button class="primary" :disabled="saving || !!fieldError" @click="confirmAction">{{ actionLabel }}</button>
+          <button class="eisa-btn" :disabled="saving || !!fieldError" @click="save()">Taslağı kaydet</button>
+          <button class="primary eisa-btn eisa-btn-cta" :disabled="saving || !!fieldError" @click="confirmAction">{{ actionLabel }}</button>
         </template>
       </header>
       <div v-if="fieldError" class="warning" role="alert">
         {{ fieldError.message }} · Düzeltmeden kayıt yapılamaz.
-        <button v-if="fieldError.index != null && fieldError.index !== part" @click="part = fieldError.index">Bölüme git</button>
+        <button class="eisa-btn" v-if="fieldError.index != null && fieldError.index !== part" @click="part = fieldError.index">Bölüme git</button>
       </div>
       <div v-if="error && !dialog" class="warning">{{ error }}</div>
       <div v-if="hasUpdate && !form.locked" class="warning">
         Farklı bir standart sürüm yayında.
-        <button @click="compare(standard.id, standard.published)">Farkları göster</button>
-        <button v-if="!form.locked" @click="adoptStandard">Seçili bölümü güncelle</button>
+        <button class="eisa-btn" @click="compare(standard.id, standard.published)">Farkları göster</button>
+        <button class="eisa-btn" v-if="!form.locked" @click="adoptStandard">Seçili bölümü güncelle</button>
       </div>
       <div v-if="!form.locked" class="settings" :inert="saving">
-        <select :value="form.scope" aria-label="Kayıt kapsamı" @change="fork($event.target.value)">
+        <select class="eisa-field" :value="form.scope" aria-label="Kayıt kapsamı" @change="fork($event.target.value)">
           <option value="standart">Standart şablon</option>
           <option v-if="isPharmacy" value="pharmacy">Eczaneye özel</option>
           <option v-if="form.scope === 'contract'" value="contract">Sadece bu sözleşme</option>
@@ -785,7 +820,7 @@ async function delivery(c, state) {
             {{ isOffer ? 'Teklif hazırla' : 'Belge hazırla' }}
           </option>
         </select>
-        <select
+        <select class="eisa-field"
           v-if="form.scope === 'pharmacy'"
           v-model="form.pharmacy"
           aria-label="Eczane"
@@ -795,7 +830,7 @@ async function delivery(c, state) {
           <option :value="undefined">Eczane seçin</option>
           <option v-for="p in db.pharmacies" :key="p.id" :value="p.id">{{ p.ad }}</option>
         </select>
-        <select
+        <select class="eisa-field"
           v-if="form.family === 'teklif_kiosk' && form.scope === 'record'"
           v-model="form.contract"
           aria-label="Teklifin bağlı olduğu sözleşme"
@@ -808,7 +843,7 @@ async function delivery(c, state) {
         </select>
         <span v-else-if="isPharmacy && form.scope === 'contract'">SZ-{{ form.contract }} · {{ selectedContract?.eczane__ad }}</span>
         <span v-else-if="isPharmacy">Önizlemede örnek eczane bilgileri kullanılır</span>
-        <select
+        <select class="eisa-field"
           v-else
           v-model="form.campaign"
           aria-label="Sponsor ve kampanya"
@@ -820,14 +855,14 @@ async function delivery(c, state) {
             {{ c.advertiser_name }} · {{ c.name }}
           </option>
         </select>
-        <button
+        <button class="eisa-btn"
           v-if="form.scope === 'record' && form.campaign && db.catalog[form.family]"
           @click="restartRecord"
         >
           Yayınlanan şablondan başlat
         </button>
         <span>{{ form.parts.length }} bölüm · A4</span>
-        <textarea
+        <textarea class="eisa-field"
           v-if="isOffer"
           v-model="form.terms"
           style="flex: 1; min-width: 250px"
@@ -837,7 +872,7 @@ async function delivery(c, state) {
           @input="touch"
         ></textarea>
       </div>
-      <div class="workspace" v-if="!form.locked" :inert="saving">
+      <div class="workspace eisa-panel" v-if="!form.locked" :inert="saving">
         <aside class="parts">
           <small>BELGE SETİ</small>
           <button
@@ -848,7 +883,7 @@ async function delivery(c, state) {
           >
             {{ label }}
           </button>
-          <button
+          <button class="eisa-btn"
             v-if="!db.catalog[form.family] && form.parts.length < 12"
             @click="
               form.parts.push('<h2>Yeni ek</h2>');
@@ -857,11 +892,11 @@ async function delivery(c, state) {
           >
             + Ek oluştur
           </button>
-          <button @click="output('pdf', true)"><i class="fa-regular fa-file-pdf" /> Bölümü yazdır</button>
+          <button class="eisa-btn" @click="output('pdf', true)"><i class="fa-regular fa-file-pdf" /> Bölümü yazdır</button>
           <details open>
             <summary>Sayfa düzeni</summary>
-            <label>Üst bilgi<input v-model="form.header" maxlength="48" @input="touch" /></label
-            ><label>Alt bilgi<input v-model="form.footer" maxlength="82" @input="touch" /></label>
+            <label>Üst bilgi<input class="eisa-field" v-model="form.header" maxlength="48" @input="touch" /></label
+            ><label>Alt bilgi<input class="eisa-field" v-model="form.footer" maxlength="82" @input="touch" /></label>
           </details>
           <small>İÇİNDEKİLER</small>
           <button v-for="(name, i) in outline" :key="i" class="jump" @click="editor?.jump(i)">
@@ -885,12 +920,12 @@ async function delivery(c, state) {
           @import="importWord"
         />
       </div>
-      <section v-else class="library">
+      <section v-else class="library eisa-panel">
         <div class="empty">Arşiv kopyası kilitli. PDF ve Word dosyalarını üst menüden açabilirsiniz.</div>
       </section>
     </template>
-    <div v-if="dialog" class="shade" @click.self="closeDialog">
-      <section class="popup" :class="{ small: dialog === 'confirm' }" role="dialog" aria-modal="true">
+    <div v-if="dialog" class="shade eisa-modal-backdrop" @click.self="closeDialog">
+      <section class="popup eisa-modal" :class="{ small: dialog === 'confirm' }" role="dialog" aria-modal="true">
         <header class="bar">
           <h2>
             {{
@@ -904,7 +939,7 @@ async function delivery(c, state) {
             }}
           </h2>
           <a v-if="preview" :href="preview" target="_blank" rel="noopener">Yeni sekmede aç</a
-          ><button @click="closeDialog" aria-label="Kapat">✕</button>
+          ><button @click="closeDialog" aria-label="Kapat" class="eisa-modal-close">✕</button>
         </header>
         <div v-if="error" class="warning">{{ error }}</div>
         <iframe v-if="dialog === 'pdf'" :src="preview" title="A4 PDF"></iframe>
@@ -917,11 +952,11 @@ async function delivery(c, state) {
                 >{{ h.yazar }} · {{ new Date(h.tarih).toLocaleString('tr') }}</span
               >
             </div>
-            <button @click="compare(form.id, h.id)">Karşılaştır</button>
-            <button v-if="!form.locked && form.parts.length > 1" @click="restore(h.id, true)">
+            <button class="eisa-btn" @click="compare(form.id, h.id)">Karşılaştır</button>
+            <button class="eisa-btn" v-if="!form.locked && form.parts.length > 1" @click="restore(h.id, true)">
               Sadece {{ sectionLabels[part] }}
             </button>
-            <button v-if="!form.locked" @click="restore(h.id)">Taslağa al</button>
+            <button class="eisa-btn" v-if="!form.locked" @click="restore(h.id)">Taslağa al</button>
           </article>
         </template>
         <template v-else-if="dialog === 'diff'">
@@ -943,9 +978,9 @@ async function delivery(c, state) {
             <strong>SZ-{{ form.contract }} · {{ selectedContract.eczane__ad }}</strong>
             <p>
               Mevcut belge ve onay kanıtları arşive alınır. Yeni sürüm
-              {{ selectedContract.imza_tipi === 'ISLAK' ? 'yeniden ıslak imza' : 'yeni SMS onayı' }} bekler.
+              {{ selectedContract.imza_tipi !== 'DIJITAL' ? 'yeni imzalı dosya' : 'yeni SMS onayı' }} bekler.
               Önceki imza yeni metne taşınmaz.
-              <strong v-if="selectedContract.imza_tipi==='ISLAK'">Metindeki elektronik onay ifadelerini ve imza alanlarını kontrol edin.</strong>
+              <strong v-if="selectedContract.imza_tipi!=='DIJITAL'">Metindeki elektronik onay ifadelerini ve imza alanlarını kontrol edin.</strong>
             </p>
             <label
               ><input type="checkbox" v-model="confirmRevision" /> Önceki sürümü arşivle ve yeni sürümü onaya
@@ -968,10 +1003,10 @@ async function delivery(c, state) {
             <template v-if="includeOld">
               <div class="selectBar">
                 <span>{{ targets.length }} seçildi</span>
-                <button @click="selectEligible">
+                <button class="eisa-btn" @click="selectEligible">
                   Tüm belgeler
                 </button>
-                <button @click="targets = []">Temizle</button>
+                <button class="eisa-btn" @click="targets = []">Temizle</button>
               </div>
               <div class="candidates">
                 <label v-for="c in candidates" :key="c.id" :class="{ muted: !c.eligible }">
@@ -1007,12 +1042,29 @@ async function delivery(c, state) {
           <p v-if="action === 'accept' && !form.terms?.trim()" class="warning">
             Önce aktarılacak ticari koşulları girin.
           </p>
-          <textarea v-model="reason" placeholder="İşlem gerekçesi" maxlength="500"></textarea>
+          <template v-if="['accept','final'].includes(action)">
+            <label>Onay yöntemi
+              <select v-model="method" class="eisa-field">
+                <option v-for="(label, key) in signatureLabels" :key="key" :value="key">{{ label }}</option>
+              </select>
+            </label>
+            <template v-if="method === 'DIJITAL'">
+              <p v-if="!form.id">SMS göndermek için önce taslağı kaydedin.</p>
+              <label>Onay verecek yetkilinin cep telefonu<input v-model.trim="phone" type="tel" class="eisa-field" /></label>
+              <button class="eisa-btn" :disabled="saving || !form.id || !phone || !reason.trim() || missing.length > 0" @click="save(action, false, true)">SMS kodu gönder</button>
+              <label v-if="reference">Belge {{ reference }} için onay kodu<input v-model.trim="code" maxlength="6" inputmode="numeric" class="eisa-field" /></label>
+            </template>
+            <label v-else>Islak imzalı belgenin taraması (PDF, en fazla 10 MB)
+              <input class="eisa-field" :key="method" type="file" accept=".pdf" @change="signed = $event.target.files[0]" />
+            </label>
+          </template>
+          <textarea class="eisa-field" v-model="reason" placeholder="İşlem gerekçesi" maxlength="500"></textarea>
           <button
-            class="primary"
+            class="primary eisa-btn eisa-btn-cta"
             :disabled="
               saving ||
               !reason.trim() ||
+              (['accept','final'].includes(action) && (method === 'DIJITAL' ? code.length !== 6 : !signed)) ||
               (revisionMode && !confirmRevision) ||
               (includeOld && !targets.length) ||
               (action === 'accept' && !form.terms?.trim()) ||
@@ -1070,7 +1122,7 @@ async function delivery(c, state) {
   cursor: pointer;
 }
 .rollout input {
-  accent-color: #087b71;
+  accent-color: var(--accent);
   flex: none;
   width: 16px;
   height: 16px;
@@ -1092,7 +1144,7 @@ async function delivery(c, state) {
   font-size: 13px;
 }
 .candidates label:has(:checked) {
-  background: #f0faf8;
+  background: var(--accent-soft);
 }
 .candidates label.muted {
   opacity: 0.58;
@@ -1115,75 +1167,32 @@ async function delivery(c, state) {
 }
 
 .bm {
-  --ink: #172f49;
-  --teal: #087b71;
-  --line: #dce4ec;
-  --pale: #ebf6f4;
-  color: var(--ink);
-  padding: clamp(10px, 2vw, 28px);
-  background: #f5f8fb;
-  min-height: 90vh;
-  font-size: 14px;
-  line-height: 1.45;
-}
-.bm :is(h1, h2, h3, p) {
-  margin: 0;
-}
-.bm h1 {
-  font-size: clamp(21px, 2vw, 29px);
-  font-weight: 720;
-  letter-spacing: -0.7px;
+  font-size: 0.875rem;
 }
 .bm h2 {
-  font-size: 18px;
+  font-family: 'Syne', sans-serif;
+  font-size: 1.125rem;
   font-weight: 700;
 }
 .bm h3 {
-  font-size: 14px;
+  font-size: 0.9rem;
   font-weight: 650;
 }
 .bm small {
-  font-size: 10px;
-  letter-spacing: 1px;
-  font-weight: 750;
-  color: #527087;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+  color: var(--muted);
 }
-.bm :is(button, input, select, textarea) {
-  border: 1px solid var(--line);
-  background: #fff;
-  border-radius: 8px;
-  padding: 9px 12px;
-  color: var(--ink);
-  font-size: 13px;
+.eisa-field {
   min-width: 0;
   max-width: 100%;
 }
-.bm button {
-  cursor: pointer;
-  font-weight: 600;
-  transition: background 0.14s;
-}
-.bm button:hover,
-.bm .active {
-  background: var(--pale);
-  color: var(--teal);
-  border-color: #b6dcd6;
-}
-.bm button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.bm button.primary {
-  background: var(--teal);
-  border-color: var(--teal);
-  color: white;
-}
-.bm button.primary:hover {
-  background: #065c56;
+select.eisa-field {
+  width: auto;
 }
 .bar,
 article,
-nav,
 .settings {
   display: flex;
   align-items: center;
@@ -1197,7 +1206,8 @@ nav,
 .bar .title {
   display: block;
   background: none;
-  font-size: 18px;
+  font-family: 'Syne', sans-serif;
+  font-size: 1.25rem;
   font-weight: 700;
   width: 100%;
   padding: 0;
@@ -1209,63 +1219,91 @@ nav,
   overflow-wrap: anywhere;
 }
 .stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 20px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .stats button {
-  display: flex;
-  align-items: center;
+  position: relative;
   text-align: left;
-  color: #61738b;
-  gap: 14px;
-  padding: 20px;
-  border-radius: 14px;
-  font-weight: 500;
+  justify-content: center;
+  padding-right: 3.75rem;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
-.stats strong {
-  display: block;
-  font-size: 25px;
-  color: var(--ink);
-  line-height: 1.2;
+.stats button:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-card);
 }
 .stats i,
 .doc {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
-  border-radius: 12px;
-  background: var(--pale);
-  color: var(--teal);
-  font-size: 19px;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 1rem;
+}
+.stats i {
+  position: absolute;
+  right: 1rem;
+  top: 50%;
+  transform: translateY(-50%);
 }
 .stats button:nth-child(2) i {
-  background: #edf2fd;
-  color: #4169ab;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 .stats button:nth-child(3) i {
-  background: #fff4df;
-  color: #b67317;
+  background: #fffbeb;
+  color: #b45309;
+}
+.stats button:nth-child(4) i {
+  background: #ecfdf5;
+  color: #047857;
 }
 .library,
-.workspace,
-.popup {
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 15px;
+.workspace {
   overflow: hidden;
 }
 nav {
-  padding: 10px 15px;
-  gap: 4px;
-  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  padding: 4px;
+  margin-bottom: 1.25rem;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
 }
 nav button,
 .parts button {
   border: none;
+  border-radius: 7px;
+  background: transparent;
   text-align: left;
+  color: #64748b;
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 0.5rem 1.1rem;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+nav button:hover,
+.parts button:hover {
+  background: #e2e8f0;
+  color: #334155;
+}
+nav button.active,
+.parts button.active {
+  background: white;
+  color: #1e40af;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+}
+.parts {
+  background: var(--bg);
+}
+article .eisa-btn {
+  padding: 0.45rem 0.75rem;
+  font-size: 0.8125rem;
 }
 .filters {
   padding: 20px 22px;
@@ -1275,17 +1313,17 @@ nav button,
   width: 300px;
 }
 article {
-  border-top: 1px solid #eaf0f4;
+  border-top: 1px solid var(--faint);
   padding: 15px 22px;
   gap: 15px;
 }
 article:hover {
-  background: #f9fbfd;
+  background: var(--bg);
 }
 article span,
 .settings span {
   font-size: 12px;
-  color: #62788e;
+  color: var(--muted);
 }
 .pill {
   background: #fff4dd;
@@ -1294,11 +1332,11 @@ article span,
   border-radius: 18px;
 }
 .live {
-  background: var(--pale);
-  color: var(--teal);
+  background: #ecfdf5;
+  color: #047857;
 }
 .empty {
-  color: #61738b;
+  color: var(--muted);
   text-align: center;
   padding: 48px;
 }
@@ -1342,7 +1380,7 @@ article span,
 }
 .parts details {
   padding: 15px 0;
-  border-block: 1px solid var(--line);
+  border-block: 1px solid var(--border);
   margin: 10px 0;
   font-size: 12px;
 }
@@ -1354,23 +1392,18 @@ summary {
   cursor: pointer;
 }
 .shade {
-  position: fixed;
-  inset: 0;
   z-index: 2000;
-  background: #10243888;
-  display: grid;
-  place-items: center;
   padding: 3vw;
 }
 .popup {
-  width: min(1080px, 94vw);
-  padding: 22px;
-  max-height: 90vh;
+  display: block;
+  max-width: 1080px;
+  padding: 1.375rem;
+  max-height: 90dvh;
   overflow: auto;
-  box-shadow: 0 18px 65px #09213335;
 }
 .popup.small {
-  width: min(620px, 94vw);
+  max-width: 620px;
 }
 .popup iframe {
   width: 100%;
@@ -1425,6 +1458,33 @@ summary {
   .workspace :deep(.scroll) {
     overflow: visible;
     flex: none;
+  }
+  .editor-header .grow {
+    flex-basis: calc(100% - 4rem);
+    min-width: 0;
+  }
+  .editor-header .eisa-btn:not([aria-label]) {
+    flex: 1 1 42%;
+    font-size: 0.8125rem;
+    padding-inline: 0.5rem;
+  }
+  nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  nav button {
+    padding: 0.625rem 0.35rem;
+    font-size: 0.75rem;
+    text-align: center;
+  }
+  .filters {
+    padding: 1rem;
+  }
+  .filters input,
+  article .grow {
+    width: 100%;
+    flex-basis: 100%;
   }
   .stats button {
     padding: 10px;

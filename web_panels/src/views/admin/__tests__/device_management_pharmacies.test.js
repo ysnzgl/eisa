@@ -46,6 +46,12 @@ describe('Yeni eczane ve sözleşme bilgileri', () => {
     expect(section.text()).not.toMatch(/Eczane unvanı|Eczacı adı soyadı|Eczane tam adresi|SMS onayı/);
     expect(section.text()).not.toContain('Teslim eden personel');
     expect(section.text()).toContain('Teslim formu oluştur');
+    const start = section.get('[name="baslangic_tarihi"]');
+    const due = wrapper.get('#pharmacy-modal [name="ilk_fatura_odeme_tarihi"]');
+    expect(due.element.value).toMatch(/^\d{4}-\d{2}-25$/);
+    await start.setValue('2025-12-13');
+    expect(due.element.value).toBe('2026-01-25');
+    await due.setValue('2026-01-30');
     await wrapper.get('#ph-il').setValue('6');
     await flushPromises();
     await wrapper.get('#ph-ilce').setValue('1');
@@ -68,6 +74,7 @@ describe('Yeni eczane ve sözleşme bilgileri', () => {
       telefon: phone,
       sozlesme: expect.objectContaining({
         eczane_unvani: 'Merkez Eczanesi', eczaci_adi: 'Ayşe Örnek',
+        baslangic_tarihi: '2025-12-13', ilk_fatura_odeme_tarihi: '2026-01-30',
         eczane_adresi: 'Örnek Mahallesi No 5', eczaci_sms_telefon: expected,
       }),
     }));

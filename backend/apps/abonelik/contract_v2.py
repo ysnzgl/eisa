@@ -1,4 +1,6 @@
 """Kullanıcının v2 şablonunda yalnız değişken alanları doldurur."""
+from decimal import Decimal
+
 from .contract_docx import (
     NS, W, ContractTemplateError, _cells, _device_rows, _fmt_date, _fmt_money,
     _plan_label, _replace_data_rows, _set_cell,
@@ -42,7 +44,7 @@ def missing_fields(contract, kind):
         (contract.eczaci_adi, "Eczacı adı soyadı"),
         (contract.eczaci_sms_telefon, "Eczacının SMS telefonu"),
     ):
-        if not value:
+        if not value and (label != "Eczacının SMS telefonu" or contract.imza_tipi == "DIJITAL"):
             missing.append(label)
     devices = _device_rows(contract)
     if not devices:
@@ -66,9 +68,32 @@ def missing_fields(contract, kind):
     return missing
 
 
+def party_values(c, profile):
+    from rest_framework.exceptions import ValidationError
+    from .contract_approval import normalize_mobile
+
+    pharmacy = c.eczane
+    try:
+        mobile = normalize_mobile(c.eczaci_sms_telefon or pharmacy.telefon)
+    except ValidationError:
+        mobile = "—"
+    return {
+        **{"sirket." + field: getattr(profile, field, "") for field in
+           ("ticari_unvan", "adres", "vergi_dairesi", "vergi_numarasi")},
+        "eczane.adi": c.eczane_unvani or pharmacy.ad,
+        "eczane.eczaci": c.eczaci_adi or pharmacy.sahip_adi,
+        "eczane.adres": c.eczane_adresi or pharmacy.adres,
+        "eczane.vergi_no": pharmacy.vergi_no,
+        "eczane.vergi_dairesi": getattr(pharmacy.vergi_dairesi, "ad", ""),
+        "eczane.cep_telefonu": mobile,
+        "eczane.eposta": pharmacy.eposta or "—",
+        "eczane.kep_adresi": pharmacy.kep_adresi or "—",
+    }
+
+
 def fill_ek1(root, contract):
     from .services import cihaz_donem_tarihi
-    from .contract_versions import V21_VERSION
+    from .contract_versions import CURRENT_VERSION, V21_VERSION, default_matrix
 
     tables = root.findall("./w:body/w:tbl", NS)
     if len(tables) != 9:
@@ -84,6 +109,17 @@ def fill_ek1(root, contract):
     cell(0, 2, "; ".join(dict.fromkeys(d[0] for d in devices)))
     cell(0, 3, f"{len(devices)} adet / " + ", ".join(d[1] for d in devices))
     cell(0, 4, f"{_fmt_date(contract.olusturulma_tarihi)} / {_fmt_date(contract.baslangic_tarihi)}")
+    matrix = contract.cihaz_fiyatlari_snapshot or default_matrix()
+    price_rows = tables[1].findall("./w:tr", NS)[1:] if contract.sozlesme_surumu == CURRENT_VERSION else []
+    for row in price_rows:
+        cells = _cells(row)
+        size = _text(cells[0]).split('"')[0].strip()
+        for term, target in zip((1, 2, 4), cells[1:]):
+            total = Decimal(matrix[size][str(term)])
+            text = _fmt_money(total)
+            if term > 1:
+                text += f" ({term} × {_fmt_money(total / term)})"
+            _replace(target, text)
     cell(2, 0, f"{_fmt_money(contract.aylik_kullanim_bedeli)} + KDV")
     cell(3, 1, f"☐ Yok     ☒ Var: {contract.oteleme_ay} ay" if contract.oteleme_ay else "☒ Yok     ☐ Var: — ay")
     cell(3, 3, "Kullanım bedeli başlangıcı: " + _fmt_date(contract.kullanim_bedeli_baslangic))
@@ -93,9 +129,13 @@ def fill_ek1(root, contract):
         if deferred else "☒ ödenir (Bölüm B)   ☐ ötelenir: —"))
     # Kararlaştırılmamış bir öteleme bedeli uydurulmaz; kaynak alanı korunur.
     cell(4, 5, f"{contract.odeme_iban} / {contract.odeme_banka}")
-    if contract.sozlesme_surumu == V21_VERSION:
+    if contract.sozlesme_surumu in (V21_VERSION, CURRENT_VERSION):
         payment = _cells(tables[4].findall("./w:tr", NS)[2])[1]
         terms = "Faturalar her ayın 15’inde kesilir; son ödeme tarihi aynı ayın 25’idir (10 takvim günü). Ötelemesiz abonelikte sözleşmenin başladığı ay ücretsizdir; ilk fatura sonraki ayın 15’inde kesilir. Ötelemede katılım ayı birinci ay sayılır; ayrıca ücretsiz ay eklenmez."
+        if contract.ozel_fatura_takvimi:
+            terms = ("Kullanım faturası, kararlaştırılan son ödeme tarihinden 10 takvim günü önce kesilir. "
+                     "İlk kesime kadar geçen ücretli günler ile izleyen dönemin peşin bedeli birlikte faturalanır. "
+                     "Sonraki vadeler her ay aynı gün, bu gün yoksa ayın son günüdür.")
         if contract.ilk_fatura_odeme_tarihi:
             terms += f" İlk planlanan son ödeme tarihi {_fmt_date(contract.ilk_fatura_odeme_tarihi)}."
         _replace(payment, terms)
@@ -107,9 +147,14 @@ def fill_ek1(root, contract):
              else "; ".join(f"{d.seri_no}: {d.garanti_ay} ay" for d in physical))
     sign = _cells(tables[8].findall("./w:tr", NS)[1])[0]
     _replace(sign, f"Ad Soyad / Unvan: {contract.eczaci_adi} / {contract.eczane_unvani}\n"
-                  "Elektronik onay kodu: SMS doğrulaması ile kayıt altına alınır\nTarih: Onay bekleniyor")
+                  f"Onay yöntemi: {contract.get_imza_tipi_display()}\nTarih: Onay bekleniyor")
 
+    from apps.sirket.models import SirketProfili
+    values = party_values(contract, SirketProfili.objects.first())
     for paragraph in root.findall("./w:body/w:p", NS):
+        for field in paragraph.findall(".//w:t", NS):
+            if field.text and field.text.startswith("{{") and field.text.endswith("}}"):
+                field.text = values[field.text[2:-2]] or "—"
         text = _text(paragraph)
         if text.startswith("Seçilen model:"):
             selections = []
@@ -128,6 +173,13 @@ def fill_ek1(root, contract):
             _replace(paragraph, text.replace("2 nüsha olarak düzenlenmiş ve imza altına alınmıştır", ""))
 
 
+def approval_status(contract):
+    if contract.eczaci_onay_tarihi:
+        return f"SMS onayı / {contract.onay_kayit_no}"
+    method = contract.get_imza_tipi_display()
+    return f"{method} / belge yüklendi" if contract.islak_imza_url else f"{method} bekleniyor"
+
+
 def fill_ek2(root, contract):
     tables = root.findall("./w:body/w:tbl", NS)
     if len(tables) != 7:
@@ -135,7 +187,7 @@ def fill_ek2(root, contract):
     devices = _device_rows(contract)
     metadata = tables[0].findall("./w:tr", NS)
     values = [f"EK2-{contract.baslangic_tarihi.year}-{contract.pk:06d}",
-              f"{_fmt_date(contract.eczaci_onay_tarihi)} / {contract.onay_kayit_no}" if contract.eczaci_onay_tarihi else "SMS onayı bekleniyor",
+              f"{_fmt_date(contract.eczaci_onay_tarihi)} / {contract.onay_kayit_no}" if contract.eczaci_onay_tarihi else approval_status(contract),
               _fmt_date(contract.baslangic_tarihi), "; ".join(dict.fromkeys(d[2] for d in devices))]
     _replace(_cells(metadata[2])[0], "Teslim tarihi")
     tables[0].remove(metadata.pop(3))

@@ -3,24 +3,15 @@ import re
 from django.db import transaction
 from rest_framework import serializers
 
+from apps.core.iban import IbanField
 from apps.core.uow import UnitOfWork
 
 from .models import BankaHesabi, SirketProfili
 
 
-def _normalize_iban(value):
-    return re.sub(r"\s+", "", (value or "")).upper()
-
-
-def _iban_is_valid(value):
-    if not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}", value):
-        return False
-    rearranged = value[4:] + value[:4]
-    numeric = "".join(str(ord(char) - 55) if char.isalpha() else char for char in rearranged)
-    return int(numeric) % 97 == 1
-
-
 class BankaHesabiSerializer(serializers.ModelSerializer):
+    iban = IbanField(max_length=34)
+
     class Meta:
         model = BankaHesabi
         fields = (
@@ -29,12 +20,6 @@ class BankaHesabiSerializer(serializers.ModelSerializer):
             "olusturulma_tarihi", "guncellenme_tarihi", "surum",
         )
         read_only_fields = ("id", "olusturulma_tarihi", "guncellenme_tarihi", "surum")
-
-    def validate_iban(self, value):
-        value = _normalize_iban(value)
-        if not _iban_is_valid(value):
-            raise serializers.ValidationError("Geçerli bir IBAN girin.")
-        return value
 
     def validate(self, attrs):
         aktif = attrs.get("aktif", getattr(self.instance, "aktif", True))

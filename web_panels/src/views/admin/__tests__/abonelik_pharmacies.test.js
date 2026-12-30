@@ -46,14 +46,14 @@ afterEach(() => {
 });
 
 describe('Yeni Sözleşme eczane seçimi', () => {
-  it('2 Ocak başlangıcında ötelemesiz Şubat, dört ay ötelemede Nisan tarihlerini salt okunur gösterir', async () => {
+  it('2 Ocak başlangıcında ötelemesiz Şubat, dört ay ötelemede Nisan vadesini önerir', async () => {
     const form = reactive({ tur: 'STANDART', sozlesme_tipi_ay: 24, baslangic_tarihi: '2027-01-02',
       oteleme_ay: 0, cihaz_planlari: [] });
     wrapper = mount(SozlesmeForm, { props: { form } });
     const issue = wrapper.get('[name="ilk_fatura_kesim_tarihi"]');
     const due = wrapper.get('[name="ilk_fatura_odeme_tarihi"]');
     expect(issue.element.readOnly).toBe(true);
-    expect(due.element.readOnly).toBe(true);
+    expect(due.element.readOnly).toBe(false);
     expect(issue.element.value).toBe('2027-02-15');
     expect(due.element.value).toBe('2027-02-25');
     form.oteleme_ay = 4;
@@ -67,15 +67,19 @@ describe('Yeni Sözleşme eczane seçimi', () => {
     expect(due.element.value).toBe('2027-02-25');
   });
 
-  it('ay sonu ve öteleme değişse de vadeyi otomatik ayın 25’ine bağlar', async () => {
+  it('geçmiş tarihte elle seçilen vadeyi korur, varsayılana dönünce takvimi izler', async () => {
     const form = reactive({ tur: 'STANDART', sozlesme_tipi_ay: 24, baslangic_tarihi: '2024-01-31',
       oteleme_ay: 1, cihaz_planlari: [], ilk_fatura_odeme_tarihi: null });
     wrapper = mount(SozlesmeForm, { props: { form } });
     const due = wrapper.get('[name="ilk_fatura_odeme_tarihi"]');
-    expect(due.element.readOnly).toBe(true);
+    expect(due.element.readOnly).toBe(false);
     expect(due.element.value).toBe('2024-02-25');
+    await due.setValue('2024-03-10');
+    expect(wrapper.get('[name="ilk_fatura_kesim_tarihi"]').element.value).toBe('2024-02-29');
     form.oteleme_ay = 0;
     await flushPromises();
+    expect(due.element.value).toBe('2024-03-10');
+    await wrapper.get('.sf-default-date').trigger('click');
     expect(due.element.value).toBe('2024-02-25');
     form.baslangic_tarihi = '2024-02-01';
     await flushPromises();
@@ -111,12 +115,12 @@ describe('Yeni Sözleşme eczane seçimi', () => {
     expect(wrapper.get('tbody').text()).toContain('Deneme 87');
   });
 
-  it('onaylı sözleşmede sabit 15/25 takvimini salt okunur gösterir', async () => {
+  it('onaylı sözleşmede kayıtlı vadeyi açıp yalnız ödeme tarihini değiştirebilir', async () => {
     vi.useFakeTimers();
     const contract = { id: 12, eczane: 7, tur: 'STANDART', sozlesme_surumu: '2026-12-13-v2.1',
       durum: 'AKTIF', etkin_durum: 'AKTIF', eczaci_onay_tarihi: '2027-03-01T09:00:00Z',
       imza_tipi: 'DIJITAL', sozlesme_tipi_ay: 24, baslangic_tarihi: '2027-03-01',
-      aylik_kullanim_bedeli: '3100.00', cihaz_planlari: [], kalan_gun: 700 };
+      ilk_fatura_odeme_tarihi: '2027-04-29', aylik_kullanim_bedeli: '3100.00', cihaz_planlari: [], kalan_gun: 700 };
     get.mockImplementation(url => Promise.resolve({ data: url === '/api/abonelik/sozlesmeler/' ? [contract] : [] }));
     post.mockResolvedValue({ data: { fatura: { kesim_tarihi: '2027-04-15', vade_tarihi: '2027-04-25',
       matrah: '3100.00', tutar: '3100.00', aciklama: '1 ay' } } });
@@ -127,8 +131,9 @@ describe('Yeni Sözleşme eczane seçimi', () => {
     const due = wrapper.get('[name="ilk_fatura_odeme_tarihi"]');
     expect(due.element.matches(':disabled')).toBe(false);
     expect(wrapper.get('fieldset.sf-wrapper').element.disabled).toBe(true);
-    expect(due.element.readOnly).toBe(true);
-    expect(due.element.value).toBe('2027-04-25');
+    expect(due.element.readOnly).toBe(false);
+    expect(due.element.value).toBe('2027-04-29');
+    await due.setValue('2027-04-25');
     await vi.advanceTimersByTimeAsync(350);
     expect(post).toHaveBeenCalledWith('/api/abonelik/sozlesmeler/fatura-onizleme/',
       expect.objectContaining({ id: 12, ilk_fatura_odeme_tarihi: '2027-04-25' }), expect.anything());
@@ -206,7 +211,7 @@ describe('Yeni Sözleşme eczane seçimi', () => {
     mountPage();
     await flushPromises();
     const rows = wrapper.findAll('tbody tr');
-    expect(rows[0].text()).toContain('Islak imzalı');
+    expect(rows[0].text()).toContain('İmza bekliyor');
     expect(rows[0].text()).not.toContain('Onay bekliyor');
     expect(rows[1].text()).toContain('Onay bekliyor');
     expect(rows[2].text()).toContain('Onaylandı');

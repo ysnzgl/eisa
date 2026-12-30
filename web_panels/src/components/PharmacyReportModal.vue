@@ -1,18 +1,8 @@
 <script setup>
-/**
- * Eczane Durum Raporu — PDF çıktısı için modal + rapor oluşturucusu.
- *
- * Eczacı: kendi eczanesi için otomatik.
- * Admin:  belirli bir eczane ya da tüm eczanelerin özeti.
- *
- * Rapor yeni bir pencerede açılır; tarayıcının "Yazdır / PDF olarak kaydet"
- * diyaloğu otomatik tetiklenir. Diğer eczane bilgileri sızdırılmaz.
- */
-import { ref, computed } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { http } from '../services/api';
 import { useAuthStore } from '../stores/auth';
 import EczanePicker from './shared/EczanePicker.vue';
-import { buildPharmacyReportHtml } from '../services/pharmacyReport';
 
 const props = defineProps({
   /** Admin modunda eczane filtresi ön doldurma */
@@ -32,42 +22,68 @@ const error     = ref('');
 
 // Admin modunda "tüm eczaneler" seçeneği
 const tumEczaneler = ref(!props.defaultEczaneId);
-watch_tumEczaneler: if (!isAdmin.value) { /* pharmacist always own */ }
+const preview = ref('');
+const controller = new AbortController();
+const pdfFrame = ref(null);
+const pdfReady = ref(false);
+const printError = ref('');
 
-import { watch } from 'vue';
+function printReport() {
+  if (!pdfReady.value) return;
+  printError.value = '';
+  try {
+    pdfFrame.value.contentWindow.print();
+  } catch {
+    printError.value = 'PDF’yi yeni sekmede açıp görüntüleyicinin yazdır düğmesini kullanın.';
+  }
+}
+
+function handlePrintShortcut(event) {
+  if (!preview.value || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'p') return;
+  event.preventDefault();
+  if (!event.repeat) printReport();
+}
+
+onMounted(() => window.addEventListener('keydown', handlePrintShortcut));
+
+function clearPreview() {
+  pdfReady.value = false;
+  printError.value = '';
+  if (preview.value) URL.revokeObjectURL(preview.value);
+  preview.value = '';
+}
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handlePrintShortcut);
+  controller.abort();
+  clearPreview();
+});
+
 watch(eczaneId, (v) => { if (v) tumEczaneler.value = false; });
 
 async function generate() {
   error.value   = '';
   loading.value = true;
   try {
-    const params = {};
+    const params = { download: 'pdf' };
     if (startDate.value) params.start_date = startDate.value;
     if (endDate.value)   params.end_date   = endDate.value;
     if (isAdmin.value && !tumEczaneler.value && eczaneId.value)
       params.eczane_id = eczaneId.value;
 
-    const { data } = await http.get('/api/analytics/pharmacy-report/', { params });
-    await openPrintWindow(data, params);
-    emit('close');
+    const { data } = await http.get('/api/analytics/pharmacy-report/', {
+      params, responseType: 'blob', signal: controller.signal,
+    });
+    if (!controller.signal.aborted) preview.value = URL.createObjectURL(data);
   } catch (e) {
-    error.value = e?.response?.data?.detail || e?.message || 'Rapor oluşturulamadı.';
+    const body = e.response?.data;
+    const detail = body instanceof Blob
+      ? await body.text().then(text => JSON.parse(text).detail).catch(() => null)
+      : body?.detail;
+    error.value = detail || 'Rapor oluşturulamadı.';
   } finally {
     loading.value = false;
   }
-}
-
-// ── HTML report builder ────────────────────────────────────────────────────
-
-async function openPrintWindow(data, params) {
-  const win = window.open('', '_blank', 'width=860,height=720');
-  if (!win) throw new Error('Rapor için açılır pencerelere izin verin.');
-  win.document.write(buildPharmacyReportHtml(data, params));
-  win.document.close();
-  await Promise.all(Array.from(win.document.images, image => image.decode()));
-  await win.document.fonts.ready;
-  win.focus();
-  win.print();
 }
 
 </script>
@@ -75,7 +91,7 @@ async function openPrintWindow(data, params) {
 <template>
   <Teleport to="body">
     <div class="eisa-modal-backdrop">
-      <div class="eisa-modal rpt-modal" role="dialog" aria-modal="true">
+      <div class="eisa-modal" :class="preview ? 'eisa-modal--big' : 'rpt-modal'" role="dialog" aria-modal="true">
 
         <!-- Header -->
         <div class="eisa-modal-header">
@@ -85,7 +101,7 @@ async function openPrintWindow(data, params) {
               Eczane Durum Raporu
             </h3>
             <p style="font-size:0.78rem;color:#6b7280;margin-top:0.2rem;">
-              Rapor yeni pencerede açılır ve otomatik yazdırma ekranı gösterilir.
+              {{ preview ? 'Yalnızca raporu yazdırmak için “PDF’yi yazdır” düğmesini kullanın.' : 'Rapor A4 boyutunda PDF olarak hazırlanır.' }}
             </p>
           </div>
           <button class="eisa-modal-close" @click="emit('close')">
@@ -93,60 +109,73 @@ async function openPrintWindow(data, params) {
           </button>
         </div>
 
-        <!-- Body -->
-        <div class="eisa-modal-body rpt-body">
+        <template v-if="preview">
+          <iframe ref="pdfFrame" :src="preview" title="Eczane Durum Raporu" @load="pdfReady = true"></iframe>
+          <div v-if="printError" class="rpt-error" role="alert">{{ printError }}</div>
+          <div class="eisa-modal-footer rpt-actions">
+            <button class="eisa-btn eisa-btn-ghost" @click="clearPreview">Geri</button>
+            <a class="eisa-btn eisa-btn-ghost" :href="preview" target="_blank" rel="noopener">Yeni sekmede aç</a>
+            <a class="eisa-btn eisa-btn-ghost" :href="preview" download="eczane-durum-raporu.pdf">PDF indir</a>
+            <button class="eisa-btn eisa-btn-cta" :disabled="!pdfReady" @click="printReport">
+              <i class="fa-solid fa-print"></i> PDF’yi yazdır
+            </button>
+          </div>
+        </template>
+        <template v-else>
+          <div class="eisa-modal-body rpt-body">
 
-          <!-- Admin: pharmacy selector -->
-          <template v-if="isAdmin">
-            <div class="rpt-field">
-              <label class="eisa-label">Kapsam</label>
-              <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-                <label class="rpt-radio" :class="{ active: tumEczaneler }">
-                  <input type="radio" v-model="tumEczaneler" :value="true" @change="eczaneId = null" />
-                  <i class="fa-solid fa-building"></i> Tüm Eczaneler
-                </label>
-                <label class="rpt-radio" :class="{ active: !tumEczaneler }">
-                  <input type="radio" v-model="tumEczaneler" :value="false" />
-                  <i class="fa-solid fa-house-medical"></i> Belirli Eczane
-                </label>
+            <!-- Admin: pharmacy selector -->
+            <template v-if="isAdmin">
+              <div class="rpt-field">
+                <label class="eisa-label">Kapsam</label>
+                <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                  <label class="rpt-radio" :class="{ active: tumEczaneler }">
+                    <input type="radio" v-model="tumEczaneler" :value="true" @change="eczaneId = null" />
+                    <i class="fa-solid fa-building"></i> Tüm Eczaneler
+                  </label>
+                  <label class="rpt-radio" :class="{ active: !tumEczaneler }">
+                    <input type="radio" v-model="tumEczaneler" :value="false" />
+                    <i class="fa-solid fa-house-medical"></i> Belirli Eczane
+                  </label>
+                </div>
+              </div>
+
+              <div v-if="!tumEczaneler" class="rpt-field">
+                <label class="eisa-label">Eczane Seç</label>
+                <EczanePicker v-model="eczaneId" placeholder="İl / İlçe / Eczane ara…" />
+              </div>
+            </template>
+
+            <!-- Date range -->
+            <div class="rpt-date-row">
+              <div class="rpt-field">
+                <label class="eisa-label">Dönem Başlangıcı</label>
+                <input v-model="startDate" type="date" class="eisa-field" />
+              </div>
+              <div class="rpt-field">
+                <label class="eisa-label">Dönem Bitişi</label>
+                <input v-model="endDate" type="date" class="eisa-field" />
               </div>
             </div>
 
-            <div v-if="!tumEczaneler" class="rpt-field">
-              <label class="eisa-label">Eczane Seç</label>
-              <EczanePicker v-model="eczaneId" placeholder="İl / İlçe / Eczane ara…" />
-            </div>
-          </template>
+            <p style="font-size:0.75rem;color:#94a3b8;">
+              Dönem seçilmezse tüm zamanlara ait veri kullanılır.
+            </p>
 
-          <!-- Date range -->
-          <div class="rpt-date-row">
-            <div class="rpt-field">
-              <label class="eisa-label">Dönem Başlangıcı</label>
-              <input v-model="startDate" type="date" class="eisa-field" />
-            </div>
-            <div class="rpt-field">
-              <label class="eisa-label">Dönem Bitişi</label>
-              <input v-model="endDate" type="date" class="eisa-field" />
+            <div v-if="error" class="rpt-error">
+              <i class="fa-solid fa-triangle-exclamation"></i> {{ error }}
             </div>
           </div>
 
-          <p style="font-size:0.75rem;color:#94a3b8;">
-            Dönem seçilmezse tüm zamanlara ait veri kullanılır.
-          </p>
-
-          <div v-if="error" class="rpt-error">
-            <i class="fa-solid fa-triangle-exclamation"></i> {{ error }}
+          <!-- Footer -->
+          <div class="eisa-modal-footer">
+            <button class="eisa-btn eisa-btn-ghost" @click="emit('close')">İptal</button>
+            <button class="eisa-btn eisa-btn-cta" :disabled="loading || (isAdmin && !tumEczaneler && !eczaneId)" @click="generate">
+              <i class="fa-solid" :class="loading ? 'fa-circle-notch fa-spin' : 'fa-file-pdf'"></i>
+              {{ loading ? 'Hazırlanıyor…' : 'Raporu Oluştur & Aç' }}
+            </button>
           </div>
-        </div>
-
-        <!-- Footer -->
-        <div class="eisa-modal-footer">
-          <button class="eisa-btn eisa-btn-ghost" @click="emit('close')">İptal</button>
-          <button class="eisa-btn eisa-btn-cta" :disabled="loading" @click="generate">
-            <i class="fa-solid" :class="loading ? 'fa-circle-notch fa-spin' : 'fa-file-pdf'"></i>
-            {{ loading ? 'Hazırlanıyor…' : 'Raporu Oluştur & Aç' }}
-          </button>
-        </div>
+        </template>
 
       </div>
     </div>
@@ -154,6 +183,8 @@ async function openPrintWindow(data, params) {
 </template>
 
 <style scoped>
+.rpt-actions { flex-wrap: wrap; }
+iframe { width: 100%; height: 72dvh; min-height: 0; border: 0; }
 .rpt-modal { width: min(520px, calc(100vw - 2rem)); }
 .rpt-body  { display: flex; flex-direction: column; gap: 1rem; }
 .rpt-field { display: flex; flex-direction: column; gap: 0.3rem; }

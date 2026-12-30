@@ -1178,12 +1178,21 @@ class PharmacyReportView(APIView):
                 "toplam_satilan_em":        sum(e["em_stats"]["toplam_satilan"]          for e in eczane_list),
             }
 
-        return Response({
+        report = {
             "rapor_tarihi":     rapor_tarihi,
             "baslangic_tarihi": start_d or "",
             "bitis_tarihi":     end_d   or "",
             "tek_eczane":       tek,
             "eczaneler":        eczane_list,
             "genel_ozet":       genel_ozet,
-        })
+        }
+        if params.get("download") == "pdf":
+            from django.http import HttpResponse
+            from .pharmacy_report import report_pdf
+
+            response = HttpResponse(report_pdf(report), content_type="application/pdf")
+            response["Content-Disposition"] = 'inline; filename="eczane-durum-raporu.pdf"'
+            response["Cache-Control"] = "private, no-store"
+            return response
+        return Response(report)
 

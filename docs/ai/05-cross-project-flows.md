@@ -18,9 +18,9 @@ Yönetici sözleşmeyi sildiğinde bekleyen SMS geçersizleşir, eczacı ve fatu
 
 Yönetici muhasebe programından aldığı PDF’yi mevcut portal faturasına elle ekler. Yükleme yeni borç veya tahsilat oluşturmaz. Eczane ödeme durumundan bağımsız olarak kendi belgesini indirebilir. Yönetici PDF’yi değiştirdiğinde ya da faturayı yeniden oluşturduğunda sistem eski PDF’yi arşivler. Yeniden hesaplama sonrası güncel belgenin yüklenmesi gerekir.
 
-## Peşin kullanım takvimi (2026-12-13)
+## Peşin kullanım takvimi (2026-12-31)
 
-Aktivasyon ve öteleme ücretli kullanımın başlangıcını belirler. Yönetici ödeme tarihi seçtiğinde ilk kesim 10 gün önce yapılır. Ara günler ile sonraki ay aynı faturaya girer. Tahsil edilmiş günler tekrar yazılmaz. Eczacıya gösterilen plan ve yönetici önizlemesi aynı hizmet aralığını kullanır.
+Yönetici otomatik vadeyi değiştirdiğinde ilk kesime kadarki ücretli günler ile izleyen peşin ay aynı faturaya girer. Kesilmiş günler tekrar yazılmaz. Eczacıya gösterilen plan ve yönetici önizlemesi aynı hizmet aralığını kullanır. Onaylı belge ve eski faturalar vade düzenlemesinden etkilenmez. [Takvim kuralları](01-backend.md#kullanım-faturası-2026-12-31).
 
 ## Sözleşme ve teslim akışı (2026-12-13)
 
@@ -181,6 +181,22 @@ SuperAdmin (web_panels/DeviceManagement.vue)
   → idle'dan çıkış → sesi ve ikonu anında kapat; idle'da kalınan pointerdown/keydown → çalan sesi keser ama bekleyen timer'ı ve dosya sırasını başa sarmaz
 ```
 
+**Eczacının kendi sesleri *(2026-12-31)***
+```
+Eczacı (web_panels/KioskSesleri.vue)
+  → POST /api/pharmacies/me/sesler/ (en fazla 5; mod + günler + saat aralığı + kaç kez)
+Yönetici (web_panels/EczaneSesleri.vue)
+  → /api/pharmacies/eczane-sesleri/ (dinle, eczane adına yükle, engelle, sil, eczaneyi kapat)
+  → engellenen / duraklatılan sesler ve kapalı eczane manifestten çıkar
+  → GET /api/kiosk/v1/sync/ device_config (kiosk pull aralığı, prod 15 dk)
+      DONGU / IKISI  → idle_audio.files içine, yönetici seslerinin arasına
+      SAATLI / IKISI → scheduled_audios[] (aralıklar backend'de saatlere açılır)
+  → kiosk_edge/api-node: AppKey proxy'sinden indir + SHA-256 → kiosk_scheduled_audio_files
+  → kiosk_edge/ui: saat geldi
+      idle        → hemen çal (döngü sesi çalıyorsa bitince)
+      kullanımda  → ilk idle anında çal; 30 dk içinde olmazsa atla
+```
+
 Varsayılanlar: işlem ekranı inaktivitesi 20 sn, idle içerik 10–12 sn, içerik refresh 300 sn, ilk idle ses beklemesi 1200 sn (20 dk), sonraki sesler arası bekleme 300 sn (5 dk). Ses varsayılan olarak kapalıdır. Kampanya ve teknik edge scheduler süreleri bu akışın dışındadır.
 
 İşlem ekranındaki inaktivite süresi sona erdiğinde kiosk önce 5 saniyelik “İşleminiz devam ediyor mu?” popup'ını gösterir. Kullanıcı “Devam Et”e dokunursa idle'a dönmez ve cihaz-bazlı inaktivite sayacı yeniden başlar; geri sayım biterse mevcut terk edilmiş oturum kapatılarak idle ekrana dönülür.
@@ -194,14 +210,15 @@ Varsayılanlar: işlem ekranı inaktivitesi 20 sn, idle içerik 10–12 sn, içe
 **1.1. Kategori Tanımlama (SuperAdmin)**
 ```
 SuperAdmin (web_panels)
-  → POST /api/products/kategoriler/
+  → POST /api/products/categories/
     {
       "ad": "Uyku Sorunu",
       "slug": "uyku-sorunu",
       "ikon": "fa-bed",
-      "hedef_cinsiyet_id": null,
+      "hedef_cinsiyet": null,
       "hedef_yas_araliklari": [2, 3, 4],
-      "bagli_kategori_id": null,
+      "bagli_kategori": null,
+      "sira": 1,
       "aktif": true
     }
   → Backend: Kategori model kaydı
@@ -210,9 +227,9 @@ SuperAdmin (web_panels)
 **1.2. Soru Tanımlama (SuperAdmin)**
 ```
 SuperAdmin (web_panels)
-  → POST /api/products/sorular/
+  → POST /api/products/questions/
     {
-      "kategori_id": 5,
+      "kategori": 5,
       "metin": "Uykuya dalmakta zorluk çekiyor musunuz?",
       "sira": 1,
       "hedef_cinsiyet_id": null,
@@ -240,7 +257,7 @@ kiosk_edge/api-node (scheduler: pullFromCentral, her 5dk)
 **1.4. Kiosk UI Gösterimi**
 ```
 kiosk_edge/ui (CategoryScreen)
-  → GET http://localhost:5234/categories
+  → GET http://127.0.0.1:8765/api/kategoriler
   → kiosk_edge/api-node: SQLite query (hedef_cinsiyet + hedef_yas_araliklari filtreleme)
   → Response JSON: [...kategoriler]
   → kiosk_edge/ui: Grid gösterimi
@@ -336,7 +353,7 @@ kiosk_edge/api-node (scheduler: pingAndSyncPlaylist, her 10dk)
 **2.6. Kiosk UI Oynatımı**
 ```
 kiosk_edge/ui (AdStrip component)
-  → GET http://localhost:5234/playlist?date=2026-06-05
+  → GET http://127.0.0.1:8765/api/playlist/current?hour=10
   → kiosk_edge/api-node: SQLite query
   → Response JSON:
     {
@@ -398,9 +415,8 @@ kiosk_edge/api-node (scheduler: pushToCentral, her ~5dk)
 **3.3. Raporlama (SuperAdmin)**
 ```
 SuperAdmin (web_panels/Dashboard)
-  → GET /api/analytics/play-logs/?campaign={id}&start_date=2026-06-01&end_date=2026-06-30
-  → Backend: PlayLog.objects.filter(...).aggregate(total_impressions, completed_impressions)
-  → Response: { "total": 8500, "completed": 8200, "completion_rate": 0.96 }
+  → GET /api/analytics/campaign-impressions/?campaign_id={id}&start_date=2026-06-01&end_date=2026-06-30
+  → Backend: CampaignImpressionView (PlayLog)
 ```
 
 ---
@@ -413,39 +429,38 @@ SuperAdmin (web_panels/Dashboard)
 ```
 kiosk_edge/ui (App.svelte)
   → Kategori seçimi → sessionId = uuid() (lokal state)
-  → Inactivity timer başlat (10sn)
+  → Inactivity timer başlat (cihaz ayarı, varsayılan 20 sn)
 ```
 
-**4.2. Session Tamamlanma (Kiosk UI) — Updated 2026-07-20**
+**4.2. Session Tamamlanma (Kiosk UI) — offline-first**
 ```
 kiosk_edge/ui (App.svelte)
   → Kullanıcı tüm soruları cevapladı
-  → POST http://localhost:5234/api/oturum/gonder
+  → POST http://127.0.0.1:8765/api/oturum/gonder
     {
-      "idempotency_anahtari": "uuid",   ← edge üretir
+      "idempotency_anahtari": "uuid",   ← UI sessionId; yoksa edge üretir
       "oturum_tipi": "SIKAYET" | "OZEL_DANISMANLIK",
       "yas_araligi_kod": "26-35",
       "cinsiyet_kod": "M",
       "kategori_slug": "uyku",          ← SIKAYET için
-      "danisma_kategorisi_slug": null,   ← DANISMANLIK için
+      "danisma_kategorisi_slug": null,  ← OZEL_DANISMANLIK için
       "hassas_akis": false,
-      "cevaplar": { soru_id: cevap_id },
-      "onerilen_etken_maddeler": [etken_madde_id],
+      "cevaplar": {...},
+      "onerilen_etken_maddeler": ["Melatonin"],
       "tamamlandi": true
-      // qr_kodu gönderilmez — backend üretir
     }
-  → kiosk_edge/api-node: backend'e SYNC ilet
-  → Backend: QR üret (8 char [A-Z0-9], unique, IntegrityError retry)
-  → Backend response: { results: [{ idempotency_key, status, qr_kodu }] }
-  → Edge: outbox'a backend QR ile kaydet → UI'a { qr_kodu } döndür
-  → UI: Backend QR göster (sahte/fallback QR yok)
-  → Backend erişilemez: Edge 503 döner, UI retry gösterir
+  → Edge: QR üret (9 karakter Crockford Base32) + outbox insert, tek transaction
+  → UI'a hemen { qr_kodu, sync_durum: "bekliyor" } döner
+  → Arka planda POST /api/kiosk/v1/sessions/ { items: [...] }
+  → Backend: format, checksum, prefix ve eczane tekilliğini doğrular
+  → Backend kapalıysa QR yine gösterilir; scheduler sonra gönderir
+  → 503 yalnız eczane_kiosk_no atanmamışsa döner
 ```
 
-**4.3. Danışmanlık Session (DANISMANLIK) — New 2026-07-20**
+**4.3. Danışmanlık Session (OZEL_DANISMANLIK)**
 ```
 Akış: CategoryScreen → ConsultScreen → danisma kategorisi seç
-  → oturum_tipi=DANISMANLIK, danisma_kategorisi_slug=... , kategori_slug=null
+  → oturum_tipi=OZEL_DANISMANLIK, danisma_kategorisi_slug=... , kategori_slug=null
   → Backend: OturumLogu.danisma_kategorisi = Danisma FK; kategori=None
   → Eczacı paneli: danisma_kategorisi_detay.ad gösterilir
 ```
@@ -454,7 +469,7 @@ Akış: CategoryScreen → ConsultScreen → danisma kategorisi seç
 ```
 kiosk_edge/ui (App.svelte: onInactivityTimeout)
   → cihaz-bazlı süre (default 20 sn) cevap verilmedi → session finalize
-  → POST http://localhost:5234/api/oturum/gonder
+  → POST http://127.0.0.1:8765/api/oturum/gonder
     { ..., "tamamlandi": false }
   → kiosk_edge/api-node: SQLite insert (outbox, QR yok)
   → Background'da backend'e gönder; hata olursa scheduler tekrar dener
@@ -462,29 +477,19 @@ kiosk_edge/ui (App.svelte: onInactivityTimeout)
 
 **4.5. Outbox Push (Kiosk Edge Scheduler)**
 ```
-kiosk_edge/api-node (scheduler: pushOutbox, her 1dk)
-  → SQLite query: SELECT * FROM oturum_outbox WHERE gonderilme_tarihi IS NULL
-  → Batch payload:
-    {
-      "sessions": [
-        {
-          "idempotency_key": "uuid",
-          "yas_araligi_id": 2,
-          ...
-        },
-        ...
-      ]
-    }
-  → POST /api/kiosk/v1/sessions/
-  → Backend: OturumLogu bulk get_or_create (idempotency_anahtari ile duplikasyon koruması)
-  → kiosk_edge/api-node: UPDATE oturum_outbox SET gonderilme_tarihi = NOW() WHERE id IN (...)
+kiosk_edge/api-node (scheduler: pushToCentral, her 5 dk)
+  → SQLite: gonderilme_tarihi IS NULL AND retry_count < 10, en fazla 50 satır
+  → POST /api/kiosk/v1/sessions/ { "items": [ <outbox payload>, ... ] }
+  → Backend: ingest_session_items() (idempotency_anahtari varsa mevcut kaydı döner)
+  → 200 veya 207 { results: [...], errors: [...] }
+  → Edge: results içindekilerin gonderilme_tarihi set edilir; errors için retry_count artar
 ```
 
 **4.5. QR Tarama (Eczacı — web_panels)**
 ```
 Eczacı (web_panels/QrScan)
-  → Fiziksel barkod okuyucu ile input'a 8 karakter QR yazılır + Enter
-  → GET /api/analytics/sessions/?qr_kodu=A1B2C3D4
+  → Fiziksel barkod okuyucu ile input'a QR yazılır (9 karakter; eski kayıtlarda 8) + Enter
+  → GET /api/analytics/sessions/?qr_kodu={qr_kodu}
   → Backend: QR format doğrulama + sahiplik kontrolü + OturumLogu detay response
   → Response:
     {
@@ -510,7 +515,7 @@ Eczacı (web_panels/QrScan)
 **5.1. QR Üretimi (Kiosk UI — ResultScreen)**
 ```
 kiosk_edge/ui (ResultScreen.svelte)
-  → QR kodu string: 8 karakter Base36 (0-9A-Z)
+  → QR kodu string: edge yanıtındaki 9 karakter (Crockford Base32)
   → qr-creator library: QR kod canvas'a render
   → Ekranda gösterim: "Eczaciniza bu QR kodu okutunuz"
   → Session log (4.2'deki gibi) → qr_kodu alanı ile kaydedilir
@@ -520,7 +525,7 @@ kiosk_edge/ui (ResultScreen.svelte)
 ```
 Eczacı (web_panels/QrScan.vue)
   → Kamera kullanılmaz; yalnız input + Enter akışı vardır
-  → qr_kodu = "A1B2C3D4" → trim (case dönüştürme yok)
+  → qr_kodu → trim (case dönüştürme yok)
   → GET /api/analytics/sessions/?qr_kodu={qr_kodu}
   → Backend: OturumLogu lookup + tarihsel eczane sahipliği
   → Modal: Session detayı + önerilen/katalogdan eklenen etken maddeler
@@ -590,7 +595,7 @@ Eczacı ortak AdminLayout → DutyAlertModal
 **Critical cross-project data flows:**
 
 1. **Kategori Sync Chain:**
-  - Backend models → `/api/kiosk/v1/sync/` → kiosk_edge SQLite → kiosk UI
+  - Backend models → `/api/kiosk/v1/catalog/` → kiosk_edge SQLite → kiosk UI
    - Breaking: kategori filtering/display fails
 
 2. **Playlist Generation Flow:**
@@ -621,8 +626,8 @@ Eczacı ortak AdminLayout → DutyAlertModal
 1. **Kategori filtreleme:** Backend + kiosk_edge/api-node + kiosk_edge/ui 3 katmanda da hedef_cinsiyet/hedef_yas_araliklari kontrolü yapılıyor. Tutarlılık önemli.
 2. **Playlist versioning:** Backend playlist ürettiğinde version artırır, kiosk ping ile kontrol eder. Version mismatch → yeniden indir.
 3. **Outbox pattern:** Session ve impression logları lokal toplanır, batch push edilir. Internet kesilirse queue birikir, outbox pressure kontrolü var.
-4. **Idempotency:** Session log için `idempotency_anahtari` (UUID), duplikasyon koruması. Backend `get_or_create` kullanmalı.
-5. **QR collision riski:** `"EISA-" + timestamp + random` → teorik collision riski düşük ama garantisi yok. Backend unique constraint olmalı.
+4. **Idempotency:** Session log için `idempotency_anahtari` (UUID), duplikasyon koruması. Backend `ingest_session_items()` aynı anahtarda mevcut kaydı döner.
+5. **QR tekilliği:** Edge sayacı (`qr_counter`) geri gitmez; backend'de `(eczane, qr_kodu)` unique constraint vardır.
 
 ---
 

@@ -23,7 +23,7 @@
   - Global `pointerdown`/`keydown` dinleyicileri + reaktif ekran-bazli arm/clear
 - `kiosk_edge/ui/src/stores/kiosk.js` — State management
 - `kiosk_edge/ui/src/lib/api.js` — Lokal API client:
-  - `submitSession({ ageRange, gender, oturumTipi, categorySlug, danismaKategorisiSlug, ... })` — session submission; **backend QR döner; sahte QR yok; backend erişilemezse error propagate edilir** (2026-07-20)
+  - `submitSession({ ageRange, gender, oturumTipi, categorySlug, danismaKategorisiSlug, ... })` — session submission; **QR'ı lokal edge üretir, internet gerekmez**; yanıtta `sync_durum` bulunur
   - `logAdImpression({ assetId, assetType, shownAt, durationMs })` (line 166) — impression logging
 - `kiosk_edge/ui/src/lib/logger.js` — Frontend hata köprüsü (2026-07-16):
   - Prod'da INFO/DEBUG bastırılır; yalnızca WARNING+ işlenir.
@@ -37,6 +37,13 @@
 - `kiosk_edge/ui/src/components/IdleCountdownModal.svelte` — işlem ekranındaki inaktivite süresi bitince 5 saniyelik geri sayım gösterir; “Devam Et” idle dönüşünü iptal edip sayaç süresini yeniden başlatır.
 - `kiosk_edge/ui/src/components/LanguageToggle.svelte` *(2026-09-29)* — sabit sağ-üst köşe TR/EN dil butonu; her ekranda görünür (App.svelte'te global mount, z-index 14000). Tıklama/pointer olayları durdurulur (idle dokunma akışını başlatmaz). Seçili dili `i18n.language`'e yazar.
 - `idleAudioController.js` ses başlamadan önce İstanbul saatini denetler: `BUSINESS_HOURS` yalnız 08:00–19:00; nöbet günü listede ve seçenek etkinse 24 saat; `ALL_DAY` her zaman çalar. İlk ses beklemesi idle ekrana girişten değil, lokal DB'deki son QR kayıt zamanından (`/api/oturum/last-qr`) hesaplanır. Son QR'dan beri ilk süre aşılmışsa ilk bekleme yeniden başlatılmaz, devam süresi kurulur. Idle ekrandaki tekil dokunuş bekleyen timer'ı veya ses sırasını başa sarmaz.
+- `lib/scheduledAudio.js` *(2026-12-31)* saati gelen eczacı seslerini hesaplar; `idleAudioController.js` idle ekranda saniyede bir kontrol eder:
+  - Kiosk kullanımdaysa ses bekler, idle'da ve son dokunuştan 10 sn sonra çalar. `grace_minutes` (30) içinde boşluk oluşmazsa o saat atlanır. Aynı sesin birikmiş saatleri tek çalmada birleşir.
+  - Döngü sesi çalıyorsa bitmesi beklenir. Döngü, saatli sesten sonra kalan süresini korur ve en az devam aralığı kadar bekler.
+  - Dokunuşla kesilen ses ilk boşlukta baştan çalar; 3. kesintide bırakılır. Oynatma hatasında 60 sn sonra yeniden denenir.
+  - `min_gap_minutes` (eczacı seslerinde 30): aynı ses son başlangıcından bu kadar sonra yeniden çalabilir; saatli çalma ertelenir, döngüde sıra sonraki sese geçer. Geciken çalmada da saatte en fazla 2 sınırı böyle korunur.
+  - `BUSINESS_HOURS` ve `idle_audio.enabled` saatli sesleri etkilemez. `valid_from` öncesindeki saatler çalınmaz.
+  - Çalınan saatler ve son çalma anları `localStorage: eisa_scheduled_audio_played` içinde tutulur; yeniden başlatmada tekrar çalmaz.
 - `idle_audio_countdown_visible=true` olduğunda idle ekranda çalışma modundan bağımsız olarak sol üstte küçük ve düşük kontrastlı "Sese kalan" sayacı görünür; alan boş/eksik veya `false` ise gösterilmez. Görünürken kalan süreyi toplam saniye (`120 sn`, `119 sn`, ...) olarak her saniye günceller; ses aktif değilse, mesai dışındaysa veya çalıyorsa durumu metin olarak gösterir.
 - `kiosk_edge/ui/src/components/Logo.svelte` — Tekrar kullanilabilir marka logosu (SVG):
   - `height` + `light` (koyu zeminde beyaz varyant) prop'lari. Tum "e-isa" yazilari bununla degistirildi.
@@ -204,7 +211,7 @@
    - Ortak ekran basligi: `Logo` + opsiyonel `subtitle`. Props: `height`, `subtitle`. Welcome/Demographics/Category/Consult/Question ekranlarinda kullanilir
 
 14. **WifiSetupScreen.svelte**
-   - WiFi ağ listesi (`GET http://localhost:5234/wifi-status`)
+   - WiFi ağ listesi (`GET /api/wifi/scan`, durum için `/api/wifi/status`)
    - Ağ seçimi + şifre girişi
    - "Bağlan" butonu → `POST /api/wifi/connect` (nmcli `--wait 90`, UI timeout 110 sn)
    - Bağlantı isteği hata dönerse `/api/wifi/status` 10×3 sn poll edilir; seçili SSID bağlıysa başarı sayılır
@@ -217,7 +224,7 @@
 **Akış:**
 1. `WelcomeScreen` → "Kategorilere Git" butonu
 2. `App.svelte` → `loadCategories()` fonksiyonu
-3. `GET http://localhost:5234/categories` → lokal API çağrısı
+3. `GET http://127.0.0.1:8765/api/kategoriler` → lokal API çağrısı
 4. Lokal API → SQLite `kategoriler` tablosundan `aktif=1` kayıtları
 5. Frontend → `visibleCategories` store'a yaz
 6. `CategoryScreen` → grid gösterimi (ikon + ad)
@@ -232,7 +239,7 @@
 
 **Akış:**
 1. `AdStrip.svelte` component mount olduğunda → `onMount`
-2. `GET http://localhost:5234/playlist?date=YYYY-MM-DD` → günlük playlist
+2. `GET http://127.0.0.1:8765/api/playlist/current?hour=<0-23>` → o saatin playlist'i
 3. Response:
    ```json
    {
@@ -287,8 +294,8 @@
 6. Soru 3: ... (kategori soru sayısı kadar)
 7. Tüm sorular tamamlanınca → etken madde önerileri hesaplanır (`getRecommendations`)
 8. Sonuç ekranı: Önerilen etken maddeler + QR kod
-9. QR kod üretimi: `qr_kodu = "EISA-" + timestamp + random`
-10. Session log: `POST http://localhost:5234/sessions` → `tamamlandi: true`
+9. Session: `POST http://127.0.0.1:8765/api/oturum/gonder` → `tamamlandi: true`
+10. Yanıttaki `qr_kodu` ekranda gösterilir (QR'ı edge üretir)
 11. "Tamamla" butonu veya 30sn sonra → idle'a dön
 
 ### Terk Edilmiş Akış (Abandoned Session)
@@ -296,16 +303,16 @@
 2. Hoş geldin → Kategorilere git
 3. Kategori seçimi
 4. Soru 1'e cevap verilir
-5. **10sn inaktivite** (soru 2'ye cevap verilmez)
-6. `onInactivityTimeout` trigger → session log: `POST http://localhost:5234/sessions` → `tamamlandi: false`
+5. **İnaktivite** (cihaz ayarı `interaction_timeout_seconds`, varsayılan 20 sn)
+6. `onInactivityTimeout` trigger → session log: `POST http://127.0.0.1:8765/api/oturum/gonder` → `tamamlandi: false`
 7. Ekran otomatik idle'a döner
 
 ### Danışma Akışı
 1. İdeal → Başla → Demografik seçim
 2. Hoş geldin → **"Eczacınıza Danışın"** butonu
 3. Danışma kategorisi seçimi (örn: "Reçete Danışma")
-4. Direkt QR kod üretimi (soru akışı yok)
-5. Session log: `POST http://localhost:5234/sessions` → `kategori: danisma_kategorisi`, `tamamlandi: true`
+4. Soru akışı yok
+5. Session: `POST http://127.0.0.1:8765/api/oturum/gonder` → `oturum_tipi: OZEL_DANISMANLIK`, `danisma_kategorisi_slug`, `tamamlandi: true`; yanıttaki QR gösterilir
 6. Sonuç ekranı: "Eczacınız sizi bekliyor — QR kodu okutunuz."
 7. "Tamamla" butonu → idle'a dön
 
@@ -314,45 +321,20 @@
 ## QR Üretim / Tamamlanma Akışı
 
 ### QR Üretimi
-1. `App.svelte` → `showFlowAResult` veya `showConsultResult` fonksiyonu
-2. QR kodu string üretimi:
-   - Format: `"EISA-" + timestamp + "-" + randomHex(8)`
-   - Örn: `"EISA-1717592400-A3F8D2E1"`
-3. `qr-creator` library kullanımı:
-   ```js
-   import QrCreator from 'qr-creator';
-   QrCreator.render({
-     text: qr_kodu,
-     radius: 0.5,
-     ecLevel: 'H',
-     fill: '#000000',
-     background: '#ffffff',
-     size: 256
-   }, document.getElementById('qr-canvas'));
-   ```
-4. Session log payload:
-   ```json
-   {
-     "idempotency_key": "uuid",
-     "yas_araligi_id": 2,
-     "cinsiyet_id": 1,
-     "kategori_id": 5,
-     "hassas_akis": false,
-     "qr_kodu": "EISA-1717592400-A3F8D2E1",
-     "cevaplar": { "soru_1": "cevap_1", ... },
-     "onerilen_etken_maddeler": ["Melatonin", "Valerian"],
-     "tamamlandi": true
-   }
-   ```
-5. `POST http://localhost:5234/sessions` → lokal API → outbox → backend
+1. `App.svelte` → `submitSession()` → `POST http://127.0.0.1:8765/api/oturum/gonder`
+2. Edge QR'ı üretir ve `qr_kodu` döner: 9 karakter Crockford Base32 (`kiosk_edge/api-node/src/qrGen.js`). UI kod üretmez.
+3. `lib/qr.js` / `qr-creator` dönen metni canvas'a çizer.
+4. Gönderim durumu `GET /api/oturum/sync-durum/:key` ile izlenir.
+
+Payload alanları: [03](03-kiosk-edge-api-node.md) "Session/Log Akışı". QR formatı: [07](07-session-and-analytics.md) "QR Tasarımı".
 
 ### QR Tarama (web_panels tarafında)
 1. Eczacı → web_panels `/pharmacist/qr` sayfası
-2. QR kodu okutulur (kamera veya manuel input)
-3. `GET /api/pharmacies/sessions/?qr=EISA-1717592400-A3F8D2E1` → backend API
+2. QR kodu barkod okuyucuyla ya da elle girilir (kamera yok)
+3. `GET /api/analytics/sessions/?qr_kodu={qr_kodu}` → backend API
 4. Backend → `OturumLogu.objects.filter(qr_kodu=qr)` → session detayı
 5. Modal: Kullanıcı demografisi, kategori, cevaplar, önerilen etken maddeler
-6. Eczacı → danışmanlık yapma (backend'de ek akış şu an eksik olabilir)
+6. Eczacı sonucu `POST /api/analytics/sessions/{id}/complete/` ile kaydeder
 
 ---
 
@@ -436,8 +418,8 @@ Detay: `kiosk_edge/README_DEMO_DOCKER.md`
 `QuestionScreen.svelte` davranışı değişmeden ortak token kullanır: Evet `--eisa-turquoise: #0F8F8A`, Hayır mevcut e-isa kırmızısı `--eisa-red: #B1121B`. Seçili/focus görünümü iki cevapta da okunur kalır.
 
 1. **Etken madde önerileri hesaplama:** `getRecommendations` fonksiyonu (`lib/ingredients.js`) mantığı tam açık değil. Hangi kurallara göre öneri yapılıyor? (Belirsiz)
-2. **QR kod formatı:** `"EISA-" + timestamp + random` → collision riski düşük ama garantisi yok. Backend'de unique constraint var mı? (Doğrulanmalı)
-3. **Session idempotency_key:** UUID nasıl üretiliyor? `uuid()` fonksiyonu nereden geliyor? (Belirsiz)
+2. **QR tekilliği:** Backend'de `(eczane, qr_kodu)` için unique constraint var; edge sayacı geri gitmez.
+3. **Session anahtarı:** `App.svelte` içindeki `sessionId`, `idempotency_anahtari` olarak gönderilir.
 4. **AdStrip video error handling:** Video yüklenemezse veya oynatılamazsa ne olur? `failure_reason` log'lanıyor ama UI'da fallback? (Belirsiz)
 5. **WiFi setup:** `nmcli` çağrıları Linux'a özel, geliştirme ortamında (Windows/macOS) çalışmaz. Fallback mekanizma? (Belirsiz)
 6. **Auto-reset timing:** 30sn sonra idle'a dön → kullanıcı QR'ı okutmaya fırsat bulamayabilir. Configurable olmalı? (Doğrulanmalı)

@@ -7,7 +7,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { http, humanError } from '../../services/api';
 import { useRoute } from 'vue-router';
 import { toast } from 'vue-sonner';
-import { contractDetails, contractPlans, missingDevicePlan, CURRENT_CONTRACT_VERSION, isSmsContract } from '../../services/contractForm';
+import { signatureLabels, contractDetails, contractPlans, missingDevicePlan, CURRENT_CONTRACT_VERSION, isSmsContract } from '../../services/contractForm';
 import {
   listSozlesmeler, createSozlesme, updateSozlesme, deleteSozlesme, restoreSozlesme, saveCihazPlanlari,
   listFaturalar, odeFaturaAdmin, uzatSozlesme, getSozlesmeGecmis,
@@ -170,12 +170,14 @@ async function loadAktifFiyat() {
 async function openFiyat() {
   fiyatOpen.value = true;
   try {
+    await loadAktifFiyat();
     const { data } = await listFiyatlar();
     fiyatlar.value = Array.isArray(data) ? data : (data?.results ?? []);
   } catch (e) {
     toast.error(e?.response?.data?.detail || 'Fiyat tanımları yüklenemedi.');
   }
   Object.assign(fiyatForm, {
+    cihaz_fiyatlari: JSON.parse(JSON.stringify(aktifFiyat.value?.cihaz_fiyatlari || {})),
     abonelik_kdv_orani: aktifFiyat.value?.abonelik_kdv_orani ?? 0,
     cihaz_kdv_orani: aktifFiyat.value?.cihaz_kdv_orani ?? 0,
     abonelik_bedeli: aktifFiyat.value?.abonelik_bedeli || '3900.00',
@@ -191,6 +193,7 @@ async function openFiyat() {
 }
 
 async function saveFiyat() {
+  if (!Object.keys(fiyatForm.cihaz_fiyatlari || {}).length) return toast.error('Cihaz fiyatları yüklenmedi. Fiyat tanımlarını yeniden açın.');
   if (!fiyatForm.gecerlilik_baslangic) { toast.error('Geçerlilik tarihi girin.'); return; }
   if (
     Number(fiyatForm.abonelik_bedeli) < 0
@@ -202,6 +205,7 @@ async function saveFiyat() {
   fiyatSaving.value = true;
   try {
     await createFiyat({
+      cihaz_fiyatlari: fiyatForm.cihaz_fiyatlari,
       abonelik_kdv_orani: Number(fiyatForm.abonelik_kdv_orani),
       cihaz_kdv_orani: Number(fiyatForm.cihaz_kdv_orani),
       abonelik_bedeli: String(fiyatForm.abonelik_bedeli),
@@ -283,6 +287,7 @@ const emptySozlesme = () => ({
   cihaz_kdv_orani: aktifFiyat.value?.cihaz_kdv_orani ?? 0,
   tevkifat_orani: '',
   iptal_ceza_orani: aktifFiyat.value?.iptal_ceza_orani ?? '2.00',
+  cihaz_fiyatlari_snapshot: null,
   imza_tipi: 'DIJITAL',
   sozlesme_surumu: CURRENT_CONTRACT_VERSION,
   gercek_imza_tarihi: '',
@@ -495,6 +500,7 @@ async function saveKarar() {
     if (!f.baslangic_tarihi) { toast.error('Başlangıç tarihi girin.'); return; }
     Object.assign(detail, {
       ...contractDetails(f),
+      imza_tipi: f.imza_tipi,
       istenen_tur: f.tur,
       istenen_tip_ay: Number(f.sozlesme_tipi_ay || 0),
       istenen_demo_gun: Number(f.demo_gun || 0),
@@ -584,6 +590,7 @@ function openEdit(s) {
     kdv_orani: s.kdv_orani || 0,
     tevkifat_orani: s.tevkifat_orani || '',
     iptal_ceza_orani: s.iptal_ceza_orani || '0.00',
+    cihaz_fiyatlari_snapshot: s.cihaz_fiyatlari_snapshot || {},
     imza_tipi: s.imza_tipi || 'ISLAK',
     sozlesme_surumu: s.sozlesme_surumu || 'LEGACY',
     gercek_imza_tarihi: s.gercek_imza_tarihi || '',
@@ -613,7 +620,7 @@ function openEdit(s) {
 }
 
 async function saveSozlesme() {
-  const approved = isSmsContract(form.sozlesme_surumu) && form.eczaci_onay_tarihi;
+  const approved = isSmsContract(form.sozlesme_surumu) && (form.eczaci_onay_tarihi || form.islak_imza_url);
   if (!approved && missingDevicePlan(form)) return toast.error(missingDevicePlan(form));
   if (!form.eczane) { toast.error('Eczane seçin.'); return; }
   if (!form.baslangic_tarihi) { toast.error('Başlangıç tarihi girin.'); return; }
@@ -642,21 +649,24 @@ async function saveSozlesme() {
     let saved;
     if (editingId.value) {
       saved = await updateSozlesme(editingId.value,
-        isSmsContract(form.sozlesme_surumu) && form.eczaci_onay_tarihi ? { notlar: form.notlar, ilk_fatura_odeme_tarihi: payload.ilk_fatura_odeme_tarihi } : payload);
+        isSmsContract(form.sozlesme_surumu) && (form.eczaci_onay_tarihi || form.islak_imza_url) ? { notlar: form.notlar, ilk_fatura_odeme_tarihi: payload.ilk_fatura_odeme_tarihi } : payload);
     } else {
       // Atomik: sözleşme + cihaz planları tek istekte (ya hep ya hiç).
       saved = await createSozlesme(payload);
     }
 
     const targetId = editingId.value ?? saved?.data?.id;
-    // Islak imza belgesi seçilmişse yükle
+    // Sözleşme ve Ek-1 için imzalanmış dosyayı sakla.
     if (targetId && form.imza_tipi === 'ISLAK' && islakImzaDosya.value) {
       islakImzaYukleniyor.value = true;
       try {
         const { data } = await uploadIslakImza(targetId, islakImzaDosya.value, 'SOZLESME_EK1');
         form.islak_imza_url = data.object_key;
       } catch (e) {
-        toast.error(e?.response?.data?.detail || 'Belge yüklenemedi.');
+        toast.error(e?.response?.data?.detail || 'Sözleşme kaydedildi fakat imzalı dosya yüklenemedi.');
+        closeForm();
+        await loadSozlesmeler();
+        return;
       } finally {
         islakImzaDosya.value = null;
         islakImzaYukleniyor.value = false;
@@ -1147,8 +1157,7 @@ function fmtDate(iso) {
               </td>
               <td v-else><span class="eisa-pill" :class="durumPill(s)">{{ durumLabel(s) }}</span></td>
               <td class="cell-muted" style="font-size:.75rem;">
-                <span v-if="s.sozlesme_surumu === 'LEGACY-ISLAK' && !s.islak_imza_url && !s.eczaci_onay_tarihi" class="eisa-pill">İmza bekliyor</span>
-                <span v-else-if="s.imza_tipi === 'ISLAK'" class="eisa-pill eisa-pill-info" title="Islak imzalı sözleşme; eczacıdan dijital onay istenmez"><i class="fa-solid fa-signature" aria-hidden="true"></i> Islak imzalı</span>
+                <span v-if="s.imza_tipi !== 'DIJITAL'" class="eisa-pill eisa-pill-info">{{ signatureLabels[s.imza_tipi] }} · {{ s.islak_imza_url ? 'Belge yüklendi' : 'İmza bekliyor' }}</span>
                 <span v-else-if="s.eczaci_onay_tarihi" class="eisa-pill eisa-pill-success" title="Eczacı dijital olarak onayladı"><i class="fa-solid fa-check" aria-hidden="true"></i> Onaylandı</span>
                 <span v-else class="eisa-pill eisa-pill-warning" title="Eczacının dijital onayı bekleniyor"><i class="fa-regular fa-clock" aria-hidden="true"></i> Onay bekliyor</span>
               </td>
@@ -1398,6 +1407,11 @@ function fmtDate(iso) {
 
               <!-- Onay + YENI: tam sözleşme formu -->
               <div v-if="kararForm.onayla && kararTarget.talep_tipi === 'YENI'" class="eisa-form-row-full">
+                <label class="eisa-form-row"><span class="eisa-field-label">Onay yöntemi</span>
+                  <select v-model="kararSozlesme.imza_tipi" class="eisa-field">
+                    <option v-for="(label, method) in signatureLabels" :key="method" :value="method">{{ label }}</option>
+                  </select>
+                </label>
                 <SozlesmeForm :form="kararSozlesme" />
               </div>
 
@@ -1569,6 +1583,15 @@ function fmtDate(iso) {
           </div>
           <div class="eisa-modal-body">
             <div class="eisa-form-grid">
+              <fieldset class="eisa-form-row-full">
+                <legend class="eisa-field-label">Cihaz satış fiyatları (KDV hariç toplam TL)</legend>
+                <div v-for="(row, size) in fiyatForm.cihaz_fiyatlari" :key="size" class="eisa-form-grid">
+                  <label v-for="term in [1, 2, 4]" :key="term" class="eisa-form-row">
+                    <span class="eisa-field-label">{{ size }}″ · {{ term === 1 ? 'Peşin' : term + ' ay' }}</span>
+                    <input v-model="row[term]" type="number" required step="0.01" min="0.01" class="eisa-field" />
+                  </label>
+                </div>
+              </fieldset>
               <label class="eisa-form-row">
                 <span class="eisa-field-label">Aylık Abonelik Bedeli (TL)</span>
                 <input type="number" step="0.01" min="0" v-model="fiyatForm.abonelik_bedeli" class="eisa-field" />
@@ -1622,7 +1645,13 @@ function fmtDate(iso) {
                 <tbody>
                   <tr v-for="fp in fiyatlar" :key="fp.id">
                     <td class="cell-muted">{{ fp.gecerlilik_baslangic }}</td>
-                    <td>{{ fmtTL(fp.abonelik_bedeli) }}</td>
+                    <td>{{ fmtTL(fp.abonelik_bedeli) }}
+                      <details v-if="fp.cihaz_fiyatlari"><summary>Cihaz fiyatları</summary>
+                        <div v-for="(row, size) in fp.cihaz_fiyatlari" :key="size">
+                          {{ size }}″ · Peşin {{ fmtTL(row[1]) }} · 2 ay {{ fmtTL(row[2]) }} · 4 ay {{ fmtTL(row[4]) }}
+                        </div>
+                      </details>
+                    </td>
                     <td>%{{ fp.abonelik_kdv_orani ?? 0 }}</td>
                     <td>{{ fmtTL(fp.cihaz_kira_bedeli) }}</td>
                     <td>%{{ fp.cihaz_kdv_orani ?? 0 }}</td>
@@ -1727,23 +1756,24 @@ function fmtDate(iso) {
                 </div>
                 <label class="eisa-form-row">
                   <span class="eisa-field-label">İmza Tipi</span>
-                  <select v-model="form.imza_tipi" class="eisa-field" :disabled="isSmsContract(form.sozlesme_surumu)">
-                    <option value="DIJITAL" :disabled="['2026-EK1','LEGACY-ISLAK'].includes(form.sozlesme_surumu)">SMS ile elektronik onay</option>
+                  <select v-model="form.imza_tipi" class="eisa-field" :disabled="!!form.eczaci_onay_tarihi || !!form.islak_imza_url" @change="islakImzaDosya = null">
+                    <option value="DIJITAL" :disabled="['2026-EK1','LEGACY-ISLAK'].includes(form.sozlesme_surumu)">SMS onayı</option>
+
                     <option value="ISLAK">Islak İmza (taranıp yüklenir)</option>
                   </select>
                 </label>
                 <label v-if="!isSmsContract(form.sozlesme_surumu)" class="eisa-form-row"><span class="eisa-field-label">Gerçek imza tarihi</span><input v-model="form.gercek_imza_tarihi" type="date" class="eisa-field" /></label>
-                <p v-else class="eisa-form-note">Ana sözleşme ve Ek-1 eczacının SMS koduyla onaylanır. Ek-2 ayrı hazırlanır ve ıslak imzalanır.</p>
+                <p v-else class="eisa-form-note">Ana sözleşme ve Ek-1 birlikte onaylanır. Ek-2 ayrı kaydedilir.</p>
                 <label v-if="form.imza_tipi === 'ISLAK'" class="eisa-form-row eisa-form-row-full">
                   <span class="eisa-field-label">
-                    Taranmış Belge
+                    Taranmış ıslak imzalı belge
                     <span v-if="islakImzaYukleniyor" class="cell-muted">Yükleniyor…</span>
                   </span>
                   <div style="display:flex;flex-direction:column;gap:.4rem;">
                     <label class="eisa-btn eisa-btn-ghost eisa-btn--sm" style="cursor:pointer;width:fit-content;">
                       <i class="fa-solid fa-upload"></i>
-                      {{ islakImzaDosya ? islakImzaDosya.name : 'Dosya Seç (PDF/JPG/PNG)' }}
-                      <input type="file" accept=".pdf,.jpg,.jpeg,.png,.tiff"
+                      {{ islakImzaDosya ? islakImzaDosya.name : 'Dosya seç' }}
+                      <input type="file" :disabled="!!form.islak_imza_url" accept=".pdf,.jpg,.jpeg,.png,.tiff"
                              style="display:none;"
                              @change="islakImzaDosya = $event.target.files[0]" />
                     </label>

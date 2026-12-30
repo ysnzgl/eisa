@@ -3,6 +3,7 @@
   import { deviceConfig } from '../lib/deviceConfigStore.js';
   import { logger } from '../lib/logger.js';
   import { createIdleAudioController, formatIdleAudioDebugText } from '../lib/idleAudioController.js';
+  import { createPlayedStore } from '../lib/scheduledAudio.js';
 
   export let active = false;
   export let lastQrCreatedAt = null;
@@ -20,7 +21,12 @@
     }
   }
 
+  function safeStorage() {
+    try { return window.localStorage; } catch { return null; }
+  }
+
   const controller = createIdleAudioController({
+    played: createPlayedStore(safeStorage()),
     play: async (file) => {
       if (!audioElement) throw new Error('Idle ses elementi hazır değil');
       audioElement.src = file.media_url;

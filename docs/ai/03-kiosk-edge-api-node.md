@@ -18,7 +18,7 @@
 
 - `kiosk_edge/api-node/src/index.js` — Entry point, scheduler startup
 - `kiosk_edge/api-node/src/server.js` — Fastify routes:
-  - `POST /api/oturum/gonder` — session submission handler (**2026-07-20:** tamamlandi=true → backend QR zorunlu; sahte QR yok; backend erişilemezse 503)
+  - `POST /api/oturum/gonder` — session submission handler (tamamlandi=true → QR yerel üretilir, backend push arka planda; 503 yalnız `eczane_kiosk_no` yoksa)
   - `POST /api/reklam-gosterim` — proof-of-play ingestion handler
 - `kiosk_edge/api-node/src/db.js` — SQLite schema (oturum_outbox, reklam_gosterim_outbox), outbox logic
 - `kiosk_edge/api-node/src/scheduler.js` — Sync/push scheduler
@@ -64,15 +64,15 @@ Backend kapalı/erişilemezse:
 
 ### Backend → Kiosk (Pull)
 1. **Kategori/Soru/Danışma/EtkenMadde senkronizasyonu:**
-   - `GET /api/kiosk/v1/sync/` → backend tüm aktif kategori/soru/danışma/etken_madde verilerini JSON döner
+   - `GET /api/kiosk/v1/catalog/` → backend tüm aktif kategori/soru/danışma/etken_madde verilerini, `kiosk_meta` ve barkod logolarını döner
    - Kiosk edge API → SQLite `kategoriler`, `sorular`, `cevaplar`, `danisma_kategorileri`, `etken_maddeler` tablolarına upsert
-   - Scheduler: 5 dakikada bir (veya configurable)
+   - Scheduler: 15 dakikada bir (`EISA_PULL_INTERVAL_SEC`)
 
 2. **Playlist senkronizasyonu:**
    - `GET /api/kiosk/v1/ping/` → backend güncel playlist versiyonunu döner
    - Eğer lokal versiyon farklıysa → `GET /api/kiosk/v1/playlist/?date=YYYY-MM-DD` → günlük playlist JSON
    - Kiosk edge API → SQLite `playlists`, `playlist_items` tablolarına yazar
-   - Scheduler: 10 dakikada bir (veya configurable)
+   - Scheduler: 1 dakikada bir (`EISA_PING_INTERVAL_SEC`)
 
 3. **Creative medya + idle içerik senkronizasyonu:**
    - `GET /api/kiosk/v1/sync/` → backend aktif creative listesi (media_url, checksum) + `idle_contents` (aktif başlık/metin idle içerikleri)
@@ -85,21 +85,22 @@ Backend kapalı/erişilemezse:
    - `/api/oturum/last-qr`, lokal `oturum_outbox` içindeki QR'lı son tamamlanmış kaydın `olusturulma_tarihi` değerini döner. Kiosk UI idle ses ilk beklemesini ekran geçişine göre değil bu DB zamanına göre hesaplar.
    - Etkin ve atanmış ses, AppKey başlığıyla merkezi medya proxy'sinden geçici dosyaya indirilir; SHA-256 doğrulanınca atomik olarak aktive edilir. Yeni indirme başarısızsa çalışan eski lokal dosya korunur.
    - Ses kapatıldığında lokal endpoint ses sunmaz. Teknik pull/push/ping/diagnostic scheduler periyotları portal cihaz ayarlarının kapsamı dışındadır.
+   - `scheduled_audios` (eczacının saatli sesleri, *2026-12-31*) döngü listesinden bağımsız işlenir: inmeyen dosya yalnız kendisi atlanır ve sonraki pull'da yeniden denenir. Saat değişikliği dosyayı yeniden indirmez; listeden çıkan sesin lokal dosyası silinir.
 
 ### Kiosk → Backend (Push)
 1. **Session log outbox:**
-   - Kiosk UI → `POST http://localhost:5234/sessions` → lokal API
+   - Kiosk UI → `POST http://127.0.0.1:8765/api/oturum/gonder` → lokal API
    - Lokal API → SQLite `oturum_outbox` tablosuna insert
-   - Scheduler: 1 dakikada bir → `POST /api/kiosk/v1/sessions/` → backend'e batch gönderim
+   - Kayıt anında arka plan push; kalanlar 5 dakikada bir (`EISA_PUSH_INTERVAL_SEC`) → `POST /api/kiosk/v1/sessions/` → backend'e batch gönderim
    - Backend → `OturumLogu` modeline kayıt
    - Başarılı gönderimler → `gonderilme_tarihi` set edilir
 
 2. **Impression log outbox:**
-   - Kiosk UI → `POST http://localhost:5234/ad-impressions` → lokal API
+   - Kiosk UI → `POST http://127.0.0.1:8765/api/reklam-gosterim` → lokal API
    - Lokal API → SQLite `reklam_gosterim_outbox` tablosuna insert
-   - Scheduler: 1 dakikada bir → `POST /api/kiosk/v1/proof-of-play/` → backend'e batch gönderim
+   - Scheduler: 5 dakikada bir → `POST /api/kiosk/v1/proof-of-play/` → backend'e batch gönderim
    - Backend → `PlayLog` modeline kayıt
-   - Başarılı gönderimler → `gonderilme_tarihi` set edilir
+   - Backend 201 dönerse satırlar outbox'tan silinir
 
 ---
 
@@ -131,6 +132,7 @@ Backend kapalı/erişilemezse:
 **Meta:**
 - `kiosk_meta`: key, value (kiosk_app_key, kiosk_id, pharmacy_id, playlist_version, last_sync_at, provisioning_state, registration_id, **kiosk_build_number**, **last_barkod_logo_id** *(2026-08-11)*)
 - `kiosk_device_config`: singleton cihaz ayarı; etkileşim/idle içerik, ilk ses gecikmesi/tekrar aralığı, ses zaman kuralı, nöbet günleri ve varsayılanı kapalı `idle_audio_countdown_visible` sayaç görünürlüğünü tutar. `kiosk_device_audio_files` sıralı ses manifestini, checksum'ları ve lokal hazır dosyaları tutar; eski tek-dosya cache'i idempotent olarak `legacy` satırına taşınır. Additive oluşturma/kolon kontrolü schema version yükseltip kiosk cache'ini sıfırlamaz.
+- `kiosk_scheduled_audio_files` *(2026-12-31)*: saatli seslerin lokal dosyası, checksum'ı, `times` / `days` (JSON), `grace_minutes`, `valid_from`, `min_gap_minutes`. `min_gap_minutes` kolonu `kiosk_device_audio_files` tablosuna da eklenir. `ensureDeviceConfigTable` ile additive oluşturulur.
 - `media_cache`: asset_id, asset_type, source_url, source_checksum (backend'den: sha256:<hex>), file_checksum (raw hex, downloadToFile), local_path, status, error_message, synced_at
   - *(v15)* `asset_type='house_ad'` satırları migration ile silinir; kampanya creative cache'i etkilenmez.
 
@@ -218,43 +220,40 @@ Toplanan veriler `device_metadata` JSON alanı olarak `KioskProvisioningRequest`
 ## Sponsorluk, Kategori, Session/Log Akışındaki Rolü
 
 ### Kategori Akışı
-1. Backend → `/api/kiosk/v1/sync/` endpoint'i → kategorileri JSON döner
+1. Backend → `/api/kiosk/v1/catalog/` endpoint'i → kategorileri JSON döner
 2. Kiosk edge scheduler → `pullFromCentral` → kategori/soru/cevap verilerini SQLite'a upsert
-3. Kiosk UI → `GET http://localhost:5234/categories` → SQLite'dan aktif kategorileri çeker
+3. Kiosk UI → `GET http://127.0.0.1:8765/api/kategoriler` → SQLite'dan aktif kategorileri çeker
 4. Filtreleme: Kullanıcının yaş/cinsiyet bilgisine göre `hedef_yas_araliklari` ve `hedef_cinsiyet_id` kontrolü
 
 ### Sponsorluk Akışı
 1. Backend → playlist üretir, kiosk için `Playlist` + `PlaylistItem` kayıtları
 2. Kiosk edge scheduler → `pingAndSyncPlaylist` → yeni playlist versiyonu varsa indir
 3. SQLite → `playlists` ve `playlist_items` tablolarına kayıt (backend her yeniden üretimde yeni playlist id verir; upsert öncesi aynı `target_date+target_hour` slotunun item'ları silinir, aksi halde FK ihlali tüm sync'i geri alır)
-4. Kiosk UI → `GET http://localhost:5234/playlist?date=YYYY-MM-DD` → günlük playlist JSON
+4. Kiosk UI → `GET http://127.0.0.1:8765/api/playlist/current?hour=<0-23>` → o saatin playlist'i
 5. Kiosk UI AdStrip → playlist item'ları sırayla oynatır (60sn döngü)
 
 ### Session/Log Akışı
 1. Kiosk UI → kullanıcı kategori/soru akışını tamamlar, QR üretilir
-2. Kiosk UI → `POST http://localhost:5234/sessions` → session JSON payload
+2. Kiosk UI → `POST http://127.0.0.1:8765/api/oturum/gonder` → session JSON payload
    ```json
    {
-     "idempotency_key": "uuid",
-     "yas_araligi_id": 2,
-     "cinsiyet_id": 1,
-     "kategori_id": 5,
+     "idempotency_anahtari": "uuid",
+     "oturum_tipi": "SIKAYET",
+     "yas_araligi_kod": "26-35",
+     "cinsiyet_kod": "F",
+     "kategori_slug": "uyku",
+     "danisma_kategorisi_slug": null,
      "hassas_akis": false,
-     "qr_kodu": "EISA-1234567890",
      "cevaplar": {...},
-     "onerilen_etken_maddeler": [...],
+     "onerilen_etken_maddeler": ["Melatonin"],
      "tamamlandi": true
    }
    ```
-3. Lokal API → SQLite `oturum_outbox` → insert
-4. **ÖNEMLİ (2026-07-07 güncellemesi):** Eğer `tamamlandi=true` ise session ANINDA backend'e iletilir:
-   - `server.js` POST `/api/oturum/gonder` handler → `requestWithRetry()` ile `POST /api/analytics/sessions/`
-   - Başarılı (HTTP 200/201) → outbox kaydının `gonderilme_tarihi` set edilir
-   - Başarısız (network/500 error) → log + scheduler sonraki cycle'da tekrar dener
-   - Eczacı QR taradığında cevapları ANINDA görebilir (300sn scheduler beklentisi yok)
-5. Scheduler → `pushOutbox` → pending kayıtlar için batch gönderim (retry mekanizması)
-   - `POST /api/kiosk/v1/sessions/` → `sessions` array
-6. Backend → `OturumLogu` modeline kayıt (idempotency_anahtari ile duplikasyon koruması)
+   Şema: `src/validators.js` → `oturumGonderSchema`. QR istekte yoktur, edge üretir.
+3. Lokal API → QR + sayaç + `oturum_outbox` insert tek transaction (bkz. yukarıdaki Session QR Akışı)
+4. Yanıttan sonra `setImmediate` ile `POST /api/kiosk/v1/sessions/` `{ items: [...] }` denenir. Kabul edilirse `gonderilme_tarihi` set edilir.
+5. Scheduler → `pushToCentral` → bekleyenler 50'lik gruplarla aynı endpoint'e gider (`retry_count` < 10)
+6. Backend → `ingest_session_items()` → `OturumLogu` (idempotency_anahtari ile duplikasyon koruması)
 
 ### Impression Log Akışı
 1. Kiosk UI AdStrip → bir sponsorluk slotu gösterilir → `shownAt` timestamp
@@ -276,25 +275,33 @@ Toplanan veriler `device_metadata` JSON alanı olarak `KioskProvisioningRequest`
 
 ---
 
-## API Endpoint'leri (Lokal — localhost:5234)
+## API Endpoint'leri (Lokal — 127.0.0.1:8765)
+
+Kaynak: `src/server.js`. Port `EISA_PORT` ile değişir.
 
 | Method | Path | Açıklama |
 |--------|------|----------|
-| `GET` | `/healthz` | Health check (200 OK) |
-| `GET` | `/categories` | Aktif kategoriler (yaş/cinsiyet filtreli) |
-| `GET` | `/danisma-categories` | Danışma kategorileri |
-| `GET` | `/questions?kategori_id={id}` | Kategoriye ait sorular (hedef filtreleme) |
-| `GET` | `/answers?soru_id={id}` | Soruya ait cevaplar |
-| `GET` | `/playlist?date=YYYY-MM-DD` | Günlük playlist JSON |
+| `GET` | `/health` | Health check |
+| `GET` | `/api/lookups/yas-araliklari`, `/api/lookups/cinsiyetler` | Lookup listeleri |
+| `GET` | `/api/kategoriler` | Aktif kategoriler |
+| `GET` | `/api/kategoriler/:slug/sorular` | Kategorinin soruları |
+| `GET` | `/api/danisma-kategorileri` | Danışma kategorileri |
+| `GET` | `/api/playlist/current?hour=<0-23>` | Geçerli saatin playlist'i |
+| `GET` | `/api/reklamlar/aktif` | Aktif kampanyalar |
+| `GET` | `/api/media/:assetType/:assetId`, `/api/barkod-logo-gorsel/:id` | Lokal medya cache |
+| `GET` | `/api/kiosk-info` | Kiosk ve eczane bilgisi |
+| `GET` | `/api/oturum/sync-durum/:key`, `/api/oturum/last-qr` | Gönderim durumu / son QR zamanı |
 | `GET` | `/api/idle-contents` | *(2026-08-16)* Aktif idle (bekleme) başlık/metin içerikleri (salt okunur; UI merkezi backend'e bağlanmaz) |
 | `GET` | `/api/device-config` | Lokal cache'teki cihaz iş zamanlayıcılarını ve hazırsa `/api/device-audio` URL'sini döndürür |
 | `GET` | `/api/device-info` | Yalnız loopback istemciden erişilir; merkezden gelen fiziksel seri numarası/marka/model ile lokal OS, DMI, MAC, disk doluluk, bellek ve çalışma süresi bilgisini döndürür |
 | `POST` | `/api/system/action` | Yalnız loopback istemciden `refresh`, `restart`, `shutdown`; refresh provisioning uzlaştırma + anlık pull/ping çalıştırır. UI bakım menüsü 2026-11-07'den beri yalnız `refresh` kullanır (güç butonları kaldırıldı) |
 | `GET` | `/api/device-audio/:audioId` | Etkin listede checksum doğrulanarak hazır edilmiş ilgili kiosk sesini lokal diskten `Content-Length` ve byte-range desteğiyle sunar; aksi halde 404 (`/api/device-audio` ilk dosya için geriye uyumlu) |
-| `POST` | `/sessions` | Session log kaydı (outbox'a ekler) |
-| `POST` | `/ad-impressions` | Impression log kaydı (outbox'a ekler) |
-| `GET` | `/wifi-status` | WiFi bağlantı durumu (nmcli çağrısı, Linux) |
-| `POST` | `/wifi-connect` | WiFi bağlantısı kur (nmcli `--wait 90`, `LC_ALL=C`; başarı = çıkış kodu 0, Linux) |
+| `GET` | `/api/device-scheduled-audio/:audioId` | *(2026-12-31)* Eczacının saatli sesini lokal diskten byte-range desteğiyle sunar; yoksa 404 |
+| `POST` | `/api/oturum/gonder` | Session kaydı + yerel QR (outbox'a ekler) |
+| `POST` | `/api/reklam-gosterim` | Impression log kaydı (outbox'a ekler) |
+| `POST` | `/api/kiosk-event` | Kiosk olay kaydı (outbox'a ekler) |
+| `GET` | `/api/wifi/status`, `/api/wifi/scan` | WiFi bağlantı durumu (nmcli çağrısı, Linux) |
+| `POST` | `/api/wifi/connect` | WiFi bağlantısı kur (nmcli `--wait 90`, `LC_ALL=C`; başarı = çıkış kodu 0, Linux) |
 | `POST` | `/api/log/client` | *(2026-07-16)* Svelte UI kritik hata köprüsü — allow-list edilen event kodlarını JSON log + diagnostic_outbox'a yazar |
 
 ---
@@ -304,17 +311,18 @@ Toplanan veriler `device_metadata` JSON alanı olarak `KioskProvisioningRequest`
 **Critical SQLite schema and sync contracts:**
 
 1. **SQLite Table Schema:**
+   - `db.js` içindeki `SCHEMA_VERSION` değişirse `openDb` SQLite dosyasını siler (App Key, bekleyen outbox ve QR sayacı dahil). Şemayı `CREATE TABLE IF NOT EXISTS` ve kolon kontrollü `ALTER TABLE` ile genişletin.
    - `kategoriler`, `sorular`, `cevaplar`, `etken_maddeler`, `danisma_kategorileri`
    - `creatives`, `playlists`, `playlist_items`
    - `oturum_outbox`, `reklam_gosterim_outbox`
    - Breaking: data sync/query fails
 
 2. **Backend Sync Response Format:**
-   - Must match backend `/api/kiosk/v1/sync/` response
+   - Must match backend `/api/kiosk/v1/sync/` ve `/api/kiosk/v1/catalog/` response
    - Breaking: SQLite upsert fails
 
 3. **Outbox Payload Format:**
-   - Session: `{ idempotency_key, yas_araligi_id, cinsiyet_id, kategori_id, qr_kodu, cevaplar, onerilen_etken_maddeler, tamamlandi }`
+   - Session: `{ idempotency_anahtari, oturum_tipi, yas_araligi_kod, cinsiyet_kod, kategori_slug, danisma_kategorisi_id/_slug, qr_kodu, barkod_logo_id, cevaplar, onerilen_etken_maddeler, tamamlandi, olusturulma_tarihi }`
    - Impression: `{ asset_id, asset_type, played_at, duration_played }` (push'ta `creative_id`'ye maplenir; asset_type='creative')
    - Breaking: backend cannot parse
 
@@ -325,7 +333,7 @@ Toplanan veriler `device_metadata` JSON alanı olarak `KioskProvisioningRequest`
    - Breaking: sync frequency/performance issues
 
 5. **Lokal API Endpoints:**
-   - `GET /categories`, `GET /playlist`, `POST /sessions`, `POST /ad-impressions`
+   - `GET /api/kategoriler`, `GET /api/playlist/current`, `POST /api/oturum/gonder`, `POST /api/reklam-gosterim`
    - Breaking: kiosk UI cannot function
 
 ---
@@ -402,10 +410,10 @@ Detay: `kiosk_edge/README_DEMO_DOCKER.md`
 ## Belirsiz / Riskli Noktalar
 
 1. **Outbox tam dolunca ne olur:** `outboxMaxRows` aşılırsa sadece warning, overwrite/block mekanizması yok. Log kaybı riski. (Riskli)
-2. **Media cache implementasyonu:** `mediaCache.js` placeholder gibi görünüyor, tam çalışır durumda mı? (Belirsiz)
+2. **Media cache:** `mediaCache.js` çalışır durumda. Dosyayı indirir, `source_checksum` değişince yeniler ve lokal dosyayı `/api/media/...` ile sunar.
 3. **App Key rotation logic:** App Key rotasyonu yok; provision sonrası aynı App Key kullanılır. (Belirsiz)
 4. **WiFi setup:** `nmcli` çağrıları Linux'a özel, geliştirme ortamında (Windows/macOS) çalışmaz. (Belirsiz)
-5. **Session idempotency key:** `idempotency_key` kiosk UI tarafından mı üretiliyor, backend duplikasyon kontrolü düzgün çalışıyor mu? (Doğrulanmalı)
+5. **Session idempotency key:** `idempotency_anahtari` kiosk UI'ın `sessionId` değeridir; gelmezse edge UUID üretir. Edge ve backend aynı anahtarda mevcut kaydı döner.
 6. **Playlist version mismatch:** Kiosk uzun süre offline kalırsa playlist versiyonu çok eski olur, backend eski versiyonları tutuyor mu? (Belirsiz)
 
 ---

@@ -29,20 +29,68 @@ def test_template_exports(admin_client, family):
             assert blob.startswith(b"PK")
 
 
+def test_party_details_and_colors(v2):
+    from docx import Document
+    from lxml.html import fragment_fromstring
+    from apps.abonelik.contract_docx import generate_contract_docx, docx_preview_html
+    from apps.belgeler.render import pdf, word
+    from apps.belgeler.services import context, fill
+
+    v2.eczane.eposta = "eczane@example.com"
+    v2.eczane.kep_adresi = "eczane@ornek.kep.tr"
+    v2.eczane.save()
+    native, _ = generate_contract_docx(v2, "EK1", fresh=True)
+    rendered, _ = fill(CATALOG["eczane"], context(v2))
+    for source in (docx_preview_html(native), rendered["parts"][0]):
+        assert "color:#B3141B" in source
+        tree = fragment_fromstring(source, create_parent="div")
+        lines = [p.text_content() for p in tree.xpath(".//p[not(ancestor::table)]")]
+        assert "Adres: " + v2.eczane_adresi in lines
+        signature_at = max(i for i, text in enumerate(lines) if text == "İŞ ORTAĞI – Eczane")
+        assert lines[signature_at + 1:signature_at + 3] == [
+            "Eczane unvanı: " + v2.eczane_unvani, "Eczacı ad soyad: " + v2.eczaci_adi,
+        ]
+        assert lines[signature_at + 3].startswith("İmza / Kaşe:")
+        for line in ("Cep telefonu: +905321234567", "E-posta: eczane@example.com", "KEP adresi: eczane@ornek.kep.tr"):
+            assert lines.count(line) == 1 and lines.index(line) < signature_at
+        assert "Ek-1 örneği için" not in source and "kod onayı için" not in source
+    main = rendered["parts"][0]
+    data = {**rendered, "parts": [main[:main.index("<h2", main.index("MADDE 1"))]]}
+    from zipfile import ZipFile
+    exported = word(data)
+    with ZipFile(io.BytesIO(native)) as original, ZipFile(io.BytesIO(exported)) as generated:
+        assert generated.read("word/media/image1.png") == original.read("word/media/image1.png")
+    paragraphs = Document(io.BytesIO(exported)).paragraphs
+    assert str(paragraphs[2].runs[0].font.color.rgb) == "B3141B"
+    page = PdfReader(io.BytesIO(pdf(data))).pages[0]
+    assert b".701961 .078431 .105882 rg" in page.get_contents().get_data()
+    assert "eczane@ornek.kep.tr" in page.extract_text()
+
+
 def test_field_preview(admin_client, v2, pharmacist):
     _, client = pharmacist
+    v2.eczane.vergi_no = "1234567890"
+    v2.eczane.banka_adi = "Banka"
+    v2.eczane.iban = "TR330006100519786457841326"
+    v2.eczane.save()
     params = {"fields": 1, "contract": v2.pk}
     assert client.get(URL, params).status_code == 403
     assert "eczane.adi" not in admin_client.get(URL, {"fields": 1}).data
     response = admin_client.get(URL, params)
     assert response.data["eczane.adi"] == v2.eczane_unvani
+    assert response.data["eczane.vergi-no"] == response.data["eczane.vergi_no"] == "1234567890"
+    assert response.data["eczane.iban"] == v2.eczane.iban
+    assert response.data["eczane.banka"] == "Banka"
     assert response.data["sozlesme.no"] == str(v2.pk)
     assert "<table" not in response.data["tablo.cihazlar"]
     assert "_conditions" not in response.data
     assert "no-store" in response["Cache-Control"]
 
 
-def test_apply_and_archive(admin_client, v2, pharmacist, sms):
+def test_apply_and_archive(admin_client, v2, pharmacist, sms, vergi_dairesi):
+    v2.eczane.vergi_dairesi = vergi_dairesi
+    v2.eczane.vergi_no = "1234567890"
+    v2.eczane.save()
     _, client = pharmacist
     assert client.get(URL).status_code == 403
     assert admin_client.get(URL).status_code == 200
@@ -119,8 +167,14 @@ def test_offer_lock_and_copy(admin_client, v2):
         "reason": "Yazılı kabul",
         "terms": "Taksitli satış",
     }
-    r = admin_client.post(URL, p, format="json")
+    import json
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    p["method"] = "ISLAK"
+    signed = SimpleUploadedFile("offer.pdf", b"%PDF-test", content_type="application/pdf")
+    r = admin_client.post(URL, {"payload": json.dumps(p), "signed": signed}, format="multipart")
     assert r.status_code == 200, r.data
+    proof = admin_client.get(f"{URL}{r.data['id']}/?format_name=signed")
+    assert b"".join(proof.streaming_content) == b"%PDF-test"
     assert r.data["locked"] and r.data["hash"]
     pk = r.data["id"]
     assert (
@@ -158,6 +212,37 @@ def test_image_conditions_and_word_source(admin_client, v2):
     pages = PdfReader(io.BytesIO(b"".join(r.streaming_content))).pages
     text = " ".join(page.extract_text() for page in pages)
     assert "Vadeli test" in text and "Peşin test" not in text and "V2-TEST-001" in text
+
+
+def test_word_styles_and_lines():
+    from docx import Document
+    from docx.enum.style import WD_STYLE_TYPE
+
+    from apps.abonelik.contract_docx import docx_preview_html
+    from apps.belgeler.render import clean, pdf, word
+
+    data = {"header": "", "footer": "", "parts": ['<p style="border-bottom:2pt solid #ac1234">x</p>']}
+    doc = Document(io.BytesIO(word(data)))
+    p = doc.paragraphs[0]
+    p.clear()
+    style = doc.styles.add_style("Custom", WD_STYLE_TYPE.PARAGRAPH)
+    style.base_style = doc.styles["Heading 1"]
+    p.style = style
+    p.add_run("{{eczane.")
+    p.add_run("vergi-no}}")
+    p.add_run(" normal").bold = False
+    p.add_run("alt", style="Strong").underline = True
+    buf = io.BytesIO()
+    doc.save(buf)
+    part = clean(docx_preview_html(buf.getvalue(), template=True)[0])
+    assert "<strong>{{eczane.vergi-no}}</strong> normal" in part
+    assert "<u><strong>alt</strong></u>" in part
+    assert "border-bottom" in part and "#ac1234" in part
+    data["parts"] = [part.replace("#ac1234", "rgb(172, 18, 52)")]
+    exported = Document(io.BytesIO(word(data))).paragraphs[0]
+    assert exported.runs[0].bold and not exported.runs[1].bold
+    assert 'w:color="ac1234"' in exported._p.xml
+    assert len(PdfReader(io.BytesIO(pdf(data))).pages) == 1
 
 
 def test_docx_import_and_legacy(admin_client, v2):
@@ -452,3 +537,18 @@ def test_inventory_blocks_device_on_another_contract(admin_client, v2):
     assert assignments() == []
     kaydet_cihaz_planlari(other, data)
     assert assignments()[0]["id"] == other.pk
+
+
+def test_offer_sms_bound_to_content(admin_client, v2, sms):
+    import re
+    params = {**CATALOG["teklif_kiosk"], "family": "teklif_kiosk", "scope": "record",
+              "action": "save", "contract": v2.pk, "terms": "Peşin", "reason": "Kabul"}
+    saved = admin_client.post(URL, params, format="json").data
+    params.update(id=saved["id"], version=saved["version"], action="accept",
+                  phone="05321112233", method="DIJITAL")
+    response = admin_client.post(URL, {**params, "sendCode": True}, format="json")
+    assert response.status_code == 200, response.data
+    params["code"] = re.search(r"onay kodunuz: ([0-9]{6})", sms[-1]["message"]).group(1)
+    assert admin_client.post(URL, {**params, "terms": "Vadeli"}, format="json").status_code == 400
+    response = admin_client.post(URL, params, format="json")
+    assert response.status_code == 200 and response.data["locked"]

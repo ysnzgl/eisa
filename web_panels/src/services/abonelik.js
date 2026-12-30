@@ -24,10 +24,11 @@ export const restoreSozlesme = id => http.post(`/api/abonelik/sozlesmeler/${id}/
 export const saveCihazPlanlari = (sozlesmeId, plans) =>
   http.put(`/api/abonelik/sozlesmeler/${sozlesmeId}/cihaz-planlari/`, plans);
 
-export const uploadIslakImza = (sozlesmeId, file, belgeTuru = 'SOZLESME_EK1', teslimSurumu = 0) => {
+export const uploadIslakImza = (sozlesmeId, file, belgeTuru = 'SOZLESME_EK1', teslimSurumu = 0, method = null) => {
   const fd = new FormData();
   fd.append('belge', file);
   fd.append('belge_turu', belgeTuru);
+  if (method) fd.append('imza_tipi', method);
   if (belgeTuru === 'EK2') fd.append('teslim_surumu', teslimSurumu);
   return http.post(`/api/abonelik/sozlesmeler/${sozlesmeId}/islak-imza-yukle/`, fd, {
     headers: { 'Content-Type': 'multipart/form-data' },
@@ -107,7 +108,7 @@ export const deleteFiyat = (id) =>
   http.delete(`/api/abonelik/fiyatlar/${id}/`);
 
 export const getAktifFiyat = () =>
-  http.get('/api/abonelik/fiyatlar/aktif/', { __silent: true });
+  http.get('/api/abonelik/fiyatlar/aktif/', { params: { defaults: 1 }, __silent: true });
 
 // ── Admin: Talepler & Ödemeler ──────────────────────────────────────────────
 export const listTalepler = (params = {}) =>

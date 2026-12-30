@@ -59,7 +59,24 @@ function ensureDeviceConfigTable(db) {
       status TEXT NOT NULL DEFAULT 'pending',
       updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
+    CREATE TABLE IF NOT EXISTS kiosk_scheduled_audio_files (
+      audio_id TEXT PRIMARY KEY,
+      playback_order INTEGER NOT NULL DEFAULT 0,
+      source_checksum TEXT NOT NULL DEFAULT '',
+      original_name TEXT NOT NULL DEFAULT '',
+      content_type TEXT NOT NULL DEFAULT '',
+      local_path TEXT NOT NULL,
+      times TEXT NOT NULL DEFAULT '[]',
+      days TEXT NOT NULL DEFAULT '[]',
+      grace_minutes INTEGER NOT NULL DEFAULT 30,
+      valid_from TEXT NOT NULL DEFAULT ''
+    );
   `);
+  for (const table of ['kiosk_device_audio_files', 'kiosk_scheduled_audio_files']) {
+    if (!db.prepare(`PRAGMA table_info(${table})`).all().some((column) => column.name === 'min_gap_minutes')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN min_gap_minutes INTEGER NOT NULL DEFAULT 0`);
+    }
+  }
   const columns = db.prepare('PRAGMA table_info(kiosk_device_config)').all();
   if (!columns.some((column) => column.name === 'idle_audio_repeat_seconds')) {
     db.exec('ALTER TABLE kiosk_device_config ADD COLUMN idle_audio_repeat_seconds INTEGER NOT NULL DEFAULT 300');
@@ -149,6 +166,7 @@ function manifestFiles(audio = {}) {
       checksum: item.checksum || '',
       original_name: item.original_name || '',
       content_type: item.content_type || '',
+      min_gap_minutes: boundedInt(item.min_gap_minutes, 0, 0, 1440),
     }))
     .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 }
@@ -171,7 +189,7 @@ function updateTimings(db, timings) {
   `).run(timings);
 }
 
-async function downloadAudioFile(db, item, settings) {
+async function downloadAudioFile(db, item, settings, prefix = 'idle_audio') {
   const response = await fetch(item.media_url, {
     headers: isCentralApiUrl(item.media_url, settings.centralApiBase) ? getAuthHeaders(db) : {},
     dispatcher: getAgent(settings.verifyTls),
@@ -184,7 +202,7 @@ async function downloadAudioFile(db, item, settings) {
   if (item.checksum && fileChecksum !== item.checksum) throw new Error(`Idle ses checksum uyusmazligi: ${item.id}`);
 
   const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80) || 'audio';
-  const finalPath = path.join(settings.mediaDir, `idle_audio_${safeId}_${rawChecksum.slice(0, 12)}${extensionFor(item.content_type, item.media_url)}`);
+  const finalPath = path.join(settings.mediaDir, `${prefix}_${safeId}_${rawChecksum.slice(0, 12)}${extensionFor(item.content_type, item.media_url)}`);
   if (!fs.existsSync(finalPath)) {
     const tempPath = `${finalPath}.${process.pid}.${Date.now()}.tmp`;
     try {
@@ -197,9 +215,75 @@ async function downloadAudioFile(db, item, settings) {
   return finalPath;
 }
 
+function scheduledManifest(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((item) => item && item.id !== undefined && typeof item.media_url === 'string' && item.media_url)
+    .map((item) => ({
+      id: String(item.id),
+      media_url: item.media_url,
+      checksum: item.checksum || '',
+      original_name: item.original_name || '',
+      content_type: item.content_type || '',
+      times: (Array.isArray(item.times) ? item.times : []).filter((time) => /^([01]\d|2[0-3]):[0-5]\d$/.test(time)),
+      days: (Array.isArray(item.days) ? item.days : []).filter((day) => Number.isInteger(day) && day >= 1 && day <= 7),
+      grace_minutes: boundedInt(item.grace_minutes, 30, 0, 720),
+      min_gap_minutes: boundedInt(item.min_gap_minutes, 0, 0, 1440),
+      valid_from: typeof item.valid_from === 'string' ? item.valid_from : '',
+    }))
+    .filter((item) => item.times.length && item.days.length);
+}
+
+/**
+ * Eczacinin saatli sesleri. Dongu listesinden ayri tutulur: inmeyen bir dosya
+ * ne dongu listesini ne de diger saatli sesleri engeller, sonraki pull'da yeniden denenir.
+ */
+async function syncScheduledAudios(db, list, settings, log) {
+  const oldRows = db.prepare('SELECT * FROM kiosk_scheduled_audio_files').all();
+  const oldById = new Map(oldRows.map((row) => [row.audio_id, row]));
+  const ready = [];
+  for (const item of scheduledManifest(list)) {
+    const current = oldById.get(item.id);
+    try {
+      const reusable = item.checksum
+        && current?.source_checksum === item.checksum
+        && fs.existsSync(current.local_path);
+      if (!reusable) fs.mkdirSync(settings.mediaDir, { recursive: true });
+      const localPath = reusable
+        ? current.local_path
+        : await downloadAudioFile(db, item, settings, 'scheduled_audio');
+      ready.push({ ...item, localPath });
+    } catch (error) {
+      log.warn?.({ event: 'scheduled_audio_cache_failed', audio_id: item.id, err: error?.message }, 'Saatli ses indirilemedi');
+    }
+  }
+
+  db.transaction(() => {
+    db.prepare('DELETE FROM kiosk_scheduled_audio_files').run();
+    const insert = db.prepare(`
+      INSERT INTO kiosk_scheduled_audio_files (
+        audio_id, playback_order, source_checksum, original_name,
+        content_type, local_path, times, days, grace_minutes, valid_from, min_gap_minutes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    ready.forEach((item, order) => insert.run(
+      item.id, order, item.checksum, item.original_name, item.content_type,
+      item.localPath, JSON.stringify(item.times), JSON.stringify(item.days), item.grace_minutes, item.valid_from,
+      item.min_gap_minutes,
+    ));
+  })();
+
+  const activePaths = new Set(ready.map((item) => item.localPath));
+  for (const row of oldRows) {
+    if (!activePaths.has(row.local_path)) {
+      try { fs.rmSync(row.local_path, { force: true }); } catch { /* best effort */ }
+    }
+  }
+}
+
 export async function syncDeviceConfig(db, payload = {}, settings, log = console) {
   ensureDeviceConfigTable(db);
   updateTimings(db, normalizedTimings(payload));
+  await syncScheduledAudios(db, payload.scheduled_audios, settings, log);
 
   const audio = payload.idle_audio || {};
   const requested = manifestFiles(audio);
@@ -242,11 +326,11 @@ export async function syncDeviceConfig(db, payload = {}, settings, log = console
     const insert = db.prepare(`
       INSERT INTO kiosk_device_audio_files (
         audio_id, playback_order, source_url, source_checksum, original_name,
-        content_type, local_path, status, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'ready', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        content_type, local_path, min_gap_minutes, status, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ready', strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     `);
     for (const item of items) {
-      insert.run(item.id, item.order, item.media_url, item.checksum, item.original_name, item.content_type, item.localPath);
+      insert.run(item.id, item.order, item.media_url, item.checksum, item.original_name, item.content_type, item.localPath, item.min_gap_minutes);
     }
     db.prepare(`UPDATE kiosk_device_config SET idle_audio_enabled=1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=1`).run();
   });
@@ -279,7 +363,20 @@ export function getDeviceConfig(db) {
     media_url: `/api/device-audio/${encodeURIComponent(file.audio_id)}`,
     original_name: file.original_name || '',
     order: file.playback_order,
+    min_gap_minutes: file.min_gap_minutes,
   }));
+  const scheduledAudios = db.prepare('SELECT * FROM kiosk_scheduled_audio_files ORDER BY playback_order').all()
+    .filter((file) => fs.existsSync(file.local_path))
+    .map((file) => ({
+      id: file.audio_id,
+      media_url: `/api/device-scheduled-audio/${encodeURIComponent(file.audio_id)}`,
+      original_name: file.original_name,
+      times: JSON.parse(file.times),
+      days: JSON.parse(file.days),
+      grace_minutes: file.grace_minutes,
+      valid_from: file.valid_from,
+      min_gap_minutes: file.min_gap_minutes,
+    }));
   let dutyDates = [];
   try { dutyDates = JSON.parse(row.idle_audio_duty_dates || '[]'); } catch { dutyDates = []; }
   return {
@@ -299,7 +396,15 @@ export function getDeviceConfig(db) {
       media_url: publicFiles[0]?.media_url || '',
       original_name: publicFiles[0]?.original_name || '',
     },
+    scheduled_audios: scheduledAudios,
   };
+}
+
+export function getScheduledAudioFile(db, audioId) {
+  ensureDeviceConfigTable(db);
+  const row = db.prepare('SELECT * FROM kiosk_scheduled_audio_files WHERE audio_id=?').get(String(audioId));
+  if (!row || !fs.existsSync(row.local_path)) return null;
+  return { path: row.local_path, contentType: row.content_type || 'audio/mpeg' };
 }
 
 export function getDeviceAudioFile(db, audioId = null) {

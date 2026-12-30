@@ -14,9 +14,9 @@
 
 `abonelik.0029_fatura_pdf` ile her yükleme için bir `FaturaPdf` satırı tutulur. Fatura başına en fazla bir kayıt aktiftir. `invoice_pdf.py` dosyayı RustFS üzerinde `faturalar/<fatura_id>/<uuid>.pdf` altında saklar. Bu dizine anonim okuma ve otomatik silme izni verilmemelidir. Genel medya proxy’si bu dizini sunmaz. İndirme sırasında sunucu boyutu ve SHA-256 özetini doğrular.
 
-## Peşin faturalama güncellemesi (2026-12-13)
+## Kullanım faturası (2026-12-31)
 
-Yeni sürüm `2026-12-13-v2.1` Ek-1 E'de 10 takvim günü vade kullanır. Günlük iş ve önizleme için `services.kullanim_donemi` ilk kesimde ara günleri gelecek aya ekler. Gerçek kesim tarihi + 10 gün kuralı önceki 7 iş günlük vadenin yerini aldı. Vade sonrası gecikme ve erişim kısıtı ayrı hesaplanır. [Takvim](../abonelik-sozlesme-v2-2026-12-13.md).
+Varsayılan aylık kesim 15, vade 25’tir. Ötelemesiz katılım ayı ücretsizdir. Öteleme varsa katılım ayı ilk ay sayılır. Özel vadede `services.kullanim_donemi` her ay seçilen günden 10 gün geri gider. Kısa ayda vade son güne çekilir, sonraki ay asıl güne döner. Ötelemesiz sözleşmede ilk kesim aktivasyon ayına alınırsa o ayın kullanımı aktivasyondan itibaren ücretlendirilir. Geçmiş başlangıçlı yeni kayıtta geçmiş dönemlerin kesimi kayıt günü yapılır. Mevcut sabit takvimin geciken toplu işinde dönem tarihleri korunur.
 
 ## Sözleşme v2 ve SMS onayı (2026-12-13)
 
@@ -121,7 +121,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 | `/api/kiosk/v1/sync/` | `kiosk_api.KioskSyncView` | AppKey+MAC | Creative + idle içerik (`idle_contents`) + cihaz ayarları (`device_config`) + lookup |
 | `/api/kiosk/v1/catalog/` | `kiosk_api.KioskCatalogView` | AppKey+MAC | Kategori/soru/etken madde/danışma |
 | `/api/kiosk/v1/playlist/` | `kiosk_api.KioskPlaylistView` | AppKey+MAC | Günlük playlist |
-| `/api/kiosk/v1/sessions/` | `kiosk_api.KioskSessionsView` | AppKey+MAC | Oturum outbox; backend QR üretir; response: `{results:[{idempotency_key,status,qr_kodu}]}` |
+| `/api/kiosk/v1/sessions/` | `kiosk_api.KioskSessionsView` | AppKey+MAC | Oturum outbox, istek `{items:[...]}`; kiosk QR'ını doğrular, `qr_kodu` yoksa 8 karakterlik kod üretir; response: `{results:[{idempotency_key,status,qr_kodu}]}` |
 | `/api/kiosk/v1/proof-of-play/` | `kiosk_api.KioskProofOfPlayView` | AppKey+MAC | Bulk PlayLog ingest |
 | `/api/kiosk/v1/diagnostics/` | `kiosk_api.KioskDiagnosticsView` | AppKey+MAC | Diagnostic (DB'ye yazılmaz) |
 | `/api/barkod-logo/logolar/` | `barkod_logo.BarkodLogoViewSet` | JWT (SuperAdmin) | Barkod Logo CRUD (DELETE=405) |
@@ -197,6 +197,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 ### Pharmacies (`apps.pharmacies`)
 - `Eczane`: Eczane (il/ilce, ad, sahip, telefon, aktif)
 - `Kiosk`: Kiosk cihaz (eczane FK, mac_adresi, **device_id** (UUID, unique, nullable), uygulama_anahtari, aktif, is_online, son_goruldu, last_playlist_version, **kiosk_build_number**). Cihaz-bazlı iş zamanlayıcıları: `interaction_timeout_seconds` (20), `idle_content_min_seconds` (10), `idle_content_max_seconds` (12), `idle_content_refresh_seconds` (300), ilk ses `idle_audio_delay_seconds` (1200) ve sonraki sesler `idle_audio_repeat_seconds` (300). Idle ses kuralı `idle_audio_schedule_mode` (`BUSINESS_HOURS`: 08:00–19:00 İstanbul, `ALL_DAY`: 24 saat) ve `idle_audio_play_on_duty` ile belirlenir; nöbet işareti mesai içi kuralında nöbet gününü 24 saatlik istisna yapar. `idle_audio_enabled` listeyi açıp kapatır; `idle_audio_countdown_visible` (default `false`) kiosk ekranındaki ses sayacının görünürlüğünü belirler. Dosyalar sıralı `KioskIdleAudio` kayıtlarıdır. device_id ilk enrollment'ta tek-seferlik bağlanır, değiştirilemez.
+- `EczaneSesi` *(2026-12-31)*: Eczacının yüklediği ses (eczane başına en fazla 5; `EN_FAZLA`). `mod`: `SAATLI` / `DONGU` / `IKISI`; `araliklar` (`[{baslangic, bitis, adet}]`: 9–19 arası 5 kez; en fazla 6, çakışmaz, saatte en fazla 2), `gunler` (ISO 1–7), `aktif` (eczacı tercihi), `engellendi` + `engel_nedeni` (yönetici kararı). `calma_saatleri` aralıkları eşit dağıtılmış saatlere açar. Eczanenin tüm kiosklarında çalar; ön onay yoktur. `Eczane.ses_kapali` + `ses_kapatma_nedeni` eczanenin seslerini tümden kapatır.
 - `KioskEczaneAtama`: Kiosk/eczane, başlangıç-bitiş zamanı, neden ve taşıyan admin. `bitis_zamani IS NULL` için kiosk başına partial unique constraint vardır; `Kiosk.eczane` yalnız güncel pointer'dır.
 - `KioskProvisioningRequest`: Kayıtsız kiosk onay talebi (UUID pk, mac_adresi, **device_id** (max 36, partial-unique non-empty), hostname, device_metadata JSON, status PENDING/APPROVED/REJECTED, last_seen_at, request_count, approved_by/at, rejected_by/at, rejection_reason, kiosk FK nullable). Onay anında `device_id` `Kiosk.device_id`'ye aktarılır. **Raw fleet_key/provision_secret saklanmaz.**
 
@@ -272,8 +273,8 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 ## Kategori, Sponsorluk, Kiosk, Log/Session İle İlgili Backend Mantığı
 
 ### Kategori Akışı
-1. SuperAdmin → web_panels MedicalLogic → `POST /api/products/kategoriler/` → `Kategori` model kaydı
-2. Kiosk → `GET /api/kiosk/v1/sync/` → backend kategorileri çeker (`products.Kategori.objects.filter(aktif=True)`)
+1. SuperAdmin → web_panels MedicalLogic → `POST /api/products/categories/` → `Kategori` model kaydı
+2. Kiosk → `GET /api/kiosk/v1/catalog/` → backend kategorileri çeker (`products.Kategori.objects.filter(aktif=True)`)
 3. Backend → kategorileri + hedef_cinsiyet + hedef_yas_araliklari ile JSON response
 4. Kiosk edge API → SQLite `kategoriler` tablosuna upsert
 
@@ -306,24 +307,25 @@ Kiosk provisioning (bootstrap):
 - `POST /api/pharmacies/kiosks/{id}/set-idle-audios/` gövdesindeki `audio_ids` listesini sırasıyla kioska atar. Atamayı kaldırmak kütüphane/storage nesnesini silmez; eski upload/remove endpoint'leri geriye uyumluluk için korunur.
 - Bootstrap ve sync yanıtlarındaki `device_config` zamanlayıcıları ve ses metadata'sını taşır. Ses URL'si kiosk AppKey korumalı `/api/kiosk/v1/media/{object_key}` proxy'sidir.
 - Audio MIME bilgisine ek olarak dosya imzası doğrulanır. Portal rolleri içinde upload/remove yalnız SuperAdmin'e açıktır.
+- **Eczacı sesleri** (`apps/pharmacies/sesler.py`, *2026-12-31*): `me/sesler/` uçları yalnız paneli açık eczacıya ve kendi eczanesine, `eczane-sesleri/` uçları yalnız SuperAdmin'e açıktır (listele, dinle, eczane adına yükle, engelle, sil, eczaneyi kapat). Engellenen ses ve kapalı eczanenin sesleri kiosk manifestine girmez. 5 ses sınırı eczane satırı kilitlenerek korunur. Döngüye katılan sesler `_sesleri_harmanla` ile yönetici seslerinin arasına eşit aralıkla dağıtılır; kioskun `idle_audio_enabled` ayarı yalnız yönetici seslerini kapsar. Saatli sesler ayrı `scheduled_audios` listesiyle gider. Yükleme, güncelleme ve silme denetim günlüğüne yazılır; silmede storage nesnesi de silinir.
 
 ### Log/Session Akışı
 1. Kiosk UI → kullanıcı kategori/soru akışını tamamlar → QR üretilir
-2. Kiosk UI → `POST http://localhost:5234/sessions` (local edge API) → session JSON gönderilir
+2. Kiosk UI → `POST http://127.0.0.1:8765/api/oturum/gonder` (local edge API) → session JSON gönderilir
 3. Kiosk edge API → SQLite `oturum_outbox` tablosuna yazar
 4. Kiosk edge scheduler (cron) → `POST /api/kiosk/v1/sessions/` → backend'e batch gönderim
 5. Backend → `OturumLogu` modeline kayıt (idempotency_anahtari ile duplikasyon koruması)
 6. Eczacı → web_panels QrScan → `GET /api/analytics/sessions/?qr_kodu={qr_kodu}` → session detayı çekme
 
 Notlar (QR contract, 2026-07-20):
-- QR üretimi 8 karakter Base36 (0-9A-Z) olarak korunur; algoritma değiştirilmez.
+- QR'ı kiosk yerel üretir: 9 karakter Crockford Base32 (`kiosk_edge/api-node/src/qrGen.js`). Eski 8 karakterli kayıtlar sorgulanabilir. Ayrıntı: [07](07-session-and-analytics.md).
 - QR içine soru/cevap/kategori/etken madde gömülmez; QR yalnızca backend'deki `OturumLogu` kaydını bulmak için kullanılır.
-- Kiosk session verisini mevcut `POST /api/oturum/gonder` akışıyla lokal API'ye yazar; bu akış merkezi backend'e `POST /api/analytics/sessions/` ile gönderilir.
+- Kiosk session verisini mevcut `POST /api/oturum/gonder` akışıyla lokal API'ye yazar; bu akış merkezi backend'e `POST /api/kiosk/v1/sessions/` ile gönderilir.
 - Eczacı sorgusunda sahiplik kontrolü backend'de oturumun tarihsel `eczane_id` alanıyla zorunludur. `kiosk__eczane` yalnız migration öncesi null snapshot uyumluluğunda fallback'tir.
 
 ### Proof-of-Play Akışı
 1. Kiosk UI AdStrip → creative oynatma başlangıç/bitiş zamanlarını kaydeder
-2. Kiosk UI → `POST http://localhost:5234/ad-impressions` → impression JSON gönderilir
+2. Kiosk UI → `POST http://127.0.0.1:8765/api/reklam-gosterim` → impression JSON gönderilir
 3. Kiosk edge API → SQLite `reklam_gosterim_outbox` tablosuna yazar
 4. Kiosk edge scheduler → `POST /api/kiosk/v1/proof-of-play/` → backend'e batch gönderim
 5. Backend → `PlayLog` modeline kayıt (bulk insert)
@@ -341,7 +343,7 @@ Notlar (QR contract, 2026-07-20):
 ### Abonelik / Faturalandırma Akışı *(2026-10-01)*
 1. SuperAdmin → web_panels AbonelikYonetimi → `POST /api/abonelik/sozlesmeler/` → `Sozlesme` (12/24/36 ay + öteleme ayı). Öteleme her ay sözleşme sonuna eklenir (vade kaydırma): örn. 24 + 6 = 30 ay.
 2. Opsiyonel cihaz planı → `PUT /api/abonelik/sozlesmeler/{id}/cihaz-plani/` → `CihazOdemePlani` (peşin + vade farkı → 4/8 eşit taksit).
-3. Scheduler `gunluk_faturalandirma` (her gün 02:00 UTC, `apps/campaigns/.../run_scheduler.py`) üç idempotent adım çalıştırır:
+3. Scheduler `gunluk_faturalandirma` (her gün 02:00 UTC, `apps/campaigns/management/commands/run_scheduler.py`) üç idempotent adım çalıştırır:
    - `faturala_kullanim_bedeli`: AKTIF sözleşmelerde öteleme bittikten (`kullanim_bedeli_baslangic`) sözleşme bitişine kadar, içinde bulunulan dönemin kullanım bedeli faturası.
    - `faturala_cihaz_taksit`: Ayın ilk haftasında (vade ayın 7'si) sıradaki cihaz taksiti; ayda tek taksit, taksit sayısı dolunca plan TAMAMLANDI.
    - `guncelle_gecikmis_faturalar`: Vade + `GRACE_DAYS` (7) geçmiş BEKLIYOR faturaları GECIKTI yapar.
@@ -366,10 +368,12 @@ Notlar (QR contract, 2026-07-20):
 | `DB_PASSWORD` / `POSTGRES_PASSWORD` | PostgreSQL şifre | (gerekli) |
 | `DB_HOST` / `POSTGRES_HOST` | PostgreSQL host | `localhost` |
 | `DB_PORT` / `POSTGRES_PORT` | PostgreSQL port | `5432` |
-| `CORS_ALLOWED_ORIGINS` | CORS izinli origin'ler | (gerekli) |
-| `MINIO_ENDPOINT` | MinIO/S3 endpoint | (opsiyonel) |
-| `MINIO_ACCESS_KEY` | MinIO access key | (opsiyonel) |
-| `MINIO_SECRET_KEY` | MinIO secret key | (opsiyonel) |
+| `CORS_ALLOWED_ORIGINS` (eski: `DJANGO_CORS_ORIGINS`) | CORS izinli origin'ler | (gerekli) |
+| `S3_ENDPOINT` (eski: `RUSTFS_ENDPOINT`) | RustFS/S3 endpoint | `localhost:9000` |
+| `S3_ACCESS_KEY` (eski: `RUSTFS_ACCESS_KEY`) | Depolama access key | (prod'da gerekli) |
+| `S3_BUCKET` (eski: `RUSTFS_BUCKET_NAME`) | Bucket adı | `dev` |
+| `S3_PUBLIC_BASE_URL` | Medya taban adresi, bucket dahil | (boş) |
+| `S3_SECRET_KEY` (eski: `RUSTFS_SECRET_KEY`) | Depolama secret key | (prod'da gerekli) |
 | `SENTRY_DSN` | Sentry error tracking | (opsiyonel) |
 
 **JWT ayarları:** `core_api/settings.py` içinde `SIMPLE_JWT` dict (access/refresh token TTL, algorithm, vb.)
@@ -391,20 +395,21 @@ Notlar (QR contract, 2026-07-20):
 **Critical system contracts — breaking these will affect all modules:**
 
 1. **Kiosk Authentication Contract:**
-   - `KioskAppKeyAuthentication`: X-Kiosk-App-Key + X-Kiosk-Mac-Address headers
+   - `KioskAppKeyAuthentication`: `Authorization: AppKey <APP_KEY>` + `X-Kiosk-MAC` headers
    - Breaking: kiosk_edge/api-node cannot authenticate without App Key + MAC
 
 2. **Campaign/Playlist Structure:**
    - `Campaign` → `Creative` + `KioskSponsorship` → `sponsorship_engine` → `Playlist` → `PlaylistItem`
    - Breaking: playlist generation/sync fails
 
-3. **Kiosk Sync Payload (`/api/kiosk/v1/sync/`):**
-   - Response: `{ kategoriler, sorular, cevaplar, etken_maddeler, danisma_kategorileri, creatives, idle_contents, device_config }`
-   - Request (outbox push): `{ sessions: [...] }`
+3. **Kiosk Sync/Catalog Payload:**
+   - `GET /api/kiosk/v1/sync/` → `{ kiosk_id, generated_at, creatives, idle_contents, device_config, lookups }`
+   - `GET /api/kiosk/v1/catalog/` → `{ kategoriler (sorular ve cevaplar iç içe), etken_maddeler, danisma_kategorileri, lookups, kiosk_meta, barkod_logolar }`
+   - Outbox push: `POST /api/kiosk/v1/sessions/` `{ items: [...] }`
    - Breaking: kiosk SQLite sync breaks
 
 4. **Session Log Contract (`OturumLogu`):**
-   - Required: `idempotency_anahtari`, `yas_araligi_id`, `cinsiyet_id`, `kategori_id`, `qr_kodu`, `tamamlandi`
+   - Payload: `idempotency_anahtari`, `oturum_tipi`, `yas_araligi_kod`, `cinsiyet_kod`, `kategori_slug` veya `danisma_kategorisi_slug`/`_id`, `qr_kodu` (terk edilende yok), `tamamlandi`
    - Breaking: session recording fails
 
 5. **Proof-of-Play Contract (`/api/kiosk/v1/proof-of-play/`):**

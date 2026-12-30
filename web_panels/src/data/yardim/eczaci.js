@@ -34,7 +34,7 @@ export const ECZACI_KONULARI = [
           '"PDF Rapor" düğmesine basın.',
           'İsterseniz "Dönem Başlangıcı" ve "Dönem Bitişi" tarihlerini seçin; boş bırakırsanız tüm zamanların verisi kullanılır.',
           '"Raporu Oluştur & Aç" düğmesine basın.',
-          'Rapor yeni pencerede açılır ve yazdırma ekranı gelir; buradan yazdırın veya PDF olarak kaydedin.',
+          'Önizlemeden raporu yazdırın veya “PDF indir” ile kaydedin.',
         ],
       },
     ],
@@ -49,7 +49,7 @@ export const ECZACI_KONULARI = [
     ],
     ipuclari: [
       'Sayfa 30 saniyede bir kendiliğinden yenilenir; hemen güncellemek için "Yenile" düğmesine basın.',
-      'PDF rapor yeni pencerede açılır. Tarayıcınız açılır pencereleri engelliyorsa rapor oluşmaz; bu site için izin verin.',
+      'PDF önizlemesini ayrı bir sekmede görmek için “Yeni sekmede aç” düğmesini kullanın.',
     ],
   },
   {
@@ -330,6 +330,76 @@ export const ECZACI_KONULARI = [
     ipuclari: [
       'Giriş penceresinde X düğmesi yoktur; pencere yalnızca üzerindeki düğmelerden biriyle kapanır.',
       'Listeyi güncellemek için "Yenile" düğmesine basın.',
+    ],
+  },
+  {
+    key: 'eczaci-kiosk-sesleri',
+    baslik: 'Kiosk Sesleri',
+    ikon: 'fa-volume-high',
+    grup: 'Eczacı Paneli',
+    roller: ['pharmacist'],
+    rota: '/pharmacist/sesler',
+    ozet: 'Kendi seslerinizi yükleyip eczanenizdeki tüm kiosklarda çaldırdığınız ekran. En fazla 5 ses ekleyebilir, her birinin hangi saatler arasında kaç kez çalacağını ayrı ayrı seçebilirsiniz.',
+    nasil: [
+      {
+        soru: 'Yeni ses nasıl eklenir?',
+        adimlar: [
+          'Sayfanın üstündeki "Ses Ekle" düğmesine basın.',
+          '"Ses dosyası" alanından dosyanızı seçin; isterseniz "Ad" alanını değiştirin.',
+          '"Ne zaman çalsın?" bölümünden bir seçenek işaretleyin.',
+          'Belirli saatlerde çalacaksa "Günler" bölümünden günleri, "Hangi saatler arasında, kaç kez?" bölümünden saat aralığını ve kaç kez çalacağını seçin.',
+          'Altta yazan çalma saatlerini kontrol edip "Kaydet" düğmesine basın.',
+        ],
+      },
+      {
+        soru: 'Kaç kez çalacağı nasıl seçilir?',
+        adimlar: [
+          'Aralığın başlangıç ve bitiş saatini seçin; örneğin 09:00 – 19:00.',
+          'Yanındaki listeden kaç kez çalacağını seçin; örneğin "5 kez". Bu ses 09:00, 11:00, 13:00, 15:00 ve 17:00\'de çalar.',
+          'Günün başka saatlerinde de çalması için "Aralık Ekle" düğmesine basın.',
+        ],
+      },
+      {
+        soru: 'Sesin çalma planı nasıl değiştirilir?',
+        adimlar: [
+          'Sesin kartındaki kalem ikonuna ("Düzenle") basın.',
+          'Günleri, aralıkları veya kaç kez çalacağını değiştirin.',
+          '"Kaydet" düğmesine basın.',
+        ],
+      },
+      {
+        soru: 'Bir ses geçici olarak nasıl susturulur?',
+        adimlar: [
+          'Sesin kartındaki "Duraklat" düğmesine basın; ses silinmez, yalnızca çalmaz.',
+          'Yeniden çalması için "Devam Ettir" düğmesine basın.',
+        ],
+      },
+      {
+        soru: 'Ses nasıl silinir?',
+        adimlar: [
+          'Sesin kartındaki çöp kutusu ikonuna ("Sil") basın.',
+          'Açılan pencerede "Evet, Sil" düğmesine basın.',
+        ],
+      },
+    ],
+    maddeler: [
+      { baslik: 'Seçtiğim saat aralıklarında', metin: 'Ses yalnızca seçtiğiniz gün ve aralıklarda çalar. Çalmalar aralığa eşit dağıtılır.' },
+      { baslik: 'Diğer seslerle karışık', metin: 'Ses, kiosk boştayken aralıklarla çalan diğer seslerin arasına girer. Çalma saatleri kioskunuzun genel ses ayarına bağlıdır.' },
+      { baslik: 'İkisi birden', metin: 'Ses hem seçtiğiniz aralıklarda hem de diğer seslerin arasında çalar.' },
+      { baslik: 'Kiosk o sırada kullanılıyorsa', metin: 'Ses bekler ve kiosk ilk boş kaldığında çalar. 30 dakika içinde boş kalmazsa o çalma atlanır.' },
+      { baslik: 'O sırada başka ses çalıyorsa', metin: 'Çalan sesin bitmesi beklenir, ardından sizin sesiniz çalar.' },
+      { baslik: 'Engellendi', metin: 'Yönetici sesi durdurmuştur; gerekçesi kartta yazar. Engeli yalnızca yönetici kaldırabilir.' },
+      { baslik: 'Yönetici ekledi', metin: 'Ses sizin adınıza yönetici tarafından eklenmiştir. Düzenleyebilir, duraklatabilir veya silebilirsiniz.' },
+    ],
+    ipuclari: [
+      'Bir ses saatte en fazla 2 kez çalar. Bu yüzden 1 saatlik aralıkta en fazla 2, 2 saatlik aralıkta en fazla 4 kez seçilebilir.',
+      'Aynı sesin iki çalması arasında en az 30 dakika olur; geciken bir çalma sonrakini de biraz erteleyebilir.',
+      'Aralığın bitiş saatinde ses çalmaz: 07:00 – 08:00 arasında "1 kez" seçilirse ses yalnızca 07:00\'de çalar.',
+      'Bir ses için en fazla 6 aralık eklenebilir ve aralıklar çakışamaz.',
+      'Ses dosyası MP3, WAV veya OGG olmalı ve 20 MB\'ı geçmemelidir.',
+      'Değişiklikler kiosklara bir sonraki güncellemede ulaşır; bu genellikle 15 dakika kadar sürer.',
+      'Çalan ses ekrana dokunulunca susar ve kiosk boş kalınca baştan çalar; üç kez kesilirse o çalma için yeniden denenmez.',
+      'Dosyanın kendisi değiştirilemez; yeni kayıt için eskisini silip yenisini ekleyin. Silinen ses geri alınamaz.',
     ],
   },
   {

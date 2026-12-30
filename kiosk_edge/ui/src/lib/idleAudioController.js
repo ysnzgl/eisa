@@ -1,3 +1,11 @@
+import { createPlayedStore, dueScheduledAudios } from './scheduledAudio.js';
+
+// Saatli ses, son dokunustan bu kadar sonra baslar; kullanicinin uzerine calmaz.
+const SCHEDULED_SETTLE_MS = 10_000;
+const SCHEDULED_RETRY_MS = 60_000;
+// Dokunusla kesilen saatli ses en fazla bu kadar kez bastan denenir.
+const SCHEDULED_MAX_ATTEMPTS = 3;
+
 /** Idle ses listesinin ekran/etkilesimden bagimsiz, test edilebilir durum makinesi. */
 export function isIdleAudioAllowed(config, now = new Date()) {
   if (config?.idle_audio_schedule_mode !== 'BUSINESS_HOURS') return true;
@@ -10,14 +18,16 @@ export function isIdleAudioAllowed(config, now = new Date()) {
 }
 
 export function formatIdleAudioDebugText(state) {
+  if (state?.playing) return 'Çalıyor';
   if (!state?.enabled || !state?.fileCount) return 'Kapalı';
   if (!state.allowedNow) return 'Mesai dışı';
-  if (state.playing) return 'Çalıyor';
   if (state.remainingSeconds === null || state.remainingSeconds === undefined) return '-- sn';
   return `${Math.max(0, state.remainingSeconds)} sn`;
 }
 
-export function createIdleAudioController({ play, stop, onPlayingChange = () => {} }) {
+export function createIdleAudioController({
+  play, stop, onPlayingChange = () => {}, played = createPlayedStore(),
+}) {
   let timer = null;
   let timerDueAt = null;
   let active = false;
@@ -27,6 +37,14 @@ export function createIdleAudioController({ play, stop, onPlayingChange = () => 
   let playlistKey = '';
   let scheduleKey = '';
   let cycleToken = 0;
+  let starting = false;
+  let scheduledTimer = null;
+  let scheduled = null;
+  let current = null;
+  let rotationResumeAt = 0;
+  let lastInteractionAt = -Infinity;
+  const retryAt = new Map();
+  const attempts = new Map();
 
   function files() {
     const configured = config?.idle_audio?.files;
@@ -45,9 +63,70 @@ export function createIdleAudioController({ play, stop, onPlayingChange = () => 
   function stopPlayback() {
     clearTimer();
     cycleToken += 1;
+    if (scheduled && playing) countInterruption(scheduled);
+    scheduled = null;
+    starting = false;
     playing = false;
     stop();
     onPlayingChange(false);
+  }
+
+  function countInterruption(item) {
+    const count = (attempts.get(item.keys[0]) || 0) + 1;
+    attempts.set(item.keys[0], count);
+    if (count >= SCHEDULED_MAX_ATTEMPTS) finishScheduled(item);
+  }
+
+  /** Calma sirasinda gelen saatler de tamamlanmis sayilir; ayni ses pes pese calmaz. */
+  function finishScheduled({ file, keys }) {
+    const arrived = dueScheduledAudios([file], Date.now(), played).flatMap((item) => item.keys);
+    played.add([...keys, ...arrived]);
+    if (current) played.markPlayed(file, current.startedAt);
+    attempts.delete(keys[0]);
+    retryAt.delete(file.id);
+  }
+
+  /** Dongu, saatli sesten sonra en az devam araligi kadar bekler; kalan suresi daha uzunsa onu korur. */
+  function resumeRotation() {
+    const remaining = Math.ceil((rotationResumeAt - Date.now()) / 1000);
+    schedule(Math.max(config?.idle_audio_repeat_seconds || 300, remaining));
+  }
+
+  async function checkScheduled() {
+    const now = Date.now();
+    if (!active || playing || starting || now - lastInteractionAt < SCHEDULED_SETTLE_MS) return;
+    const next = dueScheduledAudios(config?.scheduled_audios, now, played)
+      .find((item) => !(retryAt.get(item.file.id) > now) && !played.isResting(item.file, now));
+    if (!next) return;
+
+    rotationResumeAt = timerDueAt ?? 0;
+    clearTimer();
+    const token = cycleToken;
+    scheduled = next;
+    starting = true;
+    try {
+      await play(next.file);
+      if (token !== cycleToken) return;
+      starting = false;
+      playing = true;
+      current = { file: next.file, startedAt: Date.now() };
+      onPlayingChange(true);
+    } catch {
+      if (token !== cycleToken) return;
+      starting = false;
+      scheduled = null;
+      retryAt.set(next.file.id, Date.now() + SCHEDULED_RETRY_MS);
+      resumeRotation();
+    }
+  }
+
+  function syncScheduledTimer() {
+    const needed = active && config?.scheduled_audios?.length > 0;
+    if (needed && !scheduledTimer) scheduledTimer = setInterval(checkScheduled, 1000);
+    if (!needed && scheduledTimer) {
+      clearInterval(scheduledTimer);
+      scheduledTimer = null;
+    }
   }
 
   function canPlay() {
@@ -68,17 +147,28 @@ export function createIdleAudioController({ play, stop, onPlayingChange = () => 
         schedule(60);
         return;
       }
-      const item = playlist[nextIndex % playlist.length];
-      nextIndex = (nextIndex + 1) % playlist.length;
+      // En az bekleme suresi dolmamis ses atlanir; sira kendisinden sonrakine gecer.
+      const now = Date.now();
+      const offset = playlist.findIndex((_, index) => !played.isResting(playlist[(nextIndex + index) % playlist.length], now));
+      if (offset < 0) {
+        schedule(config?.idle_audio_repeat_seconds || 300);
+        return;
+      }
+      const item = playlist[(nextIndex + offset) % playlist.length];
+      nextIndex = (nextIndex + offset + 1) % playlist.length;
+      starting = true;
       try {
         await play(item);
+        if (token === cycleToken) starting = false;
         if (!canPlay() || token !== cycleToken) {
           stop();
           return;
         }
         playing = true;
+        current = { file: item, startedAt: Date.now() };
         onPlayingChange(true);
       } catch {
+        if (token === cycleToken) starting = false;
         if (canPlay() && token === cycleToken) {
           schedule(config?.idle_audio_repeat_seconds || 300);
         }
@@ -134,11 +224,23 @@ export function createIdleAudioController({ play, stop, onPlayingChange = () => 
         stopCycle();
         schedule(initialDelaySeconds());
       } else if (playlistChanged || scheduleChanged) {
-        stopCycle();
-        schedule(initialDelaySeconds());
+        if (scheduled) {
+          // Calan saatli ses ayar guncellemesiyle kesilmez; dongu ses bitince kurulur.
+          rotationResumeAt = Date.now() + initialDelaySeconds() * 1000;
+        } else {
+          stopCycle();
+          schedule(initialDelaySeconds());
+        }
       }
+      syncScheduledTimer();
     },
     interact() {
+      lastInteractionAt = Date.now();
+      if (active && scheduled) {
+        stopCycle();
+        resumeRotation();
+        return;
+      }
       if (!active || !playing) return;
       // Idle ekrandaki tek bir dokunus ses dongusunu kalici olarak susturmasin.
       // Gercek ekran gecisi update(false, ...) ile zamanlayiciyi zaten kapatir;
@@ -151,6 +253,13 @@ export function createIdleAudioController({ play, stop, onPlayingChange = () => 
       if (!playing) return;
       playing = false;
       onPlayingChange(false);
+      if (scheduled) {
+        finishScheduled(scheduled);
+        scheduled = null;
+        resumeRotation();
+        return;
+      }
+      played.markPlayed(current.file, current.startedAt);
       schedule(config?.idle_audio_repeat_seconds || 300);
     },
     getDebugState(now = Date.now()) {
@@ -164,6 +273,10 @@ export function createIdleAudioController({ play, stop, onPlayingChange = () => 
         remainingSeconds: timerDueAt === null ? null : Math.max(0, Math.ceil((timerDueAt - now) / 1000)),
       };
     },
-    destroy: stopPlayback,
+    destroy() {
+      active = false;
+      syncScheduledTimer();
+      stopPlayback();
+    },
   };
 }

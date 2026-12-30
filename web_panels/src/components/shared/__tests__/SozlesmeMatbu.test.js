@@ -20,6 +20,20 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); vi.useRealTimers(); });
 
 describe('Sözleşme SMS onayı', () => {
+  it('ıslak imzalı sözleşme ve SMS ile onaylanacak teslim tutanağını ayırır', async () => {
+    wrapper = mount(SozlesmeMatbu, { props: {
+      sozlesme: { ...contract, imza_tipi: 'ISLAK' }, role: 'eczaci', showApproveButton: true,
+    } });
+    await flushPromises();
+    expect(button('SMS Kodu Gönder')).toBeUndefined();
+    get.mockResolvedValueOnce({ data: { html: '<p>Tutanak</p>', belge_hash: 'teslim-2', ek2_sms: true } });
+    await button('Ek-2 Teslim').trigger('click');
+    await flushPromises();
+    await wrapper.get('input[type="checkbox"]').setValue(true);
+    await button('SMS Kodu Gönder').trigger('click');
+    expect(sendCode).toHaveBeenCalledWith(5, { belge_turu: 'EK2', belge_hash: 'teslim-2', teslim_okundu: true });
+  });
+
   it('Bölüm J kabulünden sonra kod ister ve onayı belge özetiyle gönderir', async () => {
     wrapper = mount(SozlesmeMatbu, { props: { sozlesme: contract, role: 'eczaci', showApproveButton: true } });
     await flushPromises();

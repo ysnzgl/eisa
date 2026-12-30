@@ -7,9 +7,9 @@ from datetime import date
 
 V2_VERSION = "2026-12-13-v2"
 V21_VERSION = "2026-12-13-v2.1"
-CURRENT_VERSION = V21_VERSION
-SMS_VERSIONS = {V2_VERSION, V21_VERSION, "LEGACY-SMS"}
-VERSION_DATE = date(2026, 12, 13)
+CURRENT_VERSION = "2026-12-31-v3"
+SMS_VERSIONS = {CURRENT_VERSION, V2_VERSION, V21_VERSION, "LEGACY-SMS"}
+VERSION_DATE = date(2026, 12, 31)
 DOCUMENT_VERSIONS = {"2026-EK1", "LEGACY-ISLAK", *SMS_VERSIONS}
 FORM_FIELDS = (
     "ilk_fatura_odeme_tarihi",
@@ -18,16 +18,23 @@ FORM_FIELDS = (
     "teslim_eden_gorev", "teslim_eden_telefon", "teslim_saati",
 )
 
-# Ek-1 Bölüm B'nin değişmeyen fiyat matrisi. Yüzde yuvarlamasıyla yeniden hesaplanmaz.
+# Tarihli fiyat tanımı bulunmayan eski kayıtlar için başlangıç değerleri.
 DEVICE_PRICES = {"15.6": {1: 39500, 2: 41000, 4: 44000},
                  "18.5": {1: 44500, 2: 47000, 4: 50000},
                  "21.5": {1: 47500, 2: 50500, 4: 54000}}
 
 
-def device_prices(label):
+def default_matrix():
+    return {size: {str(k): str(v) for k, v in row.items()} for size, row in DEVICE_PRICES.items()}
+
+
+def device_prices(label, matrix=None):
     import re
     match = re.search(r"(?<!\d)(15[.,]6|18[.,]5|21[.,]5)(?!\d)", label or "")
-    return DEVICE_PRICES.get(match.group(1).replace(",", ".")) if match else None
+    if match:
+        row = (matrix or DEVICE_PRICES)[match.group(1).replace(",", ".")]
+        return {int(key): value for key, value in row.items()}
+    return None
 
 
 def prepare_contract_data(data):
@@ -35,7 +42,11 @@ def prepare_contract_data(data):
 
     pharmacy = data["eczane"]
     data.update(sozlesme_surumu=CURRENT_VERSION, metin_tarihi=VERSION_DATE,
-                sponsorluk_tarifeleri_snapshot=[], imza_tipi="DIJITAL")
+                sponsorluk_tarifeleri_snapshot=[])
+    data.setdefault("imza_tipi", "DIJITAL")
+    from .services import aktif_fiyat
+    price = aktif_fiyat(bugun=data["baslangic_tarihi"])
+    data["cihaz_fiyatlari_snapshot"] = (price and price.cihaz_fiyatlari) or default_matrix()
     data["gercek_imza_tarihi"] = data["baslangic_tarihi"]
     defaults = {"eczane_unvani": pharmacy.ad, "eczane_adresi": pharmacy.adres,
                 "eczaci_adi": pharmacy.sahip_adi}
@@ -54,7 +65,7 @@ def save_document_snapshots(contract):
     from .contract_docx import generate_contract_docx
 
     wet_revision = contract.sozlesme_surumu in ("2026-EK1", "LEGACY-ISLAK") and bool(contract.ek1_docx_snapshot)
-    if wet_revision and contract.islak_imza_url:
+    if contract.islak_imza_url:
         return
     if (contract.sozlesme_surumu not in SMS_VERSIONS and not wet_revision) or contract.eczaci_onay_tarihi:
         return

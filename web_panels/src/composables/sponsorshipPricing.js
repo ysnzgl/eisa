@@ -5,7 +5,8 @@ export function sponsorshipTotal(tariff, deviceCount) {
   if (!Number.isFinite(cents) || cents < 0) return null;
   if (tariff.ucretlendirme !== 'CIHAZ_BASI') return cents / 100;
   if (!Number.isInteger(deviceCount) || deviceCount < 0) return null;
-  return cents * deviceCount / 100;
+  if (tariff.tavan_cihaz && tariff.max_cihaz && deviceCount > tariff.max_cihaz) return null;
+  return cents * Math.min(deviceCount, Number(tariff.tavan_cihaz) || deviceCount) / 100;
 }
 
 export function sponsorshipDeviceCount(assigned, selected = []) {

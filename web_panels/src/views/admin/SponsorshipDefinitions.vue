@@ -529,7 +529,7 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
               </td>
               <td class="sd-col-num"><span class="sd-count"><i class="fa-solid fa-photo-film fa-fw"></i>{{ (c.creatives || []).length }}</span></td>
               <td class="sd-col-num"><span class="sd-count"><i class="fa-solid fa-display fa-fw"></i>{{ c.assigned_kiosk_count ?? 0 }}</span></td>
-              <td><strong>{{ c.fiyat_ozeti ? sponsorshipMoney(c.fiyat_ozeti.toplam_tutar) : '—' }}</strong><span v-if="c.fiyat_ozeti" class="sd-sub">KDV dahil{{ c.fiyat_ozeti.ucretlendirme === 'CIHAZ_BASI' ? ` · ${sponsorshipMoney(c.fiyat_ozeti.brut_bedel)} / cihaz` : ' · sabit bedel' }}</span></td>
+              <td><strong>{{ c.fiyat_ozeti?.toplam_tutar != null ? sponsorshipMoney(c.fiyat_ozeti.toplam_tutar) : c.fiyat_ozeti ? 'Güncel tarife seçin' : '—' }}</strong><span v-if="c.fiyat_ozeti" class="sd-sub">KDV dahil{{ c.fiyat_ozeti.ucretlendirme === 'CIHAZ_BASI' ? ` · ${sponsorshipMoney(c.fiyat_ozeti.brut_bedel)} / cihaz` : ' · sabit bedel' }}</span></td>
               <td><span class="eisa-pill" :class="campStatus(c).cls"><span class="sd-dot"></span>{{ campStatus(c).label }}</span></td>
               <td class="sd-col-actions">
                 <div class="sd-actions">
@@ -774,7 +774,8 @@ onMounted(() => Promise.all([refresh(), loadCommercialDefinitions()]));
               </section>
               <div v-if="hesapTarifesi" class="sd-plan" aria-live="polite">
                 <strong>Toplam tutar (KDV dahil): {{ kampanyaToplami === null ? '—' : sponsorshipMoney(kampanyaToplami) }}</strong>
-                <span v-if="hesapTarifesi.ucretlendirme === 'CIHAZ_BASI'" class="sd-note">{{ sponsorshipMoney(hesapTarifesi.brut_bedel) }} × {{ atanmisCihazSayisi }} atanmış cihaz. Hedefleme kaydedildiğinde toplam, başarıyla atanan cihazlara göre güncellenir.</span>
+                <span v-if="hesapTarifesi.tavan_cihaz && hesapTarifesi.max_cihaz && atanmisCihazSayisi > hesapTarifesi.max_cihaz" class="sd-note">Tarife aralığı aşıldı. Güncel liste fiyatını seçin.</span>
+                <span v-else-if="hesapTarifesi.ucretlendirme === 'CIHAZ_BASI'" class="sd-note">{{ sponsorshipMoney(hesapTarifesi.brut_bedel) }} × {{ Math.min(atanmisCihazSayisi, hesapTarifesi.tavan_cihaz || atanmisCihazSayisi) }} ücretli cihaz ({{ atanmisCihazSayisi }} atanmış). Hedefleme kaydedildiğinde toplam, başarıyla atanan cihazlara göre güncellenir.</span>
                 <span v-else class="sd-note">Sabit tarife bedeli.</span>
               </div>
               <p v-if="stepError" class="sd-error"><i class="fa-solid fa-circle-exclamation fa-fw"></i><span>{{ stepError }}</span></p>

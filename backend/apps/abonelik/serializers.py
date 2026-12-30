@@ -25,10 +25,28 @@ class FiyatTanimiSerializer(serializers.ModelSerializer):
     class Meta:
         model = FiyatTanimi
         fields = (
-            "id", "abonelik_bedeli", "cihaz_kira_bedeli", "acma_kapama_bedeli", "iptal_ceza_orani",
+            "id", "cihaz_fiyatlari", "abonelik_bedeli", "cihaz_kira_bedeli", "acma_kapama_bedeli", "iptal_ceza_orani",
             "gecerlilik_baslangic", "aciklama", "olusturulma_tarihi", "abonelik_kdv_orani", "cihaz_kdv_orani",
         )
         read_only_fields = ("id", "olusturulma_tarihi")
+
+    def validate_cihaz_fiyatlari(self, value):
+        from .contract_versions import default_matrix
+        matrix = default_matrix()
+        if not isinstance(value, dict) or value.keys() != matrix.keys():
+            raise serializers.ValidationError("Her ekran boyutu için fiyat girin.")
+        amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+        for size, row in value.items():
+            if not isinstance(row, dict) or row.keys() != matrix[size].keys():
+                raise serializers.ValidationError("Peşin, 2 ve 4 ay toplam fiyatlarını girin.")
+            matrix[size] = {term: str(amount.run_validation(price)) for term, price in row.items()}
+        return matrix
+
+    def to_representation(self, instance):
+        from .contract_versions import default_matrix
+        result = super().to_representation(instance)
+        result["cihaz_fiyatlari"] = result["cihaz_fiyatlari"] or default_matrix()
+        return result
 
     def validate_abonelik_bedeli(self, v):
         if v is None or v < 0:
@@ -181,13 +199,35 @@ def _validate_payment_plan(instance, attrs):
     if contract.is_demo:
         if contract.ilk_fatura_odeme_tarihi:
             raise serializers.ValidationError({"ilk_fatura_odeme_tarihi": "Demo için fatura tarihi seçilemez."})
+        contract.ozel_fatura_takvimi = attrs["ozel_fatura_takvimi"] = False
         return contract
     if not contract.baslangic_tarihi:
         return contract
-    # Takvim kullanıcıdan gelen eski/özel vade yerine sunucuda belirlenir.
-    due = services.ilk_kullanim_vadesi(contract)
+    field = "ilk_fatura_odeme_tarihi"
+    if instance and field not in attrs and not any(
+        key in attrs for key in ("baslangic_tarihi", "oteleme_ay", "tur", "sozlesme_tipi_ay")
+    ):
+        return contract
+    # Varsayılanı yeni başlangıca göre hesapla. Eski kayıtlardaki pasif
+    # tarihleri ancak yönetici elle değiştirirse özel takvime geçir.
+    contract.ozel_fatura_takvimi = False
+    default = services.ilk_kullanim_vadesi(contract)
+    due = attrs.get(field, instance.ilk_fatura_odeme_tarihi
+                    if instance and instance.ozel_fatura_takvimi else None) or default
+    custom = due != default
+    contract.ozel_fatura_takvimi = attrs["ozel_fatura_takvimi"] = custom
     contract.ilk_fatura_odeme_tarihi = attrs["ilk_fatura_odeme_tarihi"] = due
-
+    if custom:
+        earliest = contract.kullanim_bedeli_baslangic + services.PAYMENT_TERM
+        if due < earliest:
+            raise serializers.ValidationError({field: f"En erken son ödeme tarihi {earliest:%d.%m.%Y}."})
+        if due - services.PAYMENT_TERM >= contract.bitis_tarihi:
+            raise serializers.ValidationError({field: "Kesim sözleşme bitiminden önce olmalı."})
+        if instance and not instance.is_demo and due != services.ilk_kullanim_vadesi(instance):
+            last = services.faturalanan_bitis(instance)
+            if last and (last >= contract.bitis_tarihi or services.add_months(due, 1) - services.PAYMENT_TERM <= last):
+                raise serializers.ValidationError({field:
+                    f"Bu dönem zaten faturalanmış. {last:%d.%m.%Y} ve sonrasını kapsayan bir dönem seçin."})
     return contract
 
 
@@ -240,7 +280,7 @@ class SozlesmeSerializer(serializers.ModelSerializer):
             "baslangic_tarihi", "oteleme_ay", "aylik_kullanim_bedeli",
             "kdv_orani", "tevkifat_orani", "iptal_ceza_orani",
             "eczaci_onay_tarihi", "imza_tipi", "islak_imza_url", "onay_gerekli",
-            "teslim_surumu", "ek2_islak_imza_url", "islak_yukleme_tarihi", "ek2_islak_yukleme_tarihi",
+            "cihaz_fiyatlari_snapshot", "ek2_imza_tipi", "teslim_surumu", "ek2_islak_imza_url", "islak_yukleme_tarihi", "ek2_islak_yukleme_tarihi",
             "gercek_imza_tarihi", "sozlesme_surumu", "bolge_snapshot",
             "metin_tarihi", "belge_hash", "eczaci_onay_ip", "eczaci_onay_cihaz",
             "eczaci_onay_surumu", "onay_kayit_no", "onemli_hukumler_onay_tarihi",
@@ -253,7 +293,7 @@ class SozlesmeSerializer(serializers.ModelSerializer):
             "cihaz_planlari",
             "kdv_tutari", "kdv_dahil_aylik", "tevkifat_tutari", "net_odeme", "iptal_ceza_tutari",
         ) + FORM_FIELDS
-        read_only_fields = ("ek_ay_toplam", "ek_gun_toplam", "eczaci_onay_tarihi",
+        read_only_fields = ("cihaz_fiyatlari_snapshot", "ek2_imza_tipi", "ek_ay_toplam", "ek_gun_toplam", "eczaci_onay_tarihi",
                             "silinme_tarihi", "silen",
                             "metin_tarihi", "belge_hash", "eczaci_onay_ip", "eczaci_onay_cihaz",
                             "eczaci_onay_surumu", "onay_kayit_no", "onemli_hukumler_onay_tarihi",
@@ -265,17 +305,18 @@ class SozlesmeSerializer(serializers.ModelSerializer):
         from apps.abonelik import services
 
         version = getattr(self.instance, "sozlesme_surumu", CURRENT_VERSION)
-        if self.instance and self.instance.eczaci_onay_tarihi and version in SMS_VERSIONS:
+        if self.instance and (self.instance.eczaci_onay_tarihi or self.instance.islak_imza_url) and version in SMS_VERSIONS:
             changed = [field for field, value in attrs.items()
                        if field not in ("notlar", "ilk_fatura_odeme_tarihi") and value != getattr(self.instance, field)]
             if changed:
                 raise serializers.ValidationError({"detail": "Onaylanmış sözleşme değiştirilemez. Yeni sözleşme oluşturun."})
+        if self.instance and (self.instance.eczaci_onay_tarihi or self.instance.islak_imza_url):
+            if attrs.get("imza_tipi", self.instance.imza_tipi) != self.instance.imza_tipi:
+                raise serializers.ValidationError({"imza_tipi": "İmzalanmış belgenin yöntemi değiştirilemez."})
         if version=="LEGACY-ISLAK" and attrs.get("imza_tipi","ISLAK")!="ISLAK":
             raise serializers.ValidationError({"imza_tipi":"Bu revizyon ıslak imzalıdır."})
         if version in SMS_VERSIONS:
-            if attrs.get("imza_tipi", "DIJITAL") != "DIJITAL":
-                raise serializers.ValidationError({"imza_tipi": "Yeni ana sözleşme ve Ek-1 SMS ile onaylanır; Ek-2 ayrı ıslak imzalanır."})
-            attrs["imza_tipi"] = "DIJITAL"
+            attrs.setdefault("imza_tipi", getattr(self.instance, "imza_tipi", "DIJITAL"))
             grace = attrs.get("oteleme_ay", getattr(self.instance, "oteleme_ay", 0))
             if not 0 <= grace <= 6:
                 raise serializers.ValidationError({"oteleme_ay": "Kullanım bedeli en fazla 6 ay ötelenebilir."})
@@ -287,7 +328,7 @@ class SozlesmeSerializer(serializers.ModelSerializer):
             attrs["gercek_imza_tarihi"] = activation
             if attrs.get("tur", getattr(self.instance, "tur", "STANDART")) == "STANDART" and attrs.get("sozlesme_tipi_ay", getattr(self.instance, "sozlesme_tipi_ay", 24)) != 24:
                 raise serializers.ValidationError({"sozlesme_tipi_ay": "Ek-1 v2 sözleşme süresi 24 ay + ötelemedir."})
-            if "eczaci_sms_telefon" in attrs and attrs["eczaci_sms_telefon"]:
+            if attrs["imza_tipi"] == "DIJITAL" and attrs.get("eczaci_sms_telefon"):
                 from .contract_approval import normalize_mobile
                 attrs["eczaci_sms_telefon"] = normalize_mobile(attrs["eczaci_sms_telefon"])
             if attrs.get("odeme_iban"):
@@ -575,6 +616,7 @@ class SozlesmeTalebiCreateSerializer(serializers.ModelSerializer):
 class TalepKararSerializer(serializers.Serializer):
     """Admin talep kararı (YENI onayında tam sözleşme detayı girilebilir)."""
 
+    imza_tipi = serializers.ChoiceField(choices=Sozlesme.ImzaTipi.choices, required=False)
     onayla = serializers.BooleanField()
     ilk_fatura_odeme_tarihi = serializers.DateField(required=False, allow_null=True)
     eczane_unvani = serializers.CharField(required=False, allow_blank=True, max_length=255)

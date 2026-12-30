@@ -104,7 +104,7 @@ def test_yeni_dijital_onay_eski_metinle_yapilamaz(admin_client, eczane):
         "sozlesme_tipi_ay": 24, "baslangic_tarihi": str(timezone.localdate()),
         "imza_tipi": "DIJITAL", "sozlesme_surumu": "LEGACY"}, format="json")
     assert r.status_code == 201
-    assert r.data["sozlesme_surumu"] == "2026-12-13-v2.1"  # İstemci LEGACY seçerek SMS'i atlayamaz.
+    assert r.data["sozlesme_surumu"] == "2026-12-31-v3"  # İstemci LEGACY seçerek SMS'i atlayamaz.
     assert r.data["onay_gerekli"] is True
 
 

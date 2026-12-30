@@ -74,6 +74,8 @@ class Sozlesme(BaseModel):
     )
     baslangic_tarihi = models.DateField(help_text="Sözleşme başlangıç tarihi.")
     ilk_fatura_odeme_tarihi = models.DateField(null=True, blank=True)
+    # Önceki sürümlerde saklanan ancak kullanılmayan vadeler takvimi değiştirmesin.
+    ozel_fatura_takvimi = models.BooleanField(default=False, editable=False)
     oteleme_ay = models.PositiveSmallIntegerField(
         default=0,
         help_text="Kullanım bedeli öteleme süresi (ay). Bu süre kadar fatura kesilmez "
@@ -144,12 +146,15 @@ class Sozlesme(BaseModel):
     )
 
     class ImzaTipi(models.TextChoices):
-        DIJITAL = "DIJITAL", "Dijital İmza"
+        DIJITAL = "DIJITAL", "SMS onayı"
         ISLAK = "ISLAK", "Islak İmza"
 
+    cihaz_fiyatlari_snapshot = models.JSONField(default=dict, blank=True)
+    ek2_onay_kaniti = models.JSONField(default=dict, blank=True)
+    ek2_imza_tipi = models.CharField(max_length=8, choices=ImzaTipi.choices, default=ImzaTipi.ISLAK)
     imza_tipi = models.CharField(
         max_length=8, choices=ImzaTipi.choices, default=ImzaTipi.ISLAK,
-        help_text="Dijital (eczacı ekrandan onaylar) veya ıslak (taranıp yüklenir).",
+        help_text="SMS onayı veya ıslak imza.",
     )
     islak_imza_url = models.CharField(
         max_length=500, blank=True, default="",
@@ -235,12 +240,16 @@ class Sozlesme(BaseModel):
     @property
     def kullanim_bedeli_baslangic(self):
         """Ötelemesiz katılım ayı ücretsiz; ötelemede katılım ayı birinci aydır."""
-        from apps.abonelik.services import add_months
+        from apps.abonelik.services import PAYMENT_TERM, add_months
 
         if self.is_demo:
             return None
         if not self.oteleme_ay:
-            return add_months(self.baslangic_tarihi.replace(day=1), 1)
+            following = add_months(self.baslangic_tarihi.replace(day=1), 1)
+            if (self.ozel_fatura_takvimi and self.ilk_fatura_odeme_tarihi
+                    and self.ilk_fatura_odeme_tarihi - PAYMENT_TERM < following):
+                return self.baslangic_tarihi
+            return following
         return add_months(self.baslangic_tarihi, int(self.oteleme_ay) - 1)
 
     @property
@@ -553,6 +562,7 @@ class FiyatTanimi(BaseModel):
     sözleşme kendi tutarını kopyalar (tarihsel fiyat korunur). Tarihçe tutulur.
     """
 
+    cihaz_fiyatlari = models.JSONField(default=dict, blank=True)
     abonelik_bedeli = models.DecimalField(
         max_digits=12, decimal_places=2, default=Decimal("3900.00"),
         help_text="Aylık e-İSA abonelik (kullanım) bedeli (TL).",

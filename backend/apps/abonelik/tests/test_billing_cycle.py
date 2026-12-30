@@ -1,4 +1,4 @@
-"""Ücretsiz katılım ayı, öteleme ve sabit 15/25 fatura takvimi."""
+"""Ücretsiz katılım ayı, öteleme, varsayılan ve özel fatura takvimi."""
 import datetime as dt
 from decimal import Decimal
 
@@ -20,7 +20,7 @@ date = dt.date.fromisoformat
 def payload(monkeypatch, eczane):
     monkeypatch.setattr(timezone, "localdate", lambda *args, **kwargs: date("2027-03-01"))
     return dict(eczane=eczane.pk, baslangic_tarihi="2027-03-01", sozlesme_tipi_ay=24,
-                ilk_fatura_odeme_tarihi="2027-03-25", aylik_kullanim_bedeli="3100.00",
+                aylik_kullanim_bedeli="3100.00",
                 kdv_orani=20, tevkifat_orani="5/10")
 
 
@@ -86,7 +86,7 @@ def test_january_2_first_invoice_matches_form(admin_client, payload, monkeypatch
     assert preview(first)["yeni_tutar"] == str(first.tutar)
 
 
-def test_custom_due_cannot_change_fixed_calendar_or_paid_invoice(admin_client, payload):
+def test_custom_due_preserves_paid_invoice_and_signed_document(admin_client, payload):
     s = create(admin_client, payload)
     run(s, "2027-04-15")
     first = s.faturalar.get()
@@ -98,10 +98,16 @@ def test_custom_due_cannot_change_fixed_calendar_or_paid_invoice(admin_client, p
     assert result.status_code == 200, result.data
     s.refresh_from_db()
     first.refresh_from_db()
-    assert s.ilk_fatura_odeme_tarihi == date("2027-04-25")
+    assert s.ilk_fatura_odeme_tarihi == date("2027-06-30")
+    assert result.data["ilk_fatura_odeme_tarihi"] == "2027-06-30"
     assert bytes(s.ek1_docx_snapshot) == original
     assert first.durum == "ODENDI" and first.vade_tarihi == date("2027-04-25")
-    assert run(s, "2027-05-15") == 1
+    assert run(s, "2027-06-19") == 0
+    assert run(s, "2027-06-20") == 1
+    second = s.faturalar.exclude(pk=first.pk).get()
+    assert second.hizmet_baslangic == first.hizmet_bitis
+    assert second.vade_tarihi == date("2027-06-30")
+    assert (second.kullanim_tam_ay, second.kullanim_ek_gun) == (2, 19)
 
 
 def test_late_job_preserves_15_25_and_covers_all_paid_days(admin_client, payload):
@@ -111,8 +117,68 @@ def test_late_job_preserves_15_25_and_covers_all_paid_days(admin_client, payload
     assert rows[0].hizmet_baslangic == date("2027-02-01")
     assert all(a.hizmet_bitis == b.hizmet_baslangic for a, b in zip(rows, rows[1:]))
     assert rows[-1].hizmet_bitis == s.bitis_tarihi
-    assert all(f.kesim_tarihi.day == 15 and f.vade_tarihi.day == 25 for f in rows)
+    assert rows[0].kesim_tarihi == date("2027-03-01") and rows[0].vade_tarihi == date("2027-03-11")
+    assert all(f.kesim_tarihi.day == 15 and f.vade_tarihi.day == 25 for f in rows[1:])
     assert run(s, "2029-03-01") == 0
+
+
+def test_custom_due_single_prepaid_invoice_and_prorated_days(admin_client, payload):
+    payload["ilk_fatura_odeme_tarihi"] = "2027-03-25"
+    quote = admin_client.post(api + "fatura-onizleme/", payload, format="json").json()["fatura"]
+    assert quote["kesim_tarihi"] == "2027-03-15" and quote["matrah"] == "4500.00"
+    s = create(admin_client, payload)
+    html = contract_preview_html(s)[0]
+    assert "25.03.2027" in html and "10 takvim günü" in html
+    assert "başladığı ay ücretsizdir" not in html
+    assert run(s, "2027-03-14") == 0
+    assert run(s, "2027-03-15") == 1
+    invoice = s.faturalar.get()
+    assert (invoice.kullanim_tam_ay, invoice.kullanim_ek_gun, invoice.kullanim_baz_gun) == (1, 14, 31)
+    assert invoice.vade_tarihi == date("2027-03-25") and invoice.matrah == 4500
+    assert invoice.hizmet_bitis == date("2027-04-15")
+    assert run(s, "2027-03-15") == 0
+    assert run(s, "2027-04-15") == 1
+    assert s.faturalar.exclude(pk=invoice.pk).get().matrah == 3100
+
+
+@pytest.mark.parametrize("due", [None, "2026-12-19"])
+def test_past_pharmacy_contract(admin_client, payload, eczane, eczane_kimlik, due):
+    payload.pop("eczane")
+    payload.update(baslangic_tarihi="2026-10-31", ilk_fatura_odeme_tarihi=due)
+    quote = admin_client.post(api + "fatura-onizleme/", payload, format="json").json()["fatura"]
+    result = admin_client.post("/api/pharmacies/", {
+        **eczane_kimlik, "ad": "Geçmiş", "il": eczane.il_id, "ilce": eczane.ilce_id, "sozlesme": payload,
+    }, format="json")
+    assert result.status_code == 201, result.data
+    s = Sozlesme.objects.get(eczane_id=result.data["id"])
+    assert s.ilk_fatura_odeme_tarihi == date(due or "2026-11-25")
+    invoices = list(s.faturalar.order_by("hizmet_baslangic"))
+    assert invoices[0].hizmet_baslangic == date("2026-11-01")
+    assert len(invoices) == quote["fatura_sayisi"] > 1
+    assert sum(f.tutar for f in invoices) == Decimal(quote["toplam_tutar"])
+    assert all(f.kesim_tarihi == date("2027-03-01") and f.vade_tarihi == date("2027-03-11") for f in invoices)
+    assert run(s, "2027-03-01") == 0
+
+
+def test_month_end_custom_due_and_reset(admin_client, payload):
+    payload.update(ilk_fatura_odeme_tarihi="2028-01-31")
+    s = create(admin_client, payload)
+    cycles = services.kalan_kullanim_donemleri(s)
+    assert [next(cycles)["kesim_tarihi"] for _ in range(3)] == [
+        date("2028-01-21"), date("2028-02-19"), date("2028-03-21")]
+    url = f"{api}{s.pk}/"
+    assert admin_client.patch(url, {"notlar": "test"}, format="json").data["ilk_fatura_odeme_tarihi"] == "2028-01-31"
+    assert admin_client.patch(url, {"ilk_fatura_odeme_tarihi": None}, format="json").data["ilk_fatura_odeme_tarihi"] == "2027-04-25"
+    s.refresh_from_db()
+    assert not s.ozel_fatura_takvimi
+
+
+@pytest.mark.parametrize("due", ["2027-03-10", "2029-03-11"])
+def test_invalid_cut_rejected_in_preview_and_create(admin_client, payload, due):
+    payload["ilk_fatura_odeme_tarihi"] = due
+    for url in (api + "fatura-onizleme/", api):
+        response = admin_client.post(url, payload, format="json")
+        assert response.status_code == 400 and "ilk_fatura_odeme_tarihi" in response.data
 
 
 def test_unchanged_old_template_uses_original_terms(admin_client, payload):

@@ -61,7 +61,9 @@ Yönetici `GET /api/abonelik/sozlesmeler/{id}/belge-olustur/`, eczacı kendi kay
 - SuperAdmin, `POST /api/abonelik/faturalar/{id}/orijinal-pdf/` isteğinde `multipart/form-data` ile tek `belge` (PDF, en fazla 10 MB) ve güncel `surum` gönderir. Başarıda güncellenmiş fatura döner. Eski sürüm 409, geçersiz belge 400 döndürür.
 - SuperAdmin aynı adrese GET isteği gönderir. Eczacı yalnızca kendi eczanesi için `GET /api/abonelik/faturalarim/{id}/orijinal-pdf/` kullanır. Yanıt `application/pdf` ekidir. Başka eczaneye ait veya belgesiz faturada 404, depolama veya bütünlük hatasında 503 döner.
 
-## Ödeme takvimi (2026-12-13)
+## Ödeme takvimi (2026-12-31)
+
+`abonelik.0035` ile sunucunun yönettiği `ozel_fatura_takvimi` eklenir. Mevcut kayıtlar varsayılan takvimde kalır. `ilk_fatura_odeme_tarihi` yeni kayıtta boşsa veya PATCH ile null gönderilirse otomatik hesaplanır. Varsayılandan farklı tarih özel takvimi etkinleştirir. Kesim ücretli başlangıçtan önceyse, bitişe ulaştıysa veya dönem tamamen faturalanmışsa önizleme ve kayıt aynı alan için 400 döndürür.
 
 `abonelik.0028` ile `Sozlesme.ilk_fatura_odeme_tarihi` ve `Fatura.kullanim_tam_ay/kullanim_ek_gun/kullanim_baz_gun` eklenir. Kullanım faturası sözleşme ve hizmet başlangıcına göre tekildir. Yönetici `POST /api/abonelik/sozlesmeler/fatura-onizleme/` ile planı okur. Tarih doğrudan sözleşme, eczane kaydı, talep kararı ve PATCH üzerinden kaydedilebilir. Eczacı için `hesabim/` yanıtında `sonraki_fatura` vardır.
 
@@ -128,6 +130,8 @@ Yönetici `GET /api/abonelik/sozlesmeler/{id}/belge-olustur/`, eczacı kendi kay
 - Idle ses: idle_audio_enabled (default false), idle_audio_countdown_visible (default false), idle_audio_media_url, idle_audio_object_key, idle_audio_checksum, idle_audio_original_name, idle_audio_content_type
 - **kiosk_audio_assets:** merkezi, tekrar kullanılabilir ses kütüphanesi (object_key unique, checksum, özgün ad, MIME, aktif). Dosyalar storage'da `kiosk-audio/` altında tutulur.
 - **kiosk_idle_audios:** kiosk_id + audio_asset_id FK, dağıtım snapshot alanları ve sira; unique(kiosk, sira). 0012 tek-dosya alanları geriye uyumluluk için korunur.
+- **eczaneler** ek alanlar *(2026-12-31)*: ses_kapali (default false), ses_kapatma_nedeni.
+- **eczane_sesleri** *(2026-12-31, `pharmacies.0023` + `0025`)*: eczane_id FK, ad, object_key (unique), checksum, original_name, content_type, mod (`SAATLI`/`DONGU`/`IKISI`), araliklar JSON (`[{baslangic 0–23, bitis 1–24, adet 1–2×(bitis−baslangic)}]`), gunler JSON, aktif, engellendi, engel_nedeni. Eczane başına en fazla 5 (uygulama katmanında).
 - olusturulma_tarihi, guncellenme_tarihi
 - **device_id:** Kalici cihaz UUID, bootstrap sirasinda kilit (MAC spoofing onlenir)
 
@@ -512,13 +516,13 @@ Yönetici `GET /api/abonelik/sozlesmeler/{id}/belge-olustur/`, eczacı kendi kay
 
 ### Pharmacies Endpoints
 
-**GET /api/pharmacies/eczaneler/**
+**GET /api/pharmacies/** (eczane listesi)
 - Auth: JWT (SuperAdmin)
 - Response: `[{ "id": 1, "ad": "Merkez Eczane", "il": {...}, "ilce": {...}, "aktif": true }, ...]`
 
-**POST /api/pharmacies/eczaneler/**
+**POST /api/pharmacies/** (tek kayıt: `/api/pharmacies/{id}/`)
 - Auth: JWT (SuperAdmin)
-- Request: `{ "ad": "Yeni Eczane", "il_id": 1, "ilce_id": 5, "adres": "...", "sahip_adi": "...", "telefon": "...", "aktif": true }`
+- Zorunlu alanlar: `ad`, `il`, `ilce`, `adres`, `sahip_adi`, `tc_no`, `vergi_dairesi`, `vergi_no`, `telefon`, `eposta`. İsteğe bağlı: `banka_adi`, `iban`, `kep_adresi`, `eczane_kodu`, `aktif`, `sozlesme`.
 - Response: `{ "id": 2, ... }`
 
 **GET /api/pharmacies/kiosks/**
@@ -543,6 +547,20 @@ Yönetici `GET /api/abonelik/sozlesmeler/{id}/belge-olustur/`, eczacı kendi kay
 
 **POST /api/pharmacies/kiosks/{id}/remove-idle-audio/** *(2026-09-11)*
 - Auth: JWT (SuperAdmin); `{ "audio_id": 123 }` tek dosyayı, boş body tüm listeyi kaldırır. Storage nesnesini fiziksel olarak silmez.
+
+**GET/POST /api/pharmacies/me/sesler/** *(2026-12-31)*
+- Auth: JWT (paneli açık eczacı); yalnız kendi eczanesi. GET: `{ "en_fazla": 5, "gecerlilik_dakika": 30, "kapali": false, "kapatma_nedeni": "", "sesler": [{ id, ad, original_name, mod, araliklar, gunler, aktif, engellendi, engel_nedeni, yonetici_ekledi, olusturulma_tarihi }] }`.
+- POST multipart: `dosya` (MP3/WAV/OGG, 20 MB), `ad`, `mod`, `araliklar` (JSON metni; en fazla 6, çakışmaz), tekrarlı `gunler` (1–7), `aktif`. `SAATLI`/`IKISI` için en az bir aralık ve gün zorunlu. Sınır doluysa veya eczanenin sesleri kapalıysa 400. `engellendi` eczacı için salt okunurdur.
+- `PATCH/DELETE .../{id}/` (dosya hariç alanlar / kayıt + storage nesnesi), `GET .../{id}/dinle/` (dosya). Başka eczanenin sesi 404.
+
+**/api/pharmacies/eczane-sesleri/** *(2026-12-31)* — JWT (SuperAdmin)
+- `GET ?eczane=<id>`: `{ en_fazla, eczaneler: [{ id, ad, il_adi, ilce_adi, kapali, kapatma_nedeni, sesler }] }`. Filtresiz liste yalnız sesi olan veya kapatılmış eczaneleri döner.
+- `POST` multipart: eczacı yüklemesiyle aynı alanlar + `eczane`.
+- `PATCH .../{id}/` `{ engellendi, neden }`; `DELETE .../{id}/`; `GET .../{id}/dinle/`.
+- `PATCH .../eczane/{eczane_id}/` `{ kapali, neden }`. Engelleme ve kapatmada `neden` zorunludur.
+
+**`device_config.scheduled_audios[]`** (bootstrap + sync, additive)
+- `{ "id": "eczane-12", "media_url", "checksum", "original_name", "content_type", "times": ["09:00"], "days": [1], "grace_minutes": 30, "min_gap_minutes": 30, "valid_from": "ISO" }`. `times`, aralık ve adetten backend'de hesaplanır. `min_gap_minutes`, `idle_audio.files` içindeki eczacı seslerinde de bulunur. Döngüye katılan eczacı sesleri aynı `eczane-<id>` kimliğiyle `idle_audio.files` içindedir. Eski kiosk sürümleri `scheduled_audios` alanını yok sayar; yalnız döngü seslerini çalar.
 
 ---
 
@@ -694,25 +712,25 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 
 ### Products Endpoints
 
-**GET /api/products/kategoriler/**
+**GET /api/products/categories/**
 - Auth: JWT (SuperAdmin)
 - Response: `[{ "id": 1, "ad": "Uyku Sorunu", "slug": "uyku-sorunu", "ikon": "fa-bed", "hedef_cinsiyet": null, "hedef_yas_araliklari": [2, 3, 4], "aktif": true }, ...]`
 
-**POST /api/products/kategoriler/**
+**POST /api/products/categories/**
 - Auth: JWT (SuperAdmin)
-- Request: `{ "ad": "Enerji", "slug": "enerji", "ikon": "fa-bolt", "hedef_cinsiyet_id": null, "hedef_yas_araliklari": [], "aktif": true }`
+- Request: `{ "ad": "Enerji", "slug": "enerji", "ikon": "fa-bolt", "sira": 2, "hedef_cinsiyet": null, "hedef_yas_araliklari": [], "aktif": true }`
 - Response: `{ "id": 2, ... }`
 
-**GET /api/products/sorular/?kategori={kategori_id}**
+**GET /api/products/questions/?kategori={kategori_id}**
 - Auth: JWT (SuperAdmin)
 - Response: `[{ "id": 1, "kategori": 1, "metin": "Uykuya dalmakta zorluk çekiyor musunuz?", "sira": 1, "hedef_cinsiyet": null, "hedef_yas_araliklari": [] }, ...]`
 
-**POST /api/products/sorular/**
+**POST /api/products/questions/**
 - Auth: JWT (SuperAdmin)
-- Request: `{ "kategori_id": 1, "metin": "Gece uyanıyor musunuz?", "sira": 2, "hedef_cinsiyet_id": null, "hedef_yas_araliklari": [] }`
+- Request: `{ "kategori": 1, "metin": "Gece uyanıyor musunuz?", "sira": 2, "hedef_cinsiyet": null, "hedef_yas_araliklari": [] }`
 - Response: `{ "id": 2, ... }`
 
-**GET /api/products/danisma-kategorileri/**
+**GET /api/products/danisma/**
 - Auth: JWT (SuperAdmin)
 - Response: `[{ "id": 1, "ad": "Reçete Danışma", "slug": "recete-danisma", "ikon": "fa-prescription", "ust_kategori": null, "aktif": true }, ...]`
 
@@ -891,18 +909,16 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 
 **GET /api/kiosk/v1/ping/**
 - Auth: Kiosk (AppKey + MAC)
-- Response: `{ "playlist_version": 42, "current_time": "2026-06-05T10:30:00Z" }`
+- Response: `{ kiosk_id, date, playlist_version, updated_at, server_time, desired_playlist_version, applied_playlist_version, horizon_start, horizon_end, timezone }`
 
 **GET /api/kiosk/v1/sync/**
 - Auth: Kiosk (AppKey + MAC)
 - Response:
   ```json
   {
-    "kategoriler": [{ "id": 1, "ad": "...", ... }],
-    "sorular": [...],
-    "cevaplar": [...],
-    "etken_maddeler": [...],
-    "danisma_kategorileri": [...],
+    "kiosk_id": 12,
+    "generated_at": "...",
+    "lookups": { "cinsiyetler": [...], "yas_araliklari": [...], "iller": [...], "ilceler": [...] },
     "creatives": [{ "id": "uuid", "media_url": "...", ... }],
     "idle_contents": [{ "id": 1, "baslik": "...", "metin": "...", "aktif": true, "updated_at": "..." }],
     "device_config": {
@@ -923,24 +939,16 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
     }
   }
   ```
-- Body (optional, outbox push):
-  ```json
-  {
-    "sessions": [
-      {
-        "idempotency_key": "uuid",
-        "yas_araligi_id": 2,
-        "cinsiyet_id": 1,
-        "kategori_id": 5,
-        "hassas_akis": false,
-        "qr_kodu": "EISA-...",
-        "cevaplar": {...},
-        "onerilen_etken_maddeler": [...],
-        "tamamlandi": true
-      }
-    ]
-  }
-  ```
+- Kategori/soru verisi burada değil, `catalog/` yanıtındadır.
+
+**GET /api/kiosk/v1/catalog/**
+- Auth: Kiosk (AppKey + MAC)
+- Response: `{ kategoriler, etken_maddeler, danisma_kategorileri, lookups, kiosk_meta, barkod_logolar }`. Sorular ve cevaplar `kategoriler` içindedir.
+
+**POST /api/kiosk/v1/sessions/**
+- Auth: Kiosk (AppKey + MAC)
+- Request: `{ "items": [{ idempotency_anahtari, oturum_tipi, yas_araligi_kod, cinsiyet_kod, kategori_slug, danisma_kategorisi_id, danisma_kategorisi_slug, hassas_akis, qr_kodu, barkod_logo_id, cevaplar, onerilen_etken_maddeler, tamamlandi, olusturulma_tarihi }] }`
+- Response: `200` (hata varsa `207`) `{ results: [{ idempotency_key, status, qr_kodu }], errors: [{ index, idempotency_anahtari, errors }] }`
 
 **GET /api/kiosk/v1/playlist/?date=YYYY-MM-DD**
 - Auth: Kiosk (AppKey + MAC)
@@ -999,7 +1007,7 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
 - KioskSponsorship: `campaign_id`, `window_start`, `window_end`, `count`, `active_weekdays`, `start_date`, `end_date`, `is_active`
 - Creative: `id`, `campaign_id`, `media_url`, `duration_seconds`, `name`
 - Kategori: `id`, `ad`, `slug`, `ikon`, `hedef_cinsiyet`, `hedef_yas_araliklari` (array of IDs), `aktif`
-- Session (QR tarama): `id`, `qr_kodu` (8 karakter), `kiosk`, `yas_araligi`, `cinsiyet`, `kategori`, `cevaplar`, `cevap_detaylari`, `onerilen_etken_maddeler`, `onerilen_etken_madde_detaylari`, `danisma_*` alanları
+- Session (QR tarama): `id`, `qr_kodu` (9 karakter; eski kayıtlarda 8), `kiosk`, `yas_araligi`, `cinsiyet`, `kategori`, `cevaplar`, `cevap_detaylari`, `onerilen_etken_maddeler`, `onerilen_etken_madde_detaylari`, `danisma_*` alanları
 
 **Potential Mismatch:**
 - Backend → `hedef_yas_araliklari` (array of IDs) → Frontend expects labels? (Belirsiz)
@@ -1030,12 +1038,12 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
    - Breaking: entire system fails
 
 2. **Kiosk API Response Format:**
-  - `/api/kiosk/v1/sync/` response structure
+  - `/api/kiosk/v1/sync/` ve `/api/kiosk/v1/catalog/` response structure
   - `/api/kiosk/v1/playlist/` response structure
    - Breaking: kiosk cannot parse
 
 3. **Session Log Fields:**
-   - Required: `idempotency_key`, `yas_araligi_id`, `cinsiyet_id`, `kategori_id`, `qr_kodu`, `tamamlandi`
+   - Request alanları: yukarıdaki `POST /api/kiosk/v1/sessions/`
    - JSON fields: `cevaplar`, `onerilen_etken_maddeler`
    - Breaking: session logging fails
 
@@ -1074,7 +1082,7 @@ X-Kiosk-Build-Number: <BUILD_LABEL>  # örn: 2026.09.29+prod.17
    - Playlist üretimi atanan kiosklar için `sponsorship_engine` tarafından yapılır (homojen, deterministik).
 
 4. **Session QR response:**
-  - QR 8 karakterdir ve yalnızca merkezi backend'deki oturumu bulmak için kullanılır.
+  - QR 9 karakterdir (eski kayıtlarda 8) ve yalnızca merkezi backend'deki oturumu bulmak için kullanılır.
   - QR içine soru/cevap/kategori/etken madde payload'ı gömülmez.
   - Response, mevcut alanları bozmadan ek detay alanlarıyla normalize edilir.
 

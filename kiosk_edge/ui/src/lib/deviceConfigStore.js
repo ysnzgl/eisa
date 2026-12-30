@@ -13,6 +13,7 @@ export const DEFAULT_DEVICE_CONFIG = Object.freeze({
   idle_audio_duty_dates: [],
   idle_audio_countdown_visible: false,
   idle_audio: Object.freeze({ enabled: false, files: [], media_url: '', original_name: '' }),
+  scheduled_audios: [],
 });
 
 export const deviceConfig = writable(DEFAULT_DEVICE_CONFIG);
@@ -40,6 +41,7 @@ function normalize(payload = {}) {
       media_url: payload?.idle_audio?.media_url || '',
       original_name: payload?.idle_audio?.original_name || '',
     },
+    scheduled_audios: Array.isArray(payload.scheduled_audios) ? payload.scheduled_audios : [],
   };
 }
 

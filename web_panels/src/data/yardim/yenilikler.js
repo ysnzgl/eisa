@@ -10,6 +10,30 @@
  */
 export const YENILIKLER = [
   {
+    tarih: '2026-12-31',
+    baslik: 'Sözleşme ve Belgeler ekranı yenilendi',
+    metin: 'Belge listesi ve düzenleyici artık Abonelik ve Ödeme ekranıyla aynı tasarımı kullanıyor. Telefonda tüm belge sekmelerini iki sütunda görebilirsiniz.',
+    konu: 'sozlesme-belgeler',
+  },
+  {
+    tarih: '2026-12-31',
+    baslik: 'İlk fatura vadesi',
+    metin: 'Yeni eczanede ilk vade aktivasyon ve ötelemeye göre gelir. Tarihi sonradan değiştirebilir ve geçmiş tarihli sözleşmelerin fatura toplamını kaydetmeden görebilirsiniz.',
+    konu: 'abonelik-odeme',
+  },
+  {
+    tarih: '2026-12-31',
+    baslik: 'Kiosk Sesleri',
+    metin: 'Kendi seslerinizi yükleyip kiosklarınızda istediğiniz gün ve saatler arasında dilediğiniz kadar ya da diğer seslerle karışık çaldırabilirsiniz. En fazla 5 ses eklenebilir.',
+    konu: 'eczaci-kiosk-sesleri',
+  },
+  {
+    tarih: '2026-12-31',
+    baslik: 'Eczane Sesleri',
+    metin: 'Eczanelerin kiosklarında çaldırdığı kendi seslerini dinleyebilir, gerekçeyle engelleyebilir, silebilir veya eczane adına ses ekleyebilirsiniz.',
+    konu: 'eczane-sesleri',
+  },
+  {
     tarih: '2026-12-28',
     baslik: 'Her ekranda yardım',
     metin: 'Sol menünün altındaki "Yardım" düğmesi bulunduğunuz ekranın ne işe yaradığını ve işlemlerin adım adım nasıl yapıldığını gösterir. Tüm konular menüdeki "Yardım Merkezi"nde aranabilir.',

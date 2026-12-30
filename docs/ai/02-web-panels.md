@@ -21,13 +21,13 @@ Her ekranda yardım vardır ve içerik tek kaynaktan gelir: `src/data/yardim/`. 
 
 ## Sözleşme ve Belgeler (2026-12-28)
 
-Süper yönetici rotası `/admin/belgeler` üzerinden `BelgeMerkezi.vue` açılır. `BelgeEditor.vue` Tiptap ile bölüm bazında düzenleme sağlar. İlk manuel kayıttan sonra 20 saniye hareketsizlikte yeni taslak sürümü kaydedilir. Kesin sayfa sonlarını PDF önizlemesinde kontrol edin.
+Süper yönetici rotası `/admin/belgeler` üzerinden `BelgeMerkezi.vue` açılır. Liste ve düzenleyici ortak `eisa-page`, `eisa-panel`, `eisa-btn` ve `eisa-field` stillerini kullanır. Mobilde belge sekmeleri iki sütuna yerleşir. `BelgeEditor.vue` Tiptap ile bölüm bazında düzenleme sağlar. İlk manuel kayıttan sonra 20 saniye hareketsizlikte yeni taslak sürümü kaydedilir. Kesin sayfa sonlarını PDF önizlemesinde kontrol edin.
 
 Yönetici ve eczacı için ortak `SozlesmeMatbu.vue` içinde Ek-2 sekmesi her zaman görünür. Saklanmış tutanak yoksa açıklama gösterilir. Yazdırma sunucunun ürettiği PDF üzerinden yapılır. [Yayın ve revizyon adımları](../belge-merkezi.md).
 
-## Vade ve sözleşme arşivi (2026-12-13)
+## Vade ve sözleşme arşivi (2026-12-31)
 
-Yeni eczane ve yeni sözleşme formlarındaki varsayılan vade aktivasyon + öteleme + 10 gündür. Elle seçilen tarih korunur. Geçmiş başlangıçlarda kullanım faturalarının adedi ve toplamı gösterilir. Abonelik Yönetimi'nde Silinenler filtresi belge görüntüleme ve geri almayı açar.
+`SozlesmeForm.vue` yeni eczane, yeni sözleşme ve talep onayında aktivasyon ve ötelemeden ilk vadeyi önerir. Elle seçilen tarih düzenlemede korunur. “Varsayılana dön” otomatik hesabı yeniden açar. Geçmiş başlangıçlarda kullanım faturalarının adedi ve toplamı gösterilir. Sözleşmeler sekmesindeki Silinenler filtresi belge görüntüleme ve geri almayı açar.
 
 ## Orijinal fatura PDF’si (2026-12-13)
 
@@ -259,25 +259,19 @@ Tüm API çağrıları `axios` üzerinden `/api/*` endpoint'lerine yapılır.
 - `GET /api/lookups/yas-araliklari/`
 
 **Pharmacies API:**
-- `GET /api/pharmacies/eczaneler/`
-- `POST /api/pharmacies/eczaneler/`
-- `GET /api/pharmacies/eczaneler/{id}/`
-- `PUT /api/pharmacies/eczaneler/{id}/`
-- `DELETE /api/pharmacies/eczaneler/{id}/`
-- `GET /api/pharmacies/kiosklar/`
-- `POST /api/pharmacies/kiosklar/`
-- `PATCH /api/pharmacies/kiosklar/{id}/` → Kiosk güncelleme (ad, mac, aktif)
-- `PUT /api/pharmacies/kiosklar/{id}/`
-- `DELETE /api/pharmacies/kiosklar/{id}/`
+- `GET|POST /api/pharmacies/` → eczane listesi / oluşturma
+- `GET|PUT|PATCH|DELETE /api/pharmacies/{id}/`
+- `GET|POST /api/pharmacies/kiosks/`
+- `GET|PUT|PATCH|DELETE /api/pharmacies/kiosks/{id}/` (eczane değişikliği yalnız `transfer/` ile)
+- `GET|POST /api/pharmacies/cihazlar/`, `POST /api/pharmacies/cihazlar/{id}/eslestir/`
 - `GET /api/analytics/sessions/?qr_kodu={qr_kodu}` → QR ile session detayı
 
 **Products API:**
-- `GET /api/products/kategoriler/`
-- `POST /api/products/kategoriler/`
-- `GET /api/products/sorular/?kategori={id}`
-- `POST /api/products/sorular/`
-- `GET /api/products/danisma-kategorileri/`
-- `POST /api/products/danisma-kategorileri/`
+- `GET|POST /api/products/categories/`
+- `GET|POST /api/products/questions/?kategori={id}`
+- `GET|POST /api/products/answers/`
+- `GET|POST /api/products/ingredients/`, `/api/products/question-ingredients/`
+- `GET|POST /api/products/danisma/`
 
 **Sponsorluk API:**
 - `GET /api/campaigns/v2/campaigns/`
@@ -306,8 +300,9 @@ Tüm API çağrıları `axios` üzerinden `/api/*` endpoint'lerine yapılır.
 - `GET /api/campaigns/v2/playlists/day-stream/?kiosk=&date=` → yayındaki gerçek akış (read-only)
 
 **Analytics API:**
-- `GET /api/analytics/oturum-loglari/?kiosk={id}&start_date={date}&end_date={date}`
-- `GET /api/analytics/play-logs/?campaign={id}&kiosk={id}&start_date={date}`
+- `GET /api/analytics/sessions/?kiosk_id={id}&start_date={date}&end_date={date}`
+- `GET /api/analytics/campaign-impressions/?campaign_id={id}&kiosk_id={id}&start_date={date}`
+- `GET /api/analytics/admin-dashboard/`, `dashboard-series/`, `sessions/stats/`, `kiosk-activities/`, `kiosk-events/`
 
 ---
 
@@ -448,7 +443,7 @@ window.EISA_API_BASE_URL = 'http://localhost:8000';
 ### 4. QR Tarama (QrScan.vue)
 
 1. Eczacı → `/pharmacist/qr`
-2. Fiziksel barkod okuyucu (keyboard wedge) input'a 8 karakter QR yazar ve Enter gönderir.
+2. Fiziksel barkod okuyucu (keyboard wedge) input'a QR kodunu (9 karakter; eski kayıtlarda 8) yazar ve Enter gönderir.
 3. Kamera akışı kaldırılmıştır (getUserMedia/video/BarcodeDetector yoktur).
 4. `GET /api/analytics/sessions/?qr_kodu={qr_kodu}` çağrılır.
 5. Backend 400/403/404 durumlarını ayrıştırır; UI bunu ayrı mesajlarla gösterir.
@@ -465,8 +460,8 @@ window.EISA_API_BASE_URL = 'http://localhost:8000';
 3. Ortak `DashboardPeriodCharts`, bağımsız veri yükleyen dört `DashboardPeriodCard` bileşeninden oluşur: seçili ayın tüm günleri ile Pazartesi-Pazar haftanın tüm günlerini sıfır dolgulu gösterir. QR etkileşimleri Danışma sonucuna göre Bekleyen / Satış Yapılan / Satış Yapılmayan serileridir; etkileşim başlığında toplam rozeti bulunur. Satış grafikleri yalnız `SATIS_YAPILDI` oturumlarındaki Önerilen / Satılan etken madde çift serisini gösterir (`--eisa-turquoise` / `--eisa-red`). Admin masaüstünde başlığın altında İl ve Eczane picker'larından oluşan Analitik Filtresi bulunur: İl seçimi eczane listesini daraltır, boş filtre ise tüm veriyi gösterir. İlk satır dört KPI, ikinci satır ilk 10 kayıttan oluşan dört donut (kategori, satış eczanesi, satılan etken madde, önerilen etken madde) bulunur. Aylık analitik tam genişlikte üçüncü satırı kaplar; altında solda haftalık analitik, sağda dikey Son Eklenenler ve Sistem Durum panelleri yer alır. Her bar/donut kendi isteği, loading durumu ve giriş animasyonuyla çalışır. Dönem gezinmesi erişilebilir başlıklı FA ikonlarıyla yapılır; gelecek dönem kapalıdır. Haftalık başlık ve ikon navigasyonu tek satır kalır. Kategorisiz danışmanlık oturumları kategori donut'ına dahil edilmez.
    - Dört sabit başlık `Aylık Etkileşim`, `Aylık Satış`, `Haftalık Etkileşim`, `Haftalık Satış`tır. Etkileşim günü `tab=sessions`, satış günü `tab=sales` ile aynı gün başlangıç/bitiş filtresini Kiosk Hareketleri'ne taşır.
 4. API çağrıları:
-   - `GET /api/analytics/oturum-loglari/?start_date={date}&end_date={date}`
-   - `GET /api/analytics/play-logs/?start_date={date}&end_date={date}`
+   - `GET /api/analytics/admin-dashboard/` (yönetici), `GET /api/pharmacies/me/dashboard/` (eczacı)
+   - `GET /api/analytics/dashboard-series/?month={YYYY-MM}&week={date}`
 5. **Eczane Kiosk Listesi:**
    - Eczane filtresi ile kiosk listesi görüntüleme
    - Kiosk bilgileri: Ad, MAC adresi, Uygulama Anahtarı, Durum, Son Görülme
@@ -490,6 +485,19 @@ Her ses satırındaki çöp kutusu, ortak silme onayıyla sesi kütüphaneden ve
 - Idle Ses bölümünde “Mesai içi (08:00–19:00)” veya “Mesai dışı / 24 saat” seçilir. “Nöbet günlerinde çal” seçeneği, eczacının girdiği nöbet gününde mesai içi sınırını kaldırır.
 - Servis sözleşmesi: `PATCH /api/pharmacies/kiosks/{id}/`, `GET/POST .../idle-audio-library/` ve `POST .../{id}/set-idle-audios/`. Idle ses bölümündeki `Ses Süresi Görünür` seçeneği `idle_audio_countdown_visible` alanını yönetir; yalnız `true` iken kioskta geri sayım gösterilir.
 - Kampanya yönetimi ve edge'in teknik pull/push/ping/diagnostic aralıkları bu ekrana dahil değildir.
+
+### KioskSesleri — eczacının kendi sesleri *(2026-12-31)*
+
+- Rota `/pharmacist/sesler` (`views/pharmacist/KioskSesleri.vue`), servis `services/eczaneSesleri.js`, yardım konusu `eczaci-kiosk-sesleri`.
+- En fazla 5 ses (sınır API'den gelir). Her ses için "Seçtiğim saat aralıklarında", "Diğer seslerle karışık" veya "İkisi birden"; saatli seçeneklerde gün + saat aralığı + kaç kez. Adet listesi aralığın uzunluğuna göre daralır (saatte en fazla 2), altta hesaplanan çalma saatleri görünür. Dinle, Duraklat / Devam Ettir, Düzenle, Sil.
+- Dosya değiştirilemez; silinip yeniden yüklenir. Dinleme yetkili uçtan blob olarak alınır.
+- Yönetici engeli ve eczane kapatması gerekçesiyle gösterilir.
+- Ortak parçalar: `components/shared/SesFormu.vue`, `SesKarti.vue`, `lib/sesPlani.js`. `calmaSaatleri`, backend'deki `EczaneSesi.calma_saatleri` ile aynı dağıtımı yapmalıdır.
+
+### EczaneSesleri — yönetici denetimi *(2026-12-31)*
+
+- Rota `/admin/eczane-sesleri` (`views/admin/EczaneSesleri.vue`), menü Eczane & Kiosk, yardım konusu `eczane-sesleri`.
+- Eczane bazında liste; dinle, gerekçeyle engelle / engeli kaldır, sil, eczane adına ses ekle, gerekçeyle eczanenin seslerini kapat / aç. Sesi olmayan eczane, eczane seçicisiyle açılır. Çalma planı buradan düzenlenmez.
 
 ### Ortak UI kuralları
 - Global `vue-sonner` provider `top-center`, 22 px offset ve modal üstü z-index ile çalışır.

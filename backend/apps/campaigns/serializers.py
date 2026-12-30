@@ -220,7 +220,7 @@ class SponsorlukTarifesiSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SponsorlukTarifesi
-        fields = ("id", "kod", "ad", "tur", "tur_display", "min_cihaz", "max_cihaz",
+        fields = ("id", "kod", "ad", "tur", "tur_display", "min_cihaz", "max_cihaz", "tavan_cihaz", "ek_kreatif_bedeli",
                   "brut_bedel", "ucretlendirme", "kdv_orani", "gecerlilik_baslangic",
                   "gecerlilik_bitis", "aktif", "aciklama")
         extra_kwargs = {"kod": {"required": False}}
@@ -239,6 +239,12 @@ class SponsorlukTarifesiSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"max_cihaz": "Üst cihaz sınırı alt sınırdan küçük olamaz."})
         if start and end and end < start:
             raise serializers.ValidationError({"gecerlilik_bitis": "Bitiş başlangıçtan önce olamaz."})
+        cap = attrs.get("tavan_cihaz", getattr(self.instance, "tavan_cihaz", None))
+        mode = attrs.get("ucretlendirme", getattr(self.instance, "ucretlendirme", "SABIT"))
+        if cap is not None and (mode != "CIHAZ_BASI" or cap < min_cihaz or (max_cihaz and cap > max_cihaz)):
+            raise serializers.ValidationError({"tavan_cihaz": "Tavan, cihaz başı tarifede tanımlı aralıkta olmalıdır."})
+        if attrs.get("ek_kreatif_bedeli", 0) < 0:
+            raise serializers.ValidationError({"ek_kreatif_bedeli": "Bedel negatif olamaz."})
         if min_cihaz < 1:
             raise serializers.ValidationError({"min_cihaz": "Alt cihaz sınırı en az 1 olmalıdır."})
         if attrs.get("brut_bedel", getattr(self.instance, "brut_bedel", 0)) < 0:
@@ -362,10 +368,10 @@ class CampaignSerializer(serializers.ModelSerializer):
         adet = self.get_assigned_kiosk_count(obj)
         ucretlendirme = snapshot.get("ucretlendirme", SponsorlukTarifesi.Ucretlendirme.SABIT)
         bedel = Decimal(str(snapshot["brut_bedel"]))
-        toplam = bedel * adet if ucretlendirme == SponsorlukTarifesi.Ucretlendirme.CIHAZ_BASI else bedel
+        toplam = tarife_toplam(snapshot, adet)
         return {
             "ucretlendirme": ucretlendirme, "cihaz_sayisi": adet,
-            "brut_bedel": format(bedel, ".2f"), "toplam_tutar": format(toplam, ".2f"),
+            "brut_bedel": format(bedel, ".2f"), "toplam_tutar": format(toplam, ".2f") if toplam is not None else None,
             "kdv_orani": snapshot.get("kdv_orani", 20),
         }
 
@@ -377,6 +383,16 @@ class CampaignSerializer(serializers.ModelSerializer):
         attrs = tarife_dogrula(attrs, self.instance)
         self._plani_dogrula(attrs)
         return attrs
+
+
+def tarife_toplam(snapshot, adet):
+    bedel = Decimal(str(snapshot["brut_bedel"]))
+    if snapshot.get("ucretlendirme") != "CIHAZ_BASI":
+        return bedel
+    if snapshot.get("tavan_cihaz") and snapshot.get("max_cihaz") and adet > snapshot["max_cihaz"]:
+        # Above the agreed range the current list price must be selected.
+        return None
+    return bedel * min(adet, snapshot.get("tavan_cihaz") or adet)
 
 
 def tarife_dogrula(attrs, instance):
@@ -404,7 +420,8 @@ def tarife_dogrula(attrs, instance):
     if changed or not snapshot:
         attrs["tarife_snapshot"] = {
             "id": tarife.id, "kod": tarife.kod, "ad": tarife.ad, "tur": tarife.tur,
-            "min_cihaz": tarife.min_cihaz, "max_cihaz": tarife.max_cihaz,
+            "ek_kreatif_bedeli": str(tarife.ek_kreatif_bedeli),
+            "tavan_cihaz": tarife.tavan_cihaz, "min_cihaz": tarife.min_cihaz, "max_cihaz": tarife.max_cihaz,
             "brut_bedel": str(tarife.brut_bedel), "kdv_orani": tarife.kdv_orani,
             "ucretlendirme": tarife.ucretlendirme,
             "gecerlilik_baslangic": str(tarife.gecerlilik_baslangic),

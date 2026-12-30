@@ -136,6 +136,7 @@ const adminNavGroups = [
     { to: '/admin/regions',          icon: 'fa-map-location-dot', label: 'Bölge Tanımları' },
     { to: '/admin/device-inventory', icon: 'fa-boxes-stacked', label: 'Cihaz Tanımları' },
     { to: '/admin/kiosk-activities', icon: 'fa-wave-square', label: 'Kiosk Hareketleri' },
+    { to: '/admin/eczane-sesleri',   icon: 'fa-volume-high', label: 'Eczane Sesleri' },
   ] },
   { key: 'kiosk-icerik', title: 'Kiosk İçeriği', icon: 'fa-dna', items: [
     { to: '/admin/medical-logic',      icon: 'fa-dna',      label: 'Algoritma Editörü' },
@@ -176,6 +177,7 @@ const adminNavGroups = [
 const pharmacistNavItems = [
    { to: '/pharmacist',          exact: true, icon: 'fa-house',      label: 'Ana Sayfa' },
    { to: '/pharmacist/kiosk-activities',      icon: 'fa-display',    label: 'Kiosk Hareketleri' },
+   { to: '/pharmacist/sesler',                icon: 'fa-volume-high', label: 'Kiosk Sesleri' },
    { to: '/pharmacist/qr',                    icon: 'fa-qrcode',     label: 'QR Okutma' },
    { to: '/pharmacist/hesabim',               icon: 'fa-file-invoice-dollar', label: 'Hesabım ve Ödemeler', badgeKey: 'onayBekleyen' },
    { to: '/pharmacist/destek',                icon: 'fa-headset',    label: 'Görüş ve Destek' },

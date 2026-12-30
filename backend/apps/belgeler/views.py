@@ -1,4 +1,5 @@
 import hashlib
+import json
 import io
 import uuid
 from zipfile import BadZipFile, ZipFile
@@ -20,12 +21,13 @@ from apps.pharmacies.models import Eczane
 from apps.pharmacies.permissions import IsSuperAdmin
 from core_api.cookie_jwt import JWTCookieAuthentication
 
+from .approval import commercial_approval
 from .models import Dosya, OncekiSozlesme, SozlesmeBelgesi, Surum
 from .render import clean, pdf, picture, word
 from .revisions import activate, available_updates, distribute, eligible, protected, sponsor_drafts
 from .services import CATALOG, FIELDS, TOKEN, context, fill, preview_context
 
-DELIVERY = ["Hazırlandı", "Teslim bekliyor", "Islak imza bekliyor", "Tamamlandı"]
+DELIVERY = ["Hazırlandı", "Teslim bekliyor", "Islak imza bekliyor", "SMS onayı bekliyor", "Tamamlandı"]
 
 
 def check(condition, message):
@@ -146,7 +148,7 @@ class Center(Admin):
 
         docs = [
             info(d)
-            for d in Dosya.objects.defer("pdf", "word")
+            for d in Dosya.objects.defer("pdf", "word", "imzali_pdf")
             .annotate(latest=Max("surumler__no"))
             .order_by("-guncelleme")
         ]
@@ -191,6 +193,7 @@ class Center(Admin):
                     "sozlesme_surumu": c.sozlesme_surumu,
                     "baslangic_tarihi": c.baslangic_tarihi,
                     "eczaci_onay_tarihi": c.eczaci_onay_tarihi,
+                    "ek2_sms_onay": bool(c.ek2_onay_kaniti),
                     "ek2_islak_imza_url": c.ek2_islak_imza_url,
                     "islak_imza_url": c.islak_imza_url,
                     "imza_tipi": c.imza_tipi,
@@ -230,6 +233,12 @@ class Center(Admin):
     @transaction.atomic
     def post(self, request):
         p = request.data
+        if "signed" in request.FILES:
+            try:
+                p = json.loads(p["payload"])
+            except (ValueError, TypeError, KeyError):
+                raise ValidationError({"detail": "Geçersiz belge kaydı."})
+            check(isinstance(p, dict), "Geçersiz belge kaydı.")
         action = p.get("action")
         if action == "import":
             upload = request.FILES.get("file")
@@ -263,7 +272,7 @@ class Center(Admin):
             ))
         if action == "delivery":
             check(contract and p.get("state") in DELIVERY, "Teslim bilgisi eksik.")
-            check(p["state"] != "Tamamlandı" or contract.ek2_islak_imza_url, "Önce imzalı Ek-2’yi yükleyin.")
+            check(p["state"] != "Tamamlandı" or contract.ek2_islak_imza_url or contract.ek2_onay_kaniti, "Önce imzalı Ek-2’yi yükleyin.")
             link, _ = SozlesmeBelgesi.objects.get_or_create(sozlesme=contract)
             link.teslim = p["state"]
             link.gecmis = [
@@ -384,6 +393,18 @@ class Center(Admin):
             pharmacy=p.get("pharmacy"),
             title=title,
         )
+        if action in ("final", "accept"):
+            if offer:
+                check(data.get("terms"), "Kabul edilen ticari koşulları girin.")
+            rendered, missing = fill(data, context(contract, campaign))
+            check(not any(missing), "Eksik alanlar: " + ", ".join(sum(missing, [])))
+            send = p.get("sendCode") is True
+            if send:
+                check(latest and p.get("id") == d.pk, "SMS için önce taslağı kaydedin.")
+            proof, d.imzali_pdf = commercial_approval(request, p, rendered, send=send)
+            if send:
+                return Response(proof)
+            data["approval"] = proof
         d.baslik = title
         d.durum = {
             "save": "Taslak",
@@ -416,10 +437,6 @@ class Center(Admin):
                     rev, p.get("targets", []), p.get("expected", {}), p.get("overwrite")
                 )
         if action in ("final", "accept"):
-            if offer:
-                check(data.get("terms"), "Kabul edilen ticari koşulları girin.")
-            rendered, missing = fill(data, context(contract, campaign))
-            check(not any(missing), "Eksik alanlar: " + ", ".join(sum(missing, [])))
             ref = f"B{d.pk} / v{rev.no}"
             d.pdf, d.word = pdf(rendered, ref), word(rendered, ref)
             d.ozet = hashlib.sha256(d.pdf).hexdigest()
@@ -433,6 +450,9 @@ class Detail(Admin):
         d = get_object_or_404(Dosya, pk=pk)
         fmt = request.query_params.get("format_name")
         if fmt:
+            if fmt == "signed":
+                check(d.kilitli and d.imzali_pdf, "İmzalı PDF bulunamadı.")
+                return file(d.imzali_pdf, "pdf", f"imzali-{pk}")
             check(fmt in ("pdf", "docx") and d.kilitli, "Arşiv kopyası yok.")
             return file(d.pdf if fmt == "pdf" else d.word, fmt, f"belge-{pk}")
         history = d.surumler.order_by("-no")

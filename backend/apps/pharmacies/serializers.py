@@ -3,6 +3,8 @@ import re
 
 from rest_framework import serializers
 
+from apps.core.iban import IbanField
+
 from .models import Eczane, FizikselCihaz, Kiosk, KioskAudioAsset, KioskEczaneAtama, KioskIdleAudio, KioskProvisioningRequest
 
 
@@ -23,6 +25,7 @@ class EczaneSerializer(serializers.ModelSerializer):
     zorunludur; model tarafında eski kayıtlar için boş bırakılabilir durumdadır.
     """
 
+    iban = IbanField(required=False, allow_blank=True, max_length=34)
     il_adi = serializers.CharField(source="il.ad", read_only=True)
     ilce_adi = serializers.CharField(source="ilce.ad", read_only=True)
     vergi_dairesi_adi = serializers.CharField(source="vergi_dairesi.ad", read_only=True, default="")
@@ -47,8 +50,11 @@ class EczaneSerializer(serializers.ModelSerializer):
             "vergi_dairesi",
             "vergi_dairesi_adi",
             "vergi_no",
+            "banka_adi",
+            "iban",
             "telefon",
             "eposta",
+            "kep_adresi",
             "eczane_kodu",
             "aktif",
             "olusturulma_tarihi",

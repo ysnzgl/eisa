@@ -1,5 +1,7 @@
 > ⚠️ **TARİHSEL / GEÇERSİZ (superseded).** Bu belge eski PlacementEngine V2 önkoşullarına aittir. DOOH sistemi 2026-10-16'da cihaz (kiosk) bazlı `KioskSponsorship` modeline yeniden tasarlandı. Güncel ve bağlayıcı tasarım: **docs/ai/08-dooh-advertising.md (2026-10-16)**. Bu dosya yalnız tarihçe için saklanır.
 
+> **Tarihsel doküman.** Burada geçen scheduler, placement engine ve kota modülleri koddan kaldırıldı. Güncel davranış: [08-dooh-advertising.md](08-dooh-advertising.md).
+
 # FAZ 2 ÖNKOŞULLAR — TAMAMLANMA RAPORU
 
 **Son Güncelleme:** 2026-07-22 04:47 UTC+3  

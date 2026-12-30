@@ -2,6 +2,7 @@
 
 import base64
 import io
+import re
 from html import escape
 from pathlib import Path
 from threading import RLock
@@ -10,7 +11,7 @@ import nh3
 from docx import Document
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Mm, Pt
+from docx.shared import Mm, Pt, RGBColor
 from lxml import html
 from PIL import Image as Raster
 from pypdf import PdfWriter
@@ -21,6 +22,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
+    HRFlowable,
     Image,
     PageBreak,
     Paragraph,
@@ -33,6 +35,9 @@ from reportlab.platypus.doctemplate import LayoutError
 from rest_framework.exceptions import ValidationError
 
 LOCK = RLock()
+LOGO = Path(__file__).with_name("logo.png")
+LOGO_WIDTH_MM = 22.225  # Word header width (800100 EMU)
+
 for suffix in ("", "-Bold", "-Oblique", "-BoldOblique"):
     pdfmetrics.registerFont(
         TTFont("Eisa" + suffix, str(Path(__file__).parent / "fonts" / f"DejaVuSans{suffix}.ttf"))
@@ -81,7 +86,10 @@ def clean(source):
         tags=TAGS,
         url_schemes={"data"},
         attributes={"img": {"src"}, "*": {"style", "data-condition"}, "td": {"colspan"}, "th": {"colspan"}, "table": {"data-border"}},
-        filter_style_properties={"text-align", "font-size", "font-family"},
+        filter_style_properties={
+            "text-align", "font-size", "font-family", "border-top", "border-bottom",
+            "color", "background-color", "margin-top", "margin-bottom", "margin-left", "text-indent",
+        },
     )
 
 
@@ -94,38 +102,94 @@ def blocks(source):
             yield node
 
 
-def chunks(node, styles=()):
-    if node.tag == "br":
-        yield "\n", styles
-    if node.text:
-        yield node.text, styles
-    for child in node:
-        if child.tag == "p" and child.getprevious() is not None:
-            yield "\n", styles
-        yield from chunks(child, (*styles, child.tag))
-        if child.tail:
-            yield child.tail, styles
+def css(node):
+    rules = {}
+    for rule in node.get("style", "").split(";"):
+        key, _, value = rule.partition(":")
+        rules[key.strip().lower()] = value.strip()
+    return rules
 
 
-def runs(node):
+def css_color(value):
+    if re.fullmatch(r"#[a-fA-F0-9]{6}", value):
+        return value
+    match = re.fullmatch(r"rgb\((\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})\)", value)
+    if match:
+        return "#" + "".join(f"{min(int(v), 255):02x}" for v in match.groups())
+
+
+def points(value, default, minimum=0, maximum=144):
+    if re.fullmatch(r"\d{1,3}(?:\.\d+)?pt", value):
+        return max(minimum, min(maximum, float(value[:-2])))
+    return default
+
+
+def indents(node):
+    attrs = css(node)
+    left = points(attrs.get("margin-left", ""), 0)
+    first = attrs.get("text-indent", "")
+    offset = points(first.removeprefix("-"), 0)
+    return left, -min(offset, left) if first.startswith("-") else offset
+
+
+def runs(node, styles=frozenset(), attrs=None):
+    attrs = {**(attrs or {}), **css(node)}
+    styles = styles | {node.tag}
     if node.tag == "li":
         parent = node.getparent()
-        yield (f"{parent.index(node) + 1}. " if parent.tag == "ol" else "• "), False, False, False
-    for value, styles in chunks(node):
-        yield value, bool({"strong", "b"} & set(styles)), bool({"em", "i"} & set(styles)), "u" in styles
+        yield (f"{parent.index(node) + 1}. " if parent.tag == "ol" else "• "), styles, attrs
+    if node.tag == "br":
+        yield "\n", styles, attrs
+    if node.text:
+        yield node.text, styles, attrs
+    for child in node:
+        if child.tag == "p" and child.getprevious() is not None:
+            yield "\n", styles, attrs
+        yield from runs(child, styles, attrs)
+        if child.tail:
+            yield child.tail, styles, attrs
 
 
-def style(node):
-    attrs = dict(k.strip().lower().split(":", 1) for k in node.get("style", "").split(";") if ":" in k)
+def style(node, cell):
+    attrs = css(node)
+    if cell and node.find("p") is not None:
+        attrs.update(css(node.find("p")))
     align = {"center": 1, "right": 2, "justify": 4}.get(
-        attrs.get("text-align", "").strip(), 1 if node.tag == "h1" else 0
+        attrs.get("text-align"), 1 if node.tag == "h1" else 0
     )
-    size = {"h1": 14, "h2": 11, "h3": 10}.get(node.tag, 9.5)
-    try:
-        size = max(7, min(30, float(attrs["font-size"].strip().removesuffix("pt"))))
-    except (KeyError, ValueError):
-        pass
-    return align, size
+    size = 8 if cell else {"h1": 14, "h2": 11, "h3": 10}.get(node.tag, 9.5)
+    return (align, points(attrs.get("font-size", ""), size, 1),
+            points(attrs.get("margin-top", ""), 7 if node.tag.startswith("h") else 0),
+            points(attrs.get("margin-bottom", ""), 0 if cell else 5))
+
+
+def family(attrs):
+    name = attrs.get("font-family", "").strip("'\"")
+    if name.lower() == "serif":
+        return "Times New Roman"
+    return name if re.fullmatch(r"[\w -]{1,64}", name) else "Arial"
+
+
+def shade(element, bg):
+    if bg:
+        fill = OxmlElement("w:shd")
+        fill.set(qn("w:fill"), bg[1:])
+        element.append(fill)
+
+
+def paragraph_borders(node):
+    for rule in node.get("style", "").split(";"):
+        name, _, value = rule.partition(":")
+        if name.strip() not in ("border-top", "border-bottom"):
+            continue
+        # Browsers serialize hex colors as rgb() when the editor saves HTML.
+        match = re.fullmatch(
+            r"(\d{1,2}(?:\.\d+)?|\.\d+)pt\s+solid\s+(?:#([a-fA-F0-9]{6})|rgb\((\d{1,3}),\s*(\d{1,3}),\s*(\d{1,3})\))",
+            value.strip(),
+        )
+        if match:
+            color = match[2] or "".join(f"{min(int(v), 255):02x}" for v in match.groups()[2:])
+            yield name.strip().split("-")[1], max(.25, min(12, float(match[1]))), color
 
 
 def rows(node):
@@ -143,9 +207,11 @@ def word(data, ref="", *, template=False):
     sec.page_width, sec.page_height = Mm(210), Mm(297)
     sec.left_margin = sec.right_margin = Mm(19)
     sec.top_margin = sec.bottom_margin = Mm(23)
+    sec.header_distance = Mm(9)
     heading = sec.header.paragraphs[0]
-    heading.add_run().add_picture(str(Path(__file__).with_name("logo.png")), width=Mm(23))
-    heading.add_run("   " + data["header"] + "    " + ref).font.size = Pt(9)
+    heading.add_run().add_picture(str(LOGO), width=Mm(LOGO_WIDTH_MM))
+    label = "" if data["header"] == "e-isa" else data["header"]
+    heading.add_run("   " + label + "    " + ref).font.size = Pt(9)
     foot = sec.footer.paragraphs[0]
     foot.text = data["footer"] + "     •     Sayfa "
     field = OxmlElement("w:fldSimple")
@@ -167,15 +233,35 @@ def word(data, ref="", *, template=False):
         if template and node.get("data-condition"):
             bookmark_id += 1
             mark(p, f"eisa_condition_{node.get('data-condition')}_{bookmark_id}")
-        align, size = style(node)
+        align, size, before, after = style(node, cell)
         p.alignment = 3 if align == 4 else align
-        p.paragraph_format.space_after = Pt(3 if cell else 6)
+        left, offset = indents(node)
+        p.paragraph_format.left_indent = Pt(left)
+        p.paragraph_format.first_line_indent = Pt(offset)
+        p.paragraph_format.space_before = Pt(before)
+        p.paragraph_format.space_after = Pt(after)
         p.paragraph_format.keep_with_next = node.tag.startswith("h")
-        for value, b, i, u in runs(node):
+        edges = OxmlElement("w:pBdr")
+        for side, width, color in paragraph_borders(node):
+            edge = OxmlElement("w:" + side)
+            edge.set(qn("w:val"), "single")
+            edge.set(qn("w:sz"), str(round(width * 8)))
+            edge.set(qn("w:color"), color)
+            edges.append(edge)
+        if len(edges):
+            p._p.get_or_add_pPr().append(edges)
+        for value, tags, attrs in runs(node):
             r = p.add_run(value)
-            r.bold, r.italic, r.underline = b or node.tag.startswith("h"), i, u
-            r.font.size = Pt(8 if cell else size)
-            r.font.name = "Times New Roman" if "serif" in node.get("style", "").lower() else "Arial"
+            r.bold = bool(tags & {"strong", "b"}) or node.tag.startswith("h")
+            r.italic, r.underline = bool(tags & {"em", "i"}), "u" in tags
+            r.font.strike = "s" in tags
+            r.font.size = Pt(points(attrs.get("font-size", ""), size, 1))
+            r.font.name = family(attrs)
+            ink = css_color(attrs.get("color", ""))
+            if ink:
+                r.font.color.rgb = RGBColor.from_string(ink[1:])
+            if not cell or attrs.get("background-color") != css(node).get("background-color"):
+                shade(r._r.get_or_add_rPr(), css_color(attrs.get("background-color", "")))
 
     for idx, source in enumerate(data["parts"]):
         if idx:
@@ -204,6 +290,7 @@ def word(data, ref="", *, template=False):
                 for row in grid:
                     cells = table.add_row().cells
                     for cell, element in zip(cells, row):
+                        shade(cell._tc.get_or_add_tcPr(), css_color(css(element).get("background-color", "")))
                         fill(cell.paragraphs[0], element, True)
             elif node.tag == "hr":
                 doc.add_page_break()
@@ -216,39 +303,47 @@ def word(data, ref="", *, template=False):
 
 def paragraph(node, cell=False):
     heading = node.tag.startswith("h")
-    align, size = style(node)
-    size = 8 if cell else size
+    align, size, before, after = style(node, cell)
     text = ""
-    for value, b, i, u in runs(node):
+    left, offset = indents(node)
+    largest = size
+    for value, tags, attrs in runs(node):
         value = escape(value).replace("\n", "<br/>")
-        for tag, active in (("b", b), ("i", i), ("u", u)):
+        for tag, active in (("b", heading or tags & {"strong", "b"}), ("i", tags & {"em", "i"}),
+                            ("u", "u" in tags), ("strike", "s" in tags)):
             if active:
                 value = f"<{tag}>{value}</{tag}>"
-        text += value
-    name = "Serif" if "serif" in node.get("style", "").lower() else "Eisa"
+        name = "Serif" if family(attrs).lower() in ("times new roman", "georgia", "cambria") else "Eisa"
+        pt = points(attrs.get("font-size", ""), size, 1)
+        largest = max(largest, pt)
+        ink = css_color(attrs.get("color", "")) or "#000000"
+        bg = css_color(attrs.get("background-color", ""))
+        back = f' backColor="{bg}"' if bg and not cell else ""
+        text += f'<font name="{name}" size="{pt}" color="{ink}"{back}>{value}</font>'
     return Paragraph(
         text or "&#160;",
         ParagraphStyle(
             "eisa",
-            fontName=name + "-Bold" if heading else name,
+            fontName="Eisa",
             fontSize=size,
-            leading=size * 1.4,
+            leading=largest * 1.3,
+            leftIndent=left,
+            firstLineIndent=offset,
             alignment=align,
-            textColor=colors.HexColor("#103753" if heading else "#162638"),
-            spaceBefore=7 if heading else 0,
-            spaceAfter=0 if cell else 5,
+            spaceBefore=before,
+            spaceAfter=after,
             keepWithNext=heading,
             allowOrphans=0,
         ),
     )
 
 
-def pdf(data, ref=""):
+def pdf(data, ref="", *, title=""):
     out = io.BytesIO()
     doc = SimpleDocTemplate(
         out,
         pagesize=A4,
-        title=ref or "e-isa",
+        title=title or ref or "e-isa",
         author="e-isa",
         topMargin=23 * mm,
         bottomMargin=22 * mm,
@@ -261,16 +356,14 @@ def pdf(data, ref=""):
         canvas.setFillColorRGB(0.04, 0.26, 0.35)
         canvas.setFont("Eisa-Bold", 11)
         canvas.drawImage(
-            str(Path(__file__).with_name("logo.png")), 19 * mm, 280 * mm, 26 * mm, 8.67 * mm, mask="auto"
+            str(LOGO), 19 * mm, 279 * mm, LOGO_WIDTH_MM * mm, 9.525 * mm,
+            preserveAspectRatio=True, mask="auto"
         )
         if data["header"] != "e-isa":
             canvas.setFont("Eisa-Bold", 8)
             canvas.drawString(48 * mm, 282 * mm, data["header"][:38])
         canvas.setFont("Eisa", 8)
         canvas.drawRightString(191 * mm, 281 * mm, ref[:55])
-        canvas.setStrokeColorRGB(0.13, 0.54, 0.54)
-        for y in (278, 18):
-            canvas.line(19 * mm, y * mm, 191 * mm, y * mm)
         canvas.drawString(19 * mm, 12 * mm, data["footer"][:82])
         canvas.drawRightString(191 * mm, 12 * mm, f"Sayfa {doc.page}")
         canvas.restoreState()
@@ -296,10 +389,14 @@ def pdf(data, ref=""):
                     ("TOPPADDING", (0, 0), (-1, -1), 5),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
                 ]
+                for y, row in enumerate(grid):
+                    for x, element in enumerate(row):
+                        bg = css_color(css(element).get("background-color", ""))
+                        if bg:
+                            formatting.append(("BACKGROUND", (x, y), (x, y), colors.HexColor(bg)))
                 if node.get("data-border") != "none":
                     formatting.extend([
                         ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#afc3ce")),
-                        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e7f2f4")),
                     ])
                 if "İmza" in node.text_content() or "İMZA" in node.text_content():
                     formatting.append(("BOTTOMPADDING", (0, -1), (-1, -1), 35))
@@ -316,7 +413,16 @@ def pdf(data, ref=""):
                     ]
                 )
             else:
-                story.append(paragraph(node))
+                lines = {
+                    side: HRFlowable(width="100%", thickness=width, color=colors.HexColor("#" + color))
+                    for side, width, color in paragraph_borders(node)
+                }
+                if "top" in lines:
+                    story.append(lines["top"])
+                if node.text_content() or not lines:
+                    story.append(paragraph(node))
+                if "bottom" in lines:
+                    story.append(lines["bottom"])
     with LOCK:
         try:
             doc.build(story, onFirstPage=frame, onLaterPages=frame)

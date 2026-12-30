@@ -357,6 +357,9 @@ def generate_contract_docx(sozlesme, kind: str, *, fresh=False) -> tuple[bytes, 
             return bytes(snapshot), sozlesme.belge_eksikleri.get(kind, [])
     if sozlesme.sozlesme_surumu in SMS_VERSIONS:
         name = "e-isa_Eczane_Sozlesmesi_Ek1_v2.docx" if kind == "EK1" else "e-isa_Teslim_Tutanagi_Ek2_v2.docx"
+        from .contract_versions import CURRENT_VERSION
+        if sozlesme.sozlesme_surumu == CURRENT_VERSION:
+            name = name.replace("_v2.", "_v3.")
         template = Path(settings.BASE_DIR) / "contract_templates" / name
         if not template.is_file():
             raise ContractTemplateError(f"{kind} v2 şablonu bulunamadı.")
@@ -387,20 +390,93 @@ def docx_preview_html(content, *, template=False):
     with ZipFile(io.BytesIO(content)) as archive:
         root = ET.fromstring(archive.read("word/document.xml"))
 
+        styles = {}
+        base = []
+        defaults = {}
+        if "word/styles.xml" in archive.namelist():
+            xml = archive.read("word/styles.xml")
+            if b"<!DOCTYPE" in xml:
+                raise ValueError("Invalid Word styles")
+            style_root = ET.fromstring(xml)
+            base = style_root.findall("w:docDefaults/w:rPrDefault", NS)
+            for item in style_root.findall("w:style", NS):
+                key = item.get(f"{{{W}}}styleId")
+                styles[key] = item
+                if item.get(f"{{{W}}}default") in ("1", "true"):
+                    defaults[item.get(f"{{{W}}}type")] = key
+
+    def val(element, default=None):
+        return element.get(f"{{{W}}}val", default) if element is not None else default
+
+    def inherited(node, path, kind):
+        key = val(node.find(path, NS), defaults.get(kind))
+        seen = set()
+        while key in styles and key not in seen and len(seen) < 32:
+            seen.add(key)
+            yield styles[key]
+            key = val(styles[key].find("w:basedOn", NS))
+
+    def setting(sources, path):
+        for source in sources:
+            element = source.find(path, NS)
+            if element is not None:
+                return element
+        return None
+
+    def typography(sources):
+        props = {}
+        color = val(setting(sources, "w:rPr/w:color"), "")
+        if re.fullmatch("[0-9a-fA-F]{6}", color):
+            props["color"] = "#" + color
+        elif color == "auto":
+            props["color"] = "#000000"
+        size = val(setting(sources, "w:rPr/w:sz"), "")
+        if size.isdigit() and 2 <= int(size) <= 300:
+            props["font-size"] = f"{int(size)/2:g}pt"
+        fonts = setting(sources, "w:rPr/w:rFonts")
+        if fonts is not None:
+            family = fonts.get(f"{{{W}}}ascii") or fonts.get(f"{{{W}}}hAnsi", "")
+            if re.fullmatch(r"[\w -]{1,64}", family):
+                props["font-family"] = family
+        shading = setting(sources, "w:rPr/w:shd")
+        if shading is not None:
+            fill = shading.get(f"{{{W}}}fill", "")
+            if re.fullmatch("[0-9a-fA-F]{6}", fill):
+                props["background-color"] = "#" + fill
+        return props
+
+    def marked(fragment, marks):
+        for tag in marks:
+            if tag.startswith("style="):
+                fragment = f"<span {tag}>{fragment}</span>"
+            else:
+                fragment = f"<{tag}>{fragment}</{tag}>"
+        return fragment
+
     def bookmark(node):
         return next((item.get(f"{{{W}}}name", "") for item in node.findall("./w:bookmarkStart", NS)
                      if item.get(f"{{{W}}}name", "").startswith("eisa_")), "")
 
+    breaks = {f"{{{W}}}br": "\n", f"{{{W}}}tab": "\u2002"}
+
     def paragraph(node):
+        parents = list(inherited(node, "w:pPr/w:pStyle", "paragraph"))
+        common = typography(parents + base)
         runs = []
         for run in node.findall(".//w:r", NS):
-            raw = "".join(item.text or "" if item.tag == f"{{{W}}}t" else "\n"
-                          for item in run.iter() if item.tag in (f"{{{W}}}t", f"{{{W}}}br"))
+            raw = "".join(
+                (item.text or "") if item.tag == f"{{{W}}}t" else breaks[item.tag]
+                for item in run.iter() if item.tag == f"{{{W}}}t" or item.tag in breaks
+            )
             marks = []
-            for prop, tag in (("b", "strong"), ("i", "em")):
-                setting = run.find(f"./w:rPr/w:{prop}", NS)
-                if setting is not None and setting.get(f"{{{W}}}val", "1") not in ("0", "false", "off"):
+            sources = [run, *inherited(run, "w:rPr/w:rStyle", "character"), *parents, *base]
+            for prop, tag in (("b", "strong"), ("i", "em"), ("u", "u"), ("strike", "s")):
+                flag = setting(sources, "w:rPr/w:" + prop)
+                if flag is not None and val(flag, "1") not in ("0", "false", "off", "none"):
                     marks.append(tag)
+            extra = ";".join(f"{k}:{v}" for k, v in typography(sources).items() if common.get(k) != v)
+            if extra:
+                marks.append(f'style="{extra}"')
             runs.append((raw, marks))
 
         # Keep the surrounding formatting but emit a single unbroken placeholder.
@@ -408,35 +484,61 @@ def docx_preview_html(content, *, template=False):
         tokens = iter(re.finditer(r"{{[^{}\n]*}}", plain) if template else ())
         token = next(tokens, None)
         pieces = []
+        token_marks = []
         offset = 0
         for raw, marks in runs:
             end = offset + len(raw)
             while offset < end:
                 if token and token.start() <= offset:
                     if token.start() == offset:
-                        pieces.append(html.escape(token.group()))
+                        token_marks = [] if token.group()[2:].lstrip().startswith("tablo.") else marks
+                    token_marks = [tag for tag in token_marks if tag in marks]
                     offset = min(end, token.end())
                     if offset == token.end():
+                        pieces.append(marked(html.escape(token.group()), token_marks))
                         token = next(tokens, None)
                 else:
                     stop = min(end, token.start()) if token else end
                     fragment = html.escape(plain[offset:stop]).replace("\n", "<br>")
-                    for tag in marks:
-                        fragment = f"<{tag}>{fragment}</{tag}>"
-                    pieces.append(fragment)
+                    pieces.append(marked(fragment, marks))
                     offset = stop
         text = "".join(pieces)
-        if not text.strip():
-            return ""
-        align = node.find("./w:pPr/w:jc", NS)
-        align = align.get(f"{{{W}}}val", "left") if align is not None else "left"
+        sources = [node, *parents]
+        align = val(setting(sources, "w:pPr/w:jc"))
+        align = "justify" if align == "both" else align
         align = align if align in ("left", "right", "center", "justify") else "left"
+        css = [f"text-align:{align}"]
+        for side in ("top", "bottom"):
+            edge = setting(sources, "w:pPr/w:pBdr/w:" + side)
+            if val(edge) in (None, "none", "nil"):
+                continue
+            color = edge.get(f"{{{W}}}color", "")
+            color = color if re.fullmatch("[0-9a-fA-F]{6}", color) else "000000"
+            width = max(2, min(96, int(edge.get(f"{{{W}}}sz", "8")))) / 8
+            css.append(f"border-{side}:{width:g}pt solid #{color}")
+        if not text.strip() and len(css) == 1:
+            return ""
+        css.extend(f"{k}:{v}" for k, v in common.items())
+        indent = setting(sources, "w:pPr/w:ind")
+        if indent is not None:
+            for attr, name in (("left", "margin-left"), ("hanging", "text-indent"), ("firstLine", "text-indent")):
+                amount = indent.get(f"{{{W}}}{attr}", "")
+                if amount.isdigit():
+                    pt = min(144, int(amount) / 20)
+                    css.append(f"{name}:{-pt if attr == 'hanging' else pt:g}pt")
+        for side, attr in (("top", "before"), ("bottom", "after")):
+            for source in sources:
+                spacing = source.find("w:pPr/w:spacing", NS)
+                amount = spacing.get(f"{{{W}}}{attr}", "") if spacing is not None else ""
+                if amount.isdigit():
+                    css.append(f"margin-{side}:{min(144, int(amount)/20):g}pt")
+                    break
         condition = ""
         if template:
             match = re.fullmatch(r"eisa_condition_(tahsis|pesin|vadeli|oteleme)_\d+", bookmark(node))
             if match:
                 condition = f' data-condition="{match[1]}"'
-        return f'<p style="text-align:{align}"{condition}>{text}</p>'
+        return f'<p style="{";".join(css)}"{condition}>{text}</p>'
 
     def table(node):
         rows = []
@@ -446,7 +548,10 @@ def docx_preview_html(content, *, template=False):
                 span = cell.find("./w:tcPr/w:gridSpan", NS)
                 colspan = int(span.get(f"{{{W}}}val", "1")) if span is not None else 1
                 body = "".join(paragraph(p) for p in cell.findall("./w:p", NS))
-                cells.append(f'<td colspan="{colspan}">{body}</td>')
+                shade = cell.find("./w:tcPr/w:shd", NS)
+                fill = shade.get(f"{{{W}}}fill", "") if shade is not None else ""
+                bg = f' style="background-color:#{fill}"' if re.fullmatch("[0-9a-fA-F]{6}", fill) else ""
+                cells.append(f'<td colspan="{colspan}"{bg}>{body}</td>')
             rows.append("<tr>" + "".join(cells) + "</tr>")
         edges = node.findall("./w:tblPr/w:tblBorders/*", NS)
         hidden = edges and all(edge.get(f"{{{W}}}val") in ("none", "nil") for edge in edges)
@@ -467,6 +572,7 @@ def docx_preview_html(content, *, template=False):
             elif node.tag == f"{{{W}}}tbl":
                 sections[-1].append(table(node))
         return ["".join(section) for section in sections]
-    rendered = "".join(paragraph(node) if node.tag == f"{{{W}}}p" else table(node)
+    rendered = "".join("<hr>" if node.find(".//w:br[@w:type='page']", NS) is not None and not node.findall(".//w:t", NS)
+                       else paragraph(node) if node.tag == f"{{{W}}}p" else table(node)
                        if node.tag == f"{{{W}}}tbl" else "" for node in body)
     return '<article class="sz-contract sz-official-document">' + rendered + "</article>"

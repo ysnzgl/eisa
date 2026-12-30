@@ -26,6 +26,19 @@ const downloading = ref(false);
 const smsOnay = computed(() => isSmsContract(props.sozlesme?.sozlesme_surumu));
 const official = computed(() => belgeSeti.value || smsOnay.value || props.sozlesme?.sozlesme_surumu === '2026-EK1');
 const belgeHash = ref('');
+const deliverySms = ref(false);
+const deliveryApproved = ref('');
+const deliveryBusy = ref(false);
+const deliveryTab = computed(() => belgeTuru.value === 'EK2');
+const approvalVisible = computed(() => deliveryTab.value
+  ? props.role === 'eczaci' && deliverySms.value && !deliveryApproved.value
+  : smsOnay.value && props.showApproveButton && !props.sozlesme?.eczaci_onay_tarihi
+    && (!props.sozlesme.imza_tipi || props.sozlesme.imza_tipi === 'DIJITAL'));
+function approvalData() {
+  return deliveryTab.value
+    ? { belge_turu: 'EK2', belge_hash: belgeHash.value, teslim_okundu: true }
+    : { belge_hash: belgeHash.value, onemli_hukumler_okundu: true };
+}
 const onemliHukumler = ref(false);
 const smsKod = ref('');
 const smsGonderiliyor = ref(false);
@@ -61,7 +74,9 @@ async function fetchMetin() {
     belgeSeti.value = !!data.belge_seti;
     belgeSurumu.value = data.belge_surumu || '';
     eksikAlanlar.value = data.eksik_alanlar || [];
-    if (belgeTuru.value === 'EK1') {
+    deliverySms.value = !!data.ek2_sms;
+    deliveryApproved.value = data.ek2_onay || '';
+    if (belgeTuru.value === 'EK1' || data.ek2_sms) {
       if (belgeHash.value !== (data.belge_hash || '')) resetApproval();
       belgeHash.value = data.belge_hash || '';
     }
@@ -72,7 +87,7 @@ async function fetchMetin() {
 }
 
 watch(() => props.sozlesme?.id, () => { resetApproval(); belgeTuru.value = 'EK1'; fetchMetin(); });
-watch(belgeTuru, fetchMetin);
+watch(belgeTuru, () => { resetApproval(); deliverySms.value = false; deliveryApproved.value = ''; fetchMetin(); });
 onMounted(fetchMetin);
 
 async function download() {
@@ -96,9 +111,7 @@ async function sendCode() {
   const current = ++smsRequestNumber;
   smsGonderiliyor.value = true; smsHata.value = '';
   try {
-    const { data } = await requestContractCode(props.sozlesme.id, {
-      belge_hash: belgeHash.value, onemli_hukumler_okundu: true,
-    });
+    const { data } = await requestContractCode(props.sozlesme.id, approvalData());
     if (current !== smsRequestNumber) return;
     smsGonderildi.value = true; smsTelefon.value = data.telefon; smsKod.value = '';
     tekrarSaniye.value = data.tekrar_gonder_saniye || 60;
@@ -108,9 +121,18 @@ async function sendCode() {
   finally { if (current === smsRequestNumber) smsGonderiliyor.value = false; }
 }
 
-function approve() {
+async function approve() {
   if (!onemliHukumler.value || !/^\d{6}$/.test(smsKod.value) || loading.value || error.value) return;
-  emit('approve', { kod: smsKod.value, belge_hash: belgeHash.value, onemli_hukumler_okundu: true });
+  const payload = { kod: smsKod.value, ...approvalData() };
+  if (!deliveryTab.value) return emit('approve', payload);
+  if (deliveryBusy.value) return;
+  deliveryBusy.value = true;
+  try {
+    await http.post(`/api/abonelik/sozlesmelerim/${props.sozlesme.id}/onayla/`, payload);
+    resetApproval();
+    await fetchMetin();
+  } catch (e) { smsHata.value = humanError(e); }
+  finally { deliveryBusy.value = false; }
 }
 
 const pdfUrl = ref('');
@@ -156,20 +178,24 @@ async function yazdir(kind) {
     <div v-else-if="loading" class="empty-row">Yükleniyor…</div>
     <div v-else-if="error" class="eisa-error-banner" role="alert">{{ error }}<button class="eisa-btn eisa-btn-ghost eisa-btn--sm" @click="fetchMetin">Tekrar dene</button></div>
     <!-- Backend tarafından güvenli üretilen sözleşme HTML'i -->
-    <div v-else class="matbu-body sz-contract" v-html="html"></div>
+    <div v-else class="matbu-body sz-contract">
+      <img src="../../assets/belge-logo.png" alt="e-isa" class="matbu-logo" />
+      <div v-html="html"></div>
+    </div>
     <details v-if="official && eksikAlanlar.length" class="matbu-missing"><summary>Tamamlanması gereken alanlar ({{ eksikAlanlar.length }})</summary><ul><li v-for="field in eksikAlanlar" :key="field">{{ field }}</li></ul></details>
     <p v-if="smsHata" class="eisa-error-banner" role="alert">{{ smsHata }}</p>
 
-    <div v-if="smsOnay && showApproveButton && !sozlesme?.eczaci_onay_tarihi && belgeTuru === 'EK1'" class="matbu-footer">
-      <p class="matbu-note">Ana sözleşme ve Ek-1'i, özellikle Bölüm J'de ayrıca belirtilen hükümleri okuyun. Onay kodu kayıtlı cep telefonunuza gönderilir.</p>
-      <label class="matbu-ack"><input v-model="onemliHukumler" type="checkbox" :disabled="loading || !!error || approving" /> Önemli hükümleri okudum, anladım ve kabul ediyorum (Ek-1 Bölüm J).</label>
+    <p v-if="deliveryTab && deliveryApproved">Teslim tutanağı SMS ile onaylandı.</p>
+    <div v-if="approvalVisible" class="matbu-footer">
+      <p v-if="!deliveryTab" class="matbu-note">Ana sözleşme ve Ek-1'i, özellikle Bölüm J'de ayrıca belirtilen hükümleri okuyun. Onay kodu kayıtlı cep telefonunuza gönderilir.</p>
+      <label class="matbu-ack"><input v-model="onemliHukumler" type="checkbox" :disabled="loading || !!error || approving" /> {{ deliveryTab ? 'Teslim tutanağını okudum ve onaylıyorum.' : 'Önemli hükümleri okudum, anladım ve kabul ediyorum (Ek-1 Bölüm J).' }}</label>
       <div class="matbu-sms">
         <button class="eisa-btn eisa-btn-ghost" :disabled="!onemliHukumler || loading || !!error || smsGonderiliyor || tekrarSaniye > 0 || approving" @click="sendCode">
           {{ smsGonderiliyor ? 'Gönderiliyor…' : tekrarSaniye > 0 ? `Tekrar gönder (${tekrarSaniye} sn)` : smsGonderildi ? 'Yeni SMS Kodu Gönder' : 'SMS Kodu Gönder' }}
         </button>
         <template v-if="smsGonderildi">
           <label class="eisa-form-row"><span class="eisa-field-label">{{ smsTelefon }} numarasına gönderilen kod (5 dakika geçerli)</span><input v-model="smsKod" class="eisa-field" aria-label="SMS doğrulama kodu" inputmode="numeric" autocomplete="one-time-code" maxlength="6" :disabled="approving" /></label>
-          <button class="eisa-btn eisa-btn-cta" :disabled="!onemliHukumler || !/^\d{6}$/.test(smsKod) || approving || loading || !!error" @click="approve">{{ approving ? 'Onaylanıyor…' : 'SMS Koduyla Onayla' }}</button>
+          <button class="eisa-btn eisa-btn-cta" :disabled="!onemliHukumler || !/^\d{6}$/.test(smsKod) || approving || deliveryBusy || loading || !!error" @click="approve">{{ approving ? 'Onaylanıyor…' : 'SMS Koduyla Onayla' }}</button>
         </template>
       </div>
     </div>
@@ -196,6 +222,7 @@ async function yazdir(kind) {
 .matbu-body :deep(.sz-official-document img) { max-width:100%; max-height:100mm; margin:auto; }
 .matbu-body :deep(.sz-official-document table) { width:100%; border-collapse:collapse; }
 .matbu-body :deep(.sz-official-document td),.matbu-body :deep(.sz-official-document th) { border:1px solid #c9d5df; padding:4px; overflow-wrap:anywhere; vertical-align:top; }
+.matbu-logo { width: 22.225mm; height: auto; margin-bottom: 4mm; }
 .matbu-body { padding: 0 .25rem; max-height: 55vh; overflow-y: auto; font-size: .85rem; line-height: 1.55; color: #374151; }
 .matbu-footer { border-top:1px dashed #E5E7EB; padding-top:1rem; margin-top:1rem; text-align:center; }
 .matbu-note { font-size:.82rem; color:#6B7280; line-height:1.5; margin-bottom:.75rem; }
@@ -203,7 +230,7 @@ async function yazdir(kind) {
 .matbu-sms { display:flex; flex-wrap:wrap; align-items:end; gap:.75rem; margin-top:1rem; }
 
 .matbu-body :deep(h1) { font-size:1.05rem; text-align:center; margin:0 0 .3rem; color:#1F2937; }
-.matbu-body :deep(h2) { font-size:.85rem; font-weight:700; margin:1rem 0 .3rem; border-bottom:1px solid #E5E7EB; padding-bottom:.2rem; color:#1F2937; }
+.matbu-body :deep(h2) { font-size:.85rem; font-weight:700; margin:1rem 0 .3rem; color:#1F2937; }
 .matbu-body :deep(h3) { font-size:.82rem; font-weight:700; margin:.75rem 0 .3rem; color:#374151; }
 .matbu-body :deep(.sz-head) { text-align:center; border-bottom:2px solid #1F2937; padding-bottom:.75rem; margin-bottom:1rem; }
 .matbu-body :deep(.sz-no) { font-size:.72rem; color:#6B7280; }

@@ -34,7 +34,10 @@ export function mapPharmacyFromApi(p) {
     vergiDairesi: p.vergi_dairesi ?? null,
     vergiDairesiAdi: p.vergi_dairesi_adi ?? '',
     vergiNo: p.vergi_no ?? '',
+    bankaAdi: p.banka_adi ?? '',
+    iban: p.iban ?? '',
     telefon: p.telefon ?? '',
+    kepAdresi: p.kep_adresi ?? '',
     eposta: p.eposta ?? '',
     eczaneKodu: p.eczane_kodu ?? '',
     kioskCount: p.kiosk_sayisi ?? 0,
@@ -50,9 +53,12 @@ function mapPharmacyToApi(data) {
   if (data.owner     !== undefined) out.sahip_adi   = data.owner;
   if (data.tcNo      !== undefined) out.tc_no        = data.tcNo;
   if (data.vergiDairesi !== undefined) out.vergi_dairesi = data.vergiDairesi;
+  if (data.bankaAdi !== undefined) out.banka_adi = data.bankaAdi;
+  if (data.iban !== undefined) out.iban = data.iban;
   if (data.vergiNo   !== undefined) out.vergi_no     = data.vergiNo;
   if (data.adres     !== undefined) out.adres        = data.adres;
   if (data.telefon   !== undefined) out.telefon      = data.telefon;
+  if (data.kepAdresi !== undefined) out.kep_adresi = data.kepAdresi;
   if (data.eposta    !== undefined) out.eposta       = data.eposta;
   if (data.eczaneKodu !== undefined) out.eczane_kodu = data.eczaneKodu || null;
   if (data.isActive  !== undefined) out.aktif        = data.isActive;

@@ -43,7 +43,7 @@ from apps.pharmacies.auth import (
     normalize_mac,
     verify_provision_hmac,
 )
-from apps.pharmacies.models import Kiosk, KioskProvisioningRequest
+from apps.pharmacies.models import EczaneSesi, Kiosk, KioskProvisioningRequest
 from apps.products.services import build_catalog_payload
 
 from .mixins import KioskAPIView
@@ -75,6 +75,46 @@ def _parse_date(raw):
 
 # â”€â”€ Bootstrap / Provisioning â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+def _sesleri_harmanla(yonetici: list[dict], eczane: list[dict]) -> list[dict]:
+    """Iki listeyi kendi siralarini koruyarak donguye esit araliklarla dagitir."""
+    konumlu = [
+        ((index + 0.5) / len(liste), oncelik, index, ses)
+        for oncelik, liste in enumerate((yonetici, eczane))
+        for index, ses in enumerate(liste)
+    ]
+    konumlu.sort(key=lambda item: item[:3])
+    return [{**item[3], "order": order} for order, item in enumerate(konumlu)]
+
+
+def _eczane_sesleri_payload(kiosk: Kiosk, request=None) -> tuple[list[dict], list[dict]]:
+    """Eczacinin aktif sesleri: (donguye katilanlar, saatli calanlar)."""
+    dongu, saatli = [], []
+    for ses in EczaneSesi.objects.filter(
+        eczane_id=kiosk.eczane_id, eczane__ses_kapali=False, aktif=True, engellendi=False,
+    ):
+        path = reverse("kiosk_api:kiosk-media", kwargs={"object_key": ses.object_key})
+        dosya = {
+            "id": f"eczane-{ses.pk}",
+            "media_url": request.build_absolute_uri(path) if request is not None else path,
+            "checksum": ses.checksum,
+            "original_name": ses.original_name,
+            "content_type": ses.content_type,
+            "min_gap_minutes": EczaneSesi.EN_AZ_ARA_DAKIKA,
+        }
+        if ses.dongude:
+            dongu.append(dosya)
+        if ses.saatli:
+            saatli.append({
+                **dosya,
+                "times": ses.calma_saatleri,
+                "days": ses.gunler,
+                "grace_minutes": EczaneSesi.GECERLILIK_DAKIKA,
+                # Kayittan onceki saatler, ses gec senkronlansa bile calinmaz.
+                "valid_from": ses.guncellenme_tarihi.isoformat(),
+            })
+    return dongu, saatli
+
+
 def _device_config_payload(kiosk: Kiosk, request=None) -> dict:
     audio_files = []
     for audio in kiosk.idle_audio_files.all():
@@ -100,6 +140,11 @@ def _device_config_payload(kiosk: Kiosk, request=None) -> dict:
             "content_type": kiosk.idle_audio_content_type,
             "order": 0,
         })
+    # Kioskun "Ses Aktif" ayari yalniz yonetici seslerini kapsar.
+    dongu_sesleri, saatli_sesler = _eczane_sesleri_payload(kiosk, request)
+    audio_enabled = bool((kiosk.idle_audio_enabled and audio_files) or dongu_sesleri)
+    if dongu_sesleri:
+        audio_files = _sesleri_harmanla(audio_files if kiosk.idle_audio_enabled else [], dongu_sesleri)
     first = audio_files[0] if audio_files else {}
     duty_dates = []
     if kiosk.idle_audio_play_on_duty:
@@ -122,7 +167,7 @@ def _device_config_payload(kiosk: Kiosk, request=None) -> dict:
         "idle_audio_duty_dates": duty_dates,
         "idle_audio_countdown_visible": kiosk.idle_audio_countdown_visible,
         "idle_audio": {
-            "enabled": bool(kiosk.idle_audio_enabled and audio_files),
+            "enabled": audio_enabled,
             "files": audio_files,
             # Eski edge surumleri ilk dosyayi kullanmaya devam edebilir.
             "media_url": first.get("media_url", ""),
@@ -130,6 +175,7 @@ def _device_config_payload(kiosk: Kiosk, request=None) -> dict:
             "original_name": first.get("original_name", ""),
             "content_type": first.get("content_type", ""),
         },
+        "scheduled_audios": saatli_sesler,
     }
 
 
@@ -509,6 +555,8 @@ class KioskMediaProxyView(KioskAPIView):
         if object_key.startswith("kiosk-audio/"):
             owns_audio = object_key == self.kiosk.idle_audio_object_key or self.kiosk.idle_audio_files.filter(
                 object_key=object_key
+            ).exists() or EczaneSesi.objects.filter(
+                eczane_id=self.kiosk.eczane_id, object_key=object_key
             ).exists()
             if not owns_audio:
                 return Response({"detail": "Medya bulunamadı."}, status=status.HTTP_404_NOT_FOUND)

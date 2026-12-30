@@ -166,7 +166,7 @@ export const YONETICI_YONETIM_KONULARI = [
     grup: 'Yönetim',
     roller: ['superadmin'],
     rota: '/admin/belgeler',
-    ozet: 'Eczane sözleşmesi, sponsorluk belgesi, fiyat teklifi ve teslim tutanağı şablonlarını düzenlediğiniz, bu şablonlardan belge hazırladığınız ve sözleşmelerin belge durumunu izlediğiniz ekran. Yayınlama ve revizyon adımları "Belge yayını ve revizyonlar" konusundadır.',
+    ozet: 'Üstteki özet kartlarına tıklayarak ilgili listeyi açabilirsiniz. Eczane sözleşmesi, sponsorluk belgesi, fiyat teklifi ve teslim tutanağı şablonlarını düzenlediğiniz, bu şablonlardan belge hazırladığınız ve sözleşmelerin belge durumunu izlediğiniz ekran. Yayınlama ve revizyon adımları "Belge yayını ve revizyonlar" konusundadır.',
     nasil: [
       {
         soru: 'Bir şablon nasıl düzenlenir?',

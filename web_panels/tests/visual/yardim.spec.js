@@ -74,7 +74,7 @@ test('eczacı (mobil): üst çubuktaki yardım düğmesi ve yalnız eczacı konu
   await page.getByRole('dialog').getByRole('link', { name: 'Yardım Merkezi' }).click();
   await expect(page).toHaveURL(/\/pharmacist\/yardim#eczaci-nobet-takvimi$/);
   await page.getByRole('button', { name: 'Tüm konular' }).click();
-  await expect(page.locator('.yardim-kart')).toHaveCount(9);
+  await expect(page.locator('.yardim-kart')).toHaveCount(10);
   await expect(page.getByText('Abonelik ve Ödeme')).toHaveCount(0);
   await capture(page, testInfo, 'yardim-mobil-merkez.png');
 });

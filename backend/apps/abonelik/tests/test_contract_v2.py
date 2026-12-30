@@ -82,12 +82,12 @@ def test_v2_fixed_contract_tables_and_separate_money_free_delivery(v2):
     assert v2.eczaci_sms_telefon == '+905321234567'
     from django.conf import settings
     from pathlib import Path
-    source = _xml((Path(settings.BASE_DIR) / 'contract_templates/e-isa_Eczane_Sozlesmesi_Ek1_v2.docx').read_bytes())
+    source = _xml((Path(settings.BASE_DIR) / 'contract_templates/e-isa_Eczane_Sozlesmesi_Ek1_v3.docx').read_bytes())
     filled = _xml(bytes(v2.ek1_docx_snapshot))
     source_tables, tables = source.findall('.//w:tbl', NS), filled.findall('.//w:tbl', NS)
-    # Fiyat matrisi, katkı payı ve bölge tablosu birebir aynı kalır.
+    # Katkı payı ve bölge tablosu birebir aynı kalır.
     assert len(tables) == len(source_tables) == 9
-    for index in (1, 5, 6):
+    for index in (5, 6):
         assert ET.tostring(tables[index]) == ET.tostring(source_tables[index])
     original_body = source.find('./w:body', NS)
     filled_body = filled.find('./w:body', NS)
@@ -95,9 +95,17 @@ def test_v2_fixed_contract_tables_and_separate_money_free_delivery(v2):
         text = ''.join(t.text or '' for t in old.findall('.//w:t', NS))
         if text.startswith('EK-1'):
             break
-        assert ET.tostring(old) == ET.tostring(new)
+        if '{{' not in text:
+            assert ET.tostring(old) == ET.tostring(new)
     html, missing = contract_preview_html(v2)
     assert not missing
+    from apps.belgeler.services import CATALOG
+    from lxml.html import fromstring
+    for source_html in (html, CATALOG["eczane"]["parts"][0]):
+        text = fromstring("<div>" + source_html + "</div>").text_content()
+        assert text.index("16.5 Sponsor") < text.index("16.6 Eczane") < text.index("MADDE 17")
+        assert "Eczane’de çalınmasından Eczane sorumludur" in text
+        assert "sorumluluk Madde 16.6’da düzenlenmiştir" in text
     assert 'MADDE 26' in html and '2.500,00 TL' in html and v2.odeme_iban in html
     assert '2 nüsha olarak düzenlenmiş ve imza altına alınmıştır' not in html
     assert v2.cihaz_planlari.get().toplam_tutar == Decimal('50500.00')
@@ -235,7 +243,7 @@ def test_ek2_upload_does_not_bypass_sms(v2, admin_client, monkeypatch):
     assert v2.gercek_imza_tarihi == v2.baslangic_tarihi
 
 
-@pytest.mark.parametrize('data', [{'oteleme_ay': 7}, {'depozito': '-1'}, {'gercek_imza_tarihi': '2020-01-01'}, {'imza_tipi': 'ISLAK'}])
+@pytest.mark.parametrize('data', [{'oteleme_ay': 7}, {'depozito': '-1'}, {'gercek_imza_tarihi': '2020-01-01'}, {'imza_tipi': 'GECERSIZ'}])
 def test_v2_constraints(v2, admin_client, data):
     assert admin_client.patch(f'/api/abonelik/sozlesmeler/{v2.pk}/', data, format='json').status_code == 400
 
@@ -299,3 +307,86 @@ def test_new_draft_content_is_html_escaped(v2, admin_client, pharmacist):
     assert response.status_code == 200
     html = client.get(f'/api/abonelik/sozlesmelerim/{v2.pk}/metin/').data['html']
     assert '<img' not in html and '&lt;img' in html
+
+
+@pytest.mark.parametrize("method", ["EIMZA", "MOBIL"])
+def test_unavailable_methods_only_in_text(admin_client, v2, method):
+    text, _ = contract_preview_html(v2)
+    assert "mobil imza veya e-imza" in text and "birinin kullanılması yeterlidir" in text
+    url = f"/api/abonelik/sozlesmeler/{v2.pk}/"
+    assert admin_client.patch(url, {"imza_tipi": method}, format="json").status_code == 400
+    assert admin_client.post(url + "islak-imza-yukle/", {
+        "belge_turu": "EK2", "imza_tipi": method, "belge": SimpleUploadedFile("test.pdf", b"%PDF-test")
+    }).status_code == 400
+
+
+def test_wet_contract_approval(admin_client, v2, pharmacist, monkeypatch):
+    method = "ISLAK"
+    url = f"/api/abonelik/sozlesmeler/{v2.pk}/"
+    updated = admin_client.patch(url, {"imza_tipi": method}, format="json")
+    assert updated.status_code == 200, updated.data
+    assert updated.data["imza_tipi"] == method and not updated.data["onay_gerekli"]
+    v2.refresh_from_db()
+    assert pharmacist[1].post(f"/api/abonelik/sozlesmelerim/{v2.pk}/onay-kodu/", _payload(v2), format="json").status_code == 400
+    storage = MagicMock()
+    storage.upload_file.return_value = "sozlesmeler/imza.pdf"
+    monkeypatch.setattr("apps.core.services.storage_service.StorageService", lambda: storage)
+    def upload():
+        return admin_client.post(url + "islak-imza-yukle/", {
+            "belge": SimpleUploadedFile("imza.pdf", b"%PDF-test", content_type="application/pdf")})
+    assert upload().status_code == 200
+    assert upload().status_code == 400
+    assert admin_client.patch(url, {"imza_tipi": "DIJITAL"}, format="json").status_code == 400
+    v2.refresh_from_db()
+    assert v2.imza_tipi == method and not v2.eczaci_onay_tarihi and v2.islak_imza_url
+
+
+def test_delivery_code_is_independent(admin_client, v2, pharmacist, sms):
+    from apps.sirket.models import SirketProfili
+    SirketProfili.objects.update_or_create(sabit_anahtar="EISA", defaults={"ticari_unvan": "Test AŞ"})
+    path = f"/api/abonelik/sozlesmeler/{v2.pk}/teslim-formu/"
+    info = admin_client.get(path).data
+    data = dict(info["form"], version=0, imza_tipi="DIJITAL", kontroller=info["checks"], hasar="yok")
+    response = admin_client.post(path, data, format="json")
+    assert response.status_code == 200, response.data
+    client = pharmacist[1]
+    own = f"/api/abonelik/sozlesmelerim/{v2.pk}/"
+    notice = client.get(own + "metin/?belge_turu=EK2").data
+    assert not notice["eksik_alanlar"], notice
+    payload = dict(belge_turu="EK2", belge_hash=notice["belge_hash"], teslim_okundu=True)
+    result = client.post(own + "onay-kodu/", payload, format="json")
+    assert result.status_code == 200, result.data
+    code = re.search(r"onay kodunuz: ([0-9]{6})", sms[-1]["message"]).group(1)
+    assert client.post(own + "onayla/", _payload(v2, kod=code), format="json").status_code == 400
+    assert client.post(own + "onayla/", dict(payload, kod=code), format="json").status_code == 200
+    v2.refresh_from_db()
+    assert not v2.eczaci_onay_tarihi and v2.ek2_onay_kaniti["surum"] == 1
+    assert not admin_client.get(path).data["editable"]
+
+
+def test_snapshot_prices_and_warranty(eczane, admin_client):
+    from apps.abonelik.contract_versions import default_matrix
+    from apps.abonelik.models import FiyatTanimi
+    from apps.belgeler.services import context
+    matrix = default_matrix()
+    matrix["21.5"]["2"] = "52400.00"
+    row = FiyatTanimi.objects.create(gecerlilik_baslangic=timezone.localdate(), cihaz_fiyatlari=matrix,
+                                    abonelik_bedeli=4100)
+    device = FizikselCihaz.objects.create(seri_no="PRICE01", model="FHD", ekran_boyutu="21.5")
+    assert device.garanti_ay == 24
+    device.garanti_ay = 36
+    device.save()
+    response = admin_client.post("/api/abonelik/sozlesmeler/", {
+        "eczane": eczane.pk, "sozlesme_tipi_ay": 24, "baslangic_tarihi": str(timezone.localdate()),
+        "imza_tipi": "ISLAK", "cihaz_planlari": [{"tip": "SATILIK", "cihazlar": [device.pk],
+            "taksit_sayisi": 2, "taksit_gunu": 15}]}, format="json")
+    assert response.status_code == 201, response.data
+    contract = Sozlesme.objects.get(pk=response.data["id"])
+    assert contract.imza_tipi == "ISLAK"
+    assert contract.cihaz_planlari.get().toplam_tutar == Decimal("52400")
+    row.cihaz_fiyatlari = default_matrix()
+    row.save()
+    contract.refresh_from_db()
+    text, _ = contract_preview_html(contract)
+    assert "52.400,00 TL" in text and "36 ay" in text and "4.100,00 TL" in text
+    assert "52.400,00 TL" in context(contract)["tablo.cihaz_fiyatlari"]

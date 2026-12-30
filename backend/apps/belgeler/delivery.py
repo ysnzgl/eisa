@@ -12,6 +12,7 @@ from .services import CATALOG, context, fill
 
 
 class DeliveryForm(serializers.Serializer):
+    imza_tipi = serializers.ChoiceField(choices=["DIJITAL", "ISLAK"], default="ISLAK")
     version = serializers.IntegerField(min_value=0)
     tarih = serializers.DateField()
     eden = serializers.CharField(max_length=128)
@@ -94,8 +95,10 @@ def details(c):
     return {
         "form": form,
         "version": last.no if last else 0,
-        "signed": bool(c.ek2_islak_imza_url),
-        "editable": eligible(c) and not c.ek2_islak_imza_url,
+        "signed": bool(c.ek2_islak_imza_url or c.ek2_onay_kaniti),
+        "imza_tipi": c.ek2_imza_tipi,
+        "sms_onay": c.ek2_onay_kaniti.get("zaman"),
+        "editable": eligible(c) and not (c.ek2_islak_imza_url or c.ek2_onay_kaniti),
         "checks": [
             label
             for label, _ in checks(
@@ -129,7 +132,7 @@ def record_state(c, user, state, version):
 
 def create(c, payload, user):
     # Caller locks the subscription until the new snapshot and status are both saved.
-    if not eligible(c) or c.ek2_islak_imza_url:
+    if not eligible(c) or c.ek2_islak_imza_url or c.ek2_onay_kaniti:
         raise ValidationError({"detail": "Bu teslim tutanağı değiştirilemez."})
     form = DeliveryForm(data=payload)
     form.is_valid(raise_exception=True)
@@ -193,9 +196,9 @@ def create(c, payload, user):
         values["sozlesme.onay"] = (
             f"{timezone.localtime(c.eczaci_onay_tarihi):%d.%m.%Y} / {c.onay_kayit_no or ''}"
         )
-    if c.imza_tipi == "ISLAK":
+    if c.imza_tipi != "DIJITAL":
         values["sozlesme.onay"] = (
-            "Islak imzalı" if c.islak_imza_url else "Islak imza bekleniyor"
+            c.get_imza_tipi_display() + (" / belge yüklendi" if c.islak_imza_url else " bekleniyor")
         )
     source = "".join(html.tostring(n, encoding="unicode") for n in tree)
     rendered, missing = fill({**template, "parts": [source]}, values)
@@ -211,4 +214,9 @@ def create(c, payload, user):
         pdf=pdf(rendered, label),
         docx=word(rendered, label),
     )
-    record_state(c, user, "Islak imza bekliyor", no + 1)
+    c.ek2_imza_tipi = data["imza_tipi"]
+    if c.ek2_imza_tipi == "DIJITAL":
+        from apps.abonelik.contract_approval import normalize_mobile
+        normalize_mobile(c.eczaci_sms_telefon)
+    c.save(update_fields=["ek2_imza_tipi"])
+    record_state(c, user, c.get_ek2_imza_tipi_display().replace("İmza", "imza") + " bekliyor", no + 1)

@@ -55,9 +55,12 @@ def _new_wet_contract_notice(sozlesme, kind="EK1"):
     if kind == "EK2":
         record = sozlesme.teslim_tutanaklari.only("no", "html", "eksikler").order_by("-no").first()
         if record:
-            return {"html": '<article class="sz-official-document">' + record.html + '</article>',
+            from .contract_approval import delivery_hash
+            return {"belge_hash": delivery_hash(record), "ek2_sms": sozlesme.ek2_imza_tipi == "DIJITAL",
+                    "ek2_onay": sozlesme.ek2_onay_kaniti.get("zaman"),
+                    "html": '<article class="sz-official-document">' + record.html + '</article>',
                     "belge_seti": "EK1_EK2", "belge_turu": kind, "eksik_alanlar": record.eksikler,
-                    "belge_surumu": f"Teslim tutanağı v{record.no}", "dondurulmus": True}
+                    "belge_surumu": f"Teslim tutanağı v{record.no}", "dondurulmus": bool(sozlesme.ek2_islak_imza_url or sozlesme.ek2_onay_kaniti)}
     if sozlesme.sozlesme_surumu in DOCUMENT_VERSIONS:
         from .contract_docx import ContractTemplateError, contract_preview_html
         from rest_framework.exceptions import ValidationError
@@ -74,7 +77,7 @@ def _new_wet_contract_notice(sozlesme, kind="EK1"):
         return {"html": rendered, "dondurulmus": bool(sozlesme.eczaci_onay_tarihi), "belge_seti": "EK1_EK2",
                 "belge_turu": kind, "eksik_alanlar": missing, "belge_hash": sozlesme.belge_hash,
                 "belge_surumu": revision_label(sozlesme), "sozlesme_surumu": sozlesme.sozlesme_surumu, "metin_tarihi": sozlesme.metin_tarihi,
-                "sms_onay": sozlesme.sozlesme_surumu in SMS_VERSIONS}
+                "sms_onay": sozlesme.imza_tipi == "DIJITAL" and sozlesme.sozlesme_surumu in SMS_VERSIONS}
     if kind == "EK2":
         return {"html": "<p>Bu eski sözleşmede ayrı bir Ek-2 kaydı yok. İmzalı tutanak yüklendiyse yukarıdaki bağlantıdan açabilirsiniz.</p>", "belge_turu": kind}
     return None
@@ -228,13 +231,18 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
             instance = get_object_or_404(self.get_queryset().select_for_update(), pk=kwargs["pk"])
             serializer = self.get_serializer(instance, data=data, partial=kwargs.get("partial", False))
             serializer.is_valid(raise_exception=True)
-            old_due = instance.ilk_fatura_odeme_tarihi
+            if serializer.validated_data.get("imza_tipi", instance.imza_tipi) != instance.imza_tipi:
+                from .models import SozlesmeSMSDogrulama
+                SozlesmeSMSDogrulama.objects.filter(sozlesme=instance, kullanildi=None).update(
+                    son_gecerlilik=timezone.now()
+                )
+            old_plan = (instance.ilk_fatura_odeme_tarihi, instance.ozel_fatura_takvimi)
             self.perform_update(serializer)
             if planlar is not None:
                 self._kaydet_cihaz_planlari(instance, planlar)
             instance._prefetched_objects_cache = {}
             save_document_snapshots(instance)
-            if old_due != instance.ilk_fatura_odeme_tarihi:
+            if old_plan != (instance.ilk_fatura_odeme_tarihi, instance.ozel_fatura_takvimi):
                 services.faturala_ayri(bugun=timezone.localdate(), sozlesme_id=instance.pk, sadece_kullanim=True)
         return Response(serializer.data)
 
@@ -331,7 +339,7 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def islak_imza_yukle(self, request, pk=None):
         """Ana sözleşme/Ek-1 veya Ek-2 ıslak imzalı belgesini ayrı saklar."""
-        sozlesme = self.get_object()
+        sozlesme = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
         belge = request.FILES.get("belge")
         belge_turu = (request.data.get("belge_turu") or "SOZLESME_EK1").upper()
         if belge_turu not in ("SOZLESME_EK1", "EK2"):
@@ -340,12 +348,17 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
             from apps.belgeler.delivery import latest, record_state
             sozlesme = get_object_or_404(Sozlesme.objects.select_for_update(), pk=sozlesme.pk)
             delivery = latest(sozlesme)
-            if sozlesme.ek2_islak_imza_url:
+            if sozlesme.ek2_islak_imza_url or sozlesme.ek2_onay_kaniti:
                 return Response({"detail": "İmzalı tutanak değiştirilemez."}, status=400)
             if str(delivery.no if delivery else 0) != str(request.data.get("teslim_surumu", 0)):
                 return Response({"detail": "Teslim sürümü değişti. Formu yeniden açın."}, status=409)
-        if sozlesme.sozlesme_surumu in SMS_VERSIONS and belge_turu != "EK2":
-            return Response({"detail": "Yeni sözleşme ve Ek-1 eczacı tarafından SMS ile onaylanır."}, status=400)
+        method = request.data.get("imza_tipi", "ISLAK") if belge_turu == "EK2" else sozlesme.imza_tipi
+        if belge_turu == "EK2" and delivery and method != sozlesme.ek2_imza_tipi:
+            return Response({"detail": "Önce seçilen imza yöntemiyle tutanağı kaydedin."}, status=400)
+        if method != "ISLAK":
+            return Response({"detail": "Yalnızca ıslak imza için dosya yüklenebilir."}, status=400)
+        if belge_turu != "EK2" and (sozlesme.islak_imza_url or sozlesme.eczaci_onay_tarihi):
+            return Response({"detail": "Onaylanan belge değiştirilemez."}, status=400)
         if not belge:
             return Response({"detail": "Dosya gerekli (alan adı: belge)."}, status=status.HTTP_400_BAD_REQUEST)
         try:
@@ -360,9 +373,9 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
             record_state(sozlesme, request.user, "Tamamlandı", delivery.no if delivery else 0)
             sozlesme.ek2_islak_imza_url = object_key
             sozlesme.ek2_islak_yukleme_tarihi = now
-            fields = ["ek2_islak_imza_url", "ek2_islak_yukleme_tarihi"]
+            sozlesme.ek2_imza_tipi = method
+            fields = ["ek2_imza_tipi", "ek2_islak_imza_url", "ek2_islak_yukleme_tarihi"]
         else:
-            sozlesme.imza_tipi = Sozlesme.ImzaTipi.ISLAK
             sozlesme.islak_imza_url = object_key
             sozlesme.islak_yukleme_tarihi = now
             fields = ["islak_imza_url", "islak_yukleme_tarihi", "imza_tipi"]
@@ -585,7 +598,13 @@ class FiyatTanimiViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"], url_path="aktif")
     def aktif(self, request):
         """Bugün geçerli fiyat tanımını döner (yoksa null)."""
-        fiyat = services.aktif_fiyat()
+        from rest_framework import serializers
+        query = serializers.DateField(required=False)
+        date = query.run_validation(request.query_params["tarih"]) if "tarih" in request.query_params else None
+        fiyat = services.aktif_fiyat(bugun=date)
+        if not fiyat and (date or request.query_params.get("defaults") == "1"):
+            from .contract_versions import default_matrix
+            return Response({"cihaz_fiyatlari": default_matrix()})
         return Response(FiyatTanimiSerializer(fiyat).data if fiyat else None)
 
 
@@ -755,7 +774,7 @@ class SozlesmeOnaylaView(APIView):
             return Response({"detail": "Sözleşme bulunamadı."}, status=status.HTTP_404_NOT_FOUND)
         from apps.core.client_ip import get_client_ip
         ip = get_client_ip(request)
-        if sozlesme.sozlesme_surumu in SMS_VERSIONS:
+        if sozlesme.sozlesme_surumu in SMS_VERSIONS or request.data.get("belge_turu") == "EK2":
             from .contract_approval import approve
             approved = approve(pk, user=request.user, data=request.data, ip=ip,
                                user_agent=request.META.get("HTTP_USER_AGENT", ""))
@@ -834,7 +853,7 @@ class SozlesmeIslakImzaIndir(APIView):
             return Response({"detail": "Geçersiz belge türü."}, status=400)
         object_key = sozlesme.ek2_islak_imza_url if belge_turu == "EK2" else sozlesme.islak_imza_url
         if not object_key:
-            return Response({"detail": "Islak imza belgesi yüklenmemiş."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": "İmzalı belge yüklenmemiş."}, status=status.HTTP_404_NOT_FOUND)
 
         try:
             from apps.core.services.storage_service import StorageService

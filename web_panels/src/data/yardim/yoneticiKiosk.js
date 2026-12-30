@@ -26,7 +26,7 @@ export const YONETICI_KIOSK_KONULARI = [
           'Sağ üstteki "PDF Rapor" düğmesine basın.',
           '"Kapsam" bölümünde "Tüm Eczaneler" veya "Belirli Eczane" seçin; ikincisinde "Eczane Seç" alanından eczaneyi bulun.',
           'İsterseniz "Dönem Başlangıcı" ve "Dönem Bitişi" tarihlerini girin.',
-          '"Raporu Oluştur & Aç" düğmesine basın; rapor yeni pencerede açılır ve yazdırma ekranı gelir.',
+          '"Raporu Oluştur & Aç" düğmesine basın. Önizlemeden raporu yazdırabilir veya indirebilirsiniz.',
         ],
       },
       {
@@ -48,7 +48,7 @@ export const YONETICI_KIOSK_KONULARI = [
     ],
     ipuclari: [
       '"Yenile" üst kartları, "İlanlar" ve "Kiosk Özeti" bölümlerini günceller; ekranda 5 dakika işlem yapılmazsa bu bölümler kendiliğinden yenilenir.',
-      'PDF rapor için tarayıcıda açılır pencerelere izin verilmiş olmalıdır. Dönem seçilmezse tüm zamanların verisi kullanılır.',
+      'PDF raporunda dönem seçilmezse tüm zamanların verisi kullanılır.',
       'İçinde bulunulan aydan veya haftadan ileriye geçilemez; takvim ikonlu düğme güncel döneme döndürür.',
     ],
   },
@@ -67,7 +67,8 @@ export const YONETICI_KIOSK_KONULARI = [
           '"Yeni Eczane" düğmesine basın.',
           'Yıldızlı alanları doldurun: eczane adı, il, ilçe, adres, eczacı adı soyadı, T.C. kimlik no, vergi dairesi, vergi no, telefon ve e-posta.',
           'Cep telefonu yazdıysanız "SMS onayı için bu numarayı kullan" kutusu işaretli gelir; sabit hat yazdıysanız "Eczacının cep telefonu (SMS onayı)" alanını doldurun.',
-          '"Sözleşme Bilgileri" bölümünde "Tür" ("Standart" veya "Demo") ile "Aktivasyon / Ek-2 İmza Tarihi" alanlarını doldurun.',
+          '"Sözleşme Bilgileri" bölümünde "Tür" ile "Aktivasyon Tarihi" alanlarını doldurun. Geçmiş bir tarih seçebilirsiniz.',
+          'Standart sözleşmede "İlk faturanın son ödeme tarihi" otomatik dolar. Tarihi değiştirebilir veya "Varsayılana dön" düğmesine basabilirsiniz. Geçmiş dönemler için oluşacak faturaları kaydetmeden önce kontrol edin.',
           'Standart sözleşmede "Abonelik & Ödeme" bölümündeki "Aylık Kullanım Bedeli" ve "KDV Oranı" değerlerini kontrol edin.',
           'Kiosk verilecekse "Cihazlar" bölümünde "Cihaz Ekle" düğmesiyle cihaz planı ekleyin.',
           '"Ekle" düğmesine basın.',
@@ -186,6 +187,62 @@ export const YONETICI_KIOSK_KONULARI = [
       'Sesler işaretlediğiniz sırayla çalar; kullanıcının kioskla her etkileşimi bekleme sayacını sıfırlar.',
       'Zamanlama ayarları yalnızca düzenlediğiniz kiosk için geçerlidir. Ses kütüphanesi ortaktır: silinen ses, atandığı tüm kiosklardan kaldırılır.',
       'Hiç ses seçilmemişse "Ses Aktif" kutusu işaretlenemez.',
+      'Eczanelerin kendi sesleri buradan değil "Eczane Sesleri" ekranından yönetilir. Bu sesler "Ses Aktif" kapalıyken de çalar; saat aralığı seçilmiş olanlar "Ses Çalma Zamanı" sınırına bağlı değildir.',
+    ],
+  },
+  {
+    key: 'eczane-sesleri',
+    baslik: 'Eczane Sesleri',
+    ikon: 'fa-volume-high',
+    grup: 'Eczane & Kiosk',
+    roller: ['superadmin'],
+    rota: '/admin/eczane-sesleri',
+    ozet: 'Eczanelerin kendi kiosklarında çaldırdığı sesleri dinleyip yönettiğiniz ekran. Uygun olmayan sesi engelleyebilir veya silebilir, eczane adına ses ekleyebilir, bir eczanenin seslerini tümden kapatabilirsiniz.',
+    nasil: [
+      {
+        soru: 'Uygun olmayan bir ses nasıl engellenir?',
+        adimlar: [
+          'Ses kartındaki "Dinle" düğmesiyle sesi kontrol edin.',
+          '"Engelle" düğmesine basın.',
+          '"Gerekçe" alanını doldurun; eczacı bu metni kendi ekranında görür.',
+          'Penceredeki "Engelle" düğmesine basın. Geri almak için karttaki "Engeli Kaldır" düğmesini kullanın.',
+        ],
+      },
+      {
+        soru: 'Bir eczanenin sesleri tümden nasıl kapatılır?',
+        adimlar: [
+          'Eczanenin başlığındaki "Sesleri Kapat" düğmesine basın.',
+          '"Gerekçe" alanını doldurup penceredeki "Sesleri Kapat" düğmesine basın.',
+          'Yeniden açmak için "Sesleri Aç" düğmesine basın; sesler kaldıkları ayarlarla çalmaya devam eder.',
+        ],
+      },
+      {
+        soru: 'Eczane adına ses nasıl eklenir?',
+        adimlar: [
+          'Eczane listede yoksa üstteki "Eczane seçin…" alanından eczaneyi bulun.',
+          'Eczanenin başlığındaki "Ses Ekle" düğmesine basın.',
+          'Dosyayı, adı ve çalma planını girip "Kaydet" düğmesine basın.',
+        ],
+      },
+      {
+        soru: 'Bir ses nasıl silinir?',
+        adimlar: [
+          'Ses kartındaki çöp kutusu ikonuna ("Sil") basın.',
+          'Açılan pencerede "Evet, Sil" düğmesine basın.',
+        ],
+      },
+    ],
+    maddeler: [
+      { baslik: 'Aktif / Duraklatıldı', metin: 'Eczacının kendi tercihidir; duraklatılan sesi eczacı yeniden başlatabilir.' },
+      { baslik: 'Engellendi', metin: 'Yönetici kararıdır; eczacı kaldıramaz.' },
+      { baslik: 'Yönetici ekledi', metin: 'Ses bu ekrandan eklenmiştir. Eczacı bu sesi de düzenleyebilir ve silebilir.' },
+    ],
+    ipuclari: [
+      'Engelleme, kapatma ve silme kiosklara bir sonraki güncellemede ulaşır; bu genellikle 15 dakika kadar sürer.',
+      'Eczacı engellenen sesi silip aynı dosyayı yeniden yükleyebilir. Tekrarlanırsa "Sesleri Kapat" seçeneğini kullanın.',
+      'Eczane adına eklenen ses de eczanenin 5 seslik hakkından düşer.',
+      'Seslerin çalma planını bu ekrandan değiştiremezsiniz; planı eczacı kendi panelinden düzenler.',
+      'Silinen ses geri alınamaz.',
     ],
   },
   {

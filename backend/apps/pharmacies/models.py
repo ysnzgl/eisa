@@ -40,12 +40,19 @@ class Eczane(BaseModel):
         help_text="10 haneli vergi kimlik numarası (sözleşmede görünür).",
     )
     telefon = models.CharField(max_length=20, blank=True, default="")
+    banka_adi = models.CharField(max_length=120, blank=True, default="")
+    iban = models.CharField(max_length=34, blank=True, default="")
     eposta = models.EmailField(blank=True, default="")
+    kep_adresi = models.EmailField(blank=True, default="")
     eczane_kodu = models.CharField(
         max_length=32, unique=True, null=True, blank=True,
         help_text="Elle girilen eczane kodu (opsiyonel).",
     )
     aktif = models.BooleanField(default=True)
+    ses_kapali = models.BooleanField(
+        default=False, help_text="Yönetici, eczanenin kendi seslerini tümden kapattı.",
+    )
+    ses_kapatma_nedeni = models.CharField(max_length=250, blank=True, default="")
 
     class Meta:
         db_table = "eczaneler"
@@ -232,6 +239,67 @@ class KioskIdleAudio(BaseModel):
         ]
 
 
+class EczaneSesi(BaseModel):
+    """Eczacının yüklediği, eczanenin tüm kiosklarında çalan ses.
+
+    Saatli çalma kiosk meşgulse ilk boşta anda yapılır; `GECERLILIK_DAKIKA`
+    içinde boşluk oluşmazsa o saat atlanır.
+    """
+
+    EN_FAZLA = 5
+    EN_FAZLA_ARALIK = 6
+    SAATTE_EN_FAZLA = 2
+    GECERLILIK_DAKIKA = 30
+    # Geciken calma sonrakine yaklassa da saatte en fazla 2 siniri korunur.
+    EN_AZ_ARA_DAKIKA = 60 // SAATTE_EN_FAZLA
+
+    class Mod(models.TextChoices):
+        SAATLI = "SAATLI", "Seçilen saatlerde"
+        DONGU = "DONGU", "Diğer seslerle karışık"
+        IKISI = "IKISI", "Hem saatli hem karışık"
+
+    eczane = models.ForeignKey(Eczane, on_delete=models.CASCADE, related_name="sesler")
+    ad = models.CharField(max_length=100)
+    object_key = models.CharField(max_length=500, unique=True)
+    checksum = models.CharField(max_length=80)
+    original_name = models.CharField(max_length=255)
+    content_type = models.CharField(max_length=100)
+    mod = models.CharField(max_length=10, choices=Mod.choices, default=Mod.SAATLI)
+    araliklar = models.JSONField(
+        default=list, blank=True,
+        help_text='İstanbul saati; [{"baslangic": 9, "bitis": 19, "adet": 5}] = 09–19 arası 5 kez.',
+    )
+    gunler = models.JSONField(default=list, blank=True, help_text="ISO hafta günleri: 1=Pazartesi … 7=Pazar.")
+    aktif = models.BooleanField(default=True)
+    engellendi = models.BooleanField(default=False, help_text="Yönetici engeli; eczacı kaldıramaz.")
+    engel_nedeni = models.CharField(max_length=250, blank=True, default="")
+
+    class Meta:
+        db_table = "eczane_sesleri"
+        ordering = ("id",)
+
+    def __str__(self) -> str:
+        return self.ad
+
+    @property
+    def dongude(self) -> bool:
+        return self.mod in (self.Mod.DONGU, self.Mod.IKISI)
+
+    @property
+    def saatli(self) -> bool:
+        return self.mod in (self.Mod.SAATLI, self.Mod.IKISI)
+
+    @property
+    def calma_saatleri(self) -> list[str]:
+        """Aralıkların başlangıcından itibaren eşit dağıtılmış saatler; bitiş saati hariç."""
+        dakikalar = {
+            aralik["baslangic"] * 60 + sira * (aralik["bitis"] - aralik["baslangic"]) * 60 // aralik["adet"]
+            for aralik in self.araliklar
+            for sira in range(aralik["adet"])
+        }
+        return [f"{dakika // 60:02d}:{dakika % 60:02d}" for dakika in sorted(dakikalar)]
+
+
 class KioskEczaneAtama(BaseModel):
     """Bir kioskun zaman içindeki eczane sahipliği."""
 
@@ -266,7 +334,7 @@ class FizikselCihaz(BaseModel):
     marka = models.CharField(max_length=100, blank=True, default="")
     model = models.CharField(max_length=150)
     ekran_boyutu = models.CharField(max_length=40, blank=True, default="")
-    garanti_ay = models.PositiveSmallIntegerField(null=True, blank=True)
+    garanti_ay = models.PositiveSmallIntegerField(null=True, blank=True, default=24)
     donanim_degeri = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     eczane = models.ForeignKey(Eczane, null=True, blank=True, on_delete=models.PROTECT,
                               related_name="fiziksel_cihazlar")

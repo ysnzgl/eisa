@@ -22,7 +22,7 @@ from .services import contract_pdf, revision_label, snapshot
 
 
 def protected(c):
-    return bool(c.eczaci_onay_tarihi or c.islak_imza_url or c.ek2_islak_imza_url or c.onayli_sozlesme_metni)
+    return bool(c.eczaci_onay_tarihi or c.islak_imza_url or c.ek2_islak_imza_url or c.ek2_onay_kaniti or c.onayli_sozlesme_metni)
 
 
 def eligible(c):
@@ -40,6 +40,8 @@ def archive(c, revision):
         for name in (
             "sozlesme_surumu",
             "imza_tipi",
+            "ek2_imza_tipi",
+            "ek2_onay_kaniti",
             "metin_tarihi",
             "belge_hash",
             "belge_eksikleri",

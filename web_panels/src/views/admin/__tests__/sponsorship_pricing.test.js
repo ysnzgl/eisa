@@ -16,6 +16,19 @@ beforeEach(() => {
 });
 
 describe('cihaz başı ücret', () => {
+  it('bölgesel tarifeyi 10 cihazda sınırlar ve 15 sonrasında fiyat bekler', async () => {
+    const wrapper = mount(SponsorshipTariffs, { attachTo: document.body });
+    await flushPromises();
+    wrapper.vm.edit();
+    wrapper.vm.usePreset({ target: { value: '0' } });
+    expect(sponsorshipTotal(wrapper.vm.form, 1)).toBe(4500);
+    expect(sponsorshipTotal(wrapper.vm.form, 15)).toBe(45000);
+    expect(sponsorshipTotal(wrapper.vm.form, 16)).toBeNull();
+    wrapper.vm.usePreset({ target: { value: '1' } });
+    expect(sponsorshipTotal(wrapper.vm.form, 12)).toBe(24000);
+    wrapper.unmount();
+  });
+
   it('hesaplamada kuruşları korur, seçilen mevcut cihazı tekrar saymaz', () => {
     const count = sponsorshipDeviceCount([{ kiosk_id: 1 }, { kiosk_id: 2 }], ['2', 3, 3]);
     expect(count).toBe(3);
@@ -34,6 +47,9 @@ describe('cihaz başı ücret', () => {
     await flushPromises();
     expect(document.body.textContent).toContain('1.002,50 TL');
     wrapper.vm.hesapCihazSayisi = 12;
+    await flushPromises();
+    expect(document.body.textContent).toContain('1.002,50 TL');
+    wrapper.vm.form.tavan_cihaz = null;
     await flushPromises();
     expect(document.body.textContent).toContain('1.203,00 TL');
     await wrapper.vm.save();

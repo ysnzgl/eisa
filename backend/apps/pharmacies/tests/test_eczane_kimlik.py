@@ -16,6 +16,27 @@ def payload(il_ist, ilce_kad, eczane_kimlik):
     return {**eczane_kimlik, "ad": "Kimlik Eczanesi", "il": il_ist.pk, "ilce": ilce_kad.pk}
 
 
+def test_eczane_kep_adresi(admin_client, payload):
+    response = admin_client.post("/api/pharmacies/", payload, format="json")
+    assert response.data["kep_adresi"] == ""
+    url = f"/api/pharmacies/{response.data['id']}/"
+    assert admin_client.patch(url, {"kep_adresi": "bozuk"}, format="json").status_code == 400
+    assert admin_client.patch(url, {"kep_adresi": "test@ornek.kep.tr"}, format="json").status_code == 200
+    assert admin_client.get(url).data["kep_adresi"] == "test@ornek.kep.tr"
+
+
+def test_eczane_banka_bilgileri(admin_client, payload):
+    payload.update(banka_adi="Banka", iban="tr33 0006 1005 1978 6457 8413 26")
+    response = admin_client.post("/api/pharmacies/", payload, format="json")
+    assert response.status_code == 201
+    assert response.data["iban"] == "TR330006100519786457841326"
+    assert response.data["banka_adi"] == "Banka"
+    url = f"/api/pharmacies/{response.data['id']}/"
+    assert admin_client.patch(url, {"iban": "TR00"}, format="json").status_code == 400
+    assert admin_client.patch(url, {"iban": "", "banka_adi": ""}, format="json").status_code == 200
+    assert Eczane.objects.get(pk=response.data["id"]).iban == ""
+
+
 def test_tum_alanlar_dolu_eczane_olusur_ve_normalize_edilir(admin_client, payload, vergi_dairesi):
     r = admin_client.post("/api/pharmacies/", {**payload, "eposta": " Eczane@Example.COM "}, format="json")
     assert r.status_code == 201, r.content

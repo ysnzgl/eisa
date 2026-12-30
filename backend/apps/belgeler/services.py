@@ -1,3 +1,4 @@
+from decimal import Decimal
 import hashlib
 import io
 import json
@@ -10,7 +11,7 @@ from docx import Document
 from rest_framework.exceptions import ValidationError
 
 from apps.abonelik.contract_docx import _device_rows, _fmt_date, _fmt_money, _plan_label
-from apps.abonelik.contract_v2 import missing_fields
+from apps.abonelik.contract_v2 import approval_status, missing_fields, party_values
 from apps.sirket.models import BankaHesabi, SirketProfili
 
 from .models import Dosya, SozlesmeBelgesi
@@ -23,11 +24,14 @@ FIELDS = (
     ["sirket." + f for f in COMPANY]
     + """
 sirket.iban sirket.banka eczane.adi eczane.eczaci eczane.adres eczane.telefon
+eczane.vergi-no eczane.vergi_no eczane.vergi_dairesi eczane.eposta eczane.kep_adresi eczane.cep_telefonu eczane.kodu
+eczane.il eczane.ilce eczane.banka eczane.iban
 sozlesme.no sozlesme.tarih sozlesme.aktivasyon sozlesme.aylik_bedel sozlesme.oteleme
 sozlesme.odeme_baslangici sozlesme.depozito sozlesme.kapsam sozlesme.onay
 cihaz.model cihaz.garanti cihaz.seriler cihaz.edinim teslim.eden teslim.gorev teslim.telefon
 teslim.alan teslim.tarih teslim.hasar
 sponsor.unvan kampanya.adi kampanya.baslangic kampanya.bitis kampanya.tarife kampanya.brut_bedel
+kampanya.net_bedel kampanya.toplam kampanya.ek_kreatif tablo.tarife tablo.cihaz_fiyatlari sozlesme.imza_yontemi
 bolge.adi tablo.cihazlar tablo.taksit_plani tablo.yayin_noktalari
 """.split()
 )
@@ -45,12 +49,72 @@ def table(headers, rows):
     )
 
 
+def device_price_table(matrix):
+    from apps.abonelik.contract_versions import default_matrix
+
+    rows = []
+    for size, prices in sorted((matrix or default_matrix()).items()):
+        row = [size + '″ FHD kiosk']
+        for term in (1, 2, 4):
+            total = Decimal(str(prices[str(term)]))
+            row.append(_fmt_money(total) + (f" ({term} × {_fmt_money(total / term)})" if term > 1 else ""))
+        rows.append(row)
+    return table(["Model", "Peşin", "2 ay vadeli", "4 ay vadeli"], rows)
+
+
+def campaign_prices(c):
+    from apps.campaigns.serializers import tarife_toplam
+
+    pricing = c.tarife_snapshot or {}
+    if not pricing and c.sponsorluk_tarifesi:
+        pricing = {key: getattr(c.sponsorluk_tarifesi, key) for key in (
+            "ad", "brut_bedel", "kdv_orani", "min_cihaz", "max_cihaz", "ucretlendirme",
+            "tavan_cihaz", "ek_kreatif_bedeli",
+        )}
+    if "brut_bedel" not in pricing:
+        return {}
+    unit = Decimal(str(pricing["brut_bedel"]))
+    factor = 1 + Decimal(str(pricing.get("kdv_orani", 20))) / 100
+    count = c.kiosk_sponsorships.count()
+    amount = tarife_toplam(pricing, count)
+    per_device = pricing.get("ucretlendirme") == "CIHAZ_BASI"
+    start = pricing.get("min_cihaz") or 1
+    stop = pricing.get("max_cihaz")
+    cap = pricing.get("tavan_cihaz")
+    rows = []
+    if per_device and stop and stop - start < 50:
+        for number in range(start, stop + 1):
+            total = tarife_toplam(pricing, number)
+            rows.append([number, _fmt_money(total / factor), _fmt_money(total)])
+    else:
+        label = "Cihaz başına" if per_device else "Sabit bedel"
+        rows.append([label, _fmt_money(unit / factor), _fmt_money(unit)])
+        if cap:
+            rows.append([f"{cap} cihazdan itibaren tavan", _fmt_money(unit * cap / factor), _fmt_money(unit * cap)])
+    if cap and stop:
+        rows.append([f"{stop} üzeri", "Yayın günündeki güncel liste fiyatı", ""])
+    return {
+        "kampanya.tarife": pricing.get("ad", ""),
+        "kampanya.brut_bedel": _fmt_money(unit),
+        "kampanya.net_bedel": _fmt_money(unit / factor),
+        "kampanya.toplam": _fmt_money(amount) if amount is not None and (count or not per_device) else "",
+        "kampanya.ek_kreatif": _fmt_money(pricing.get("ek_kreatif_bedeli", 1000)),
+        "tablo.tarife": table(["Cihaz sayısı / ücret", "KDV hariç", "KDV dahil"], rows),
+    }
+
+
 def context(contract=None, campaign=None):
     profile = SirketProfili.objects.first()
     bank = BankaHesabi.objects.filter(aktif=True).order_by("-varsayilan", "sira", "id").first()
     values = {"sirket." + f: getattr(profile, f, "") for f in COMPANY}
     if bank:
         values.update({"sirket.iban": bank.iban, "sirket.banka": bank.banka_adi})
+    if not contract:
+        from apps.abonelik.services import aktif_fiyat
+        price = aktif_fiyat()
+        values["tablo.cihaz_fiyatlari"] = device_price_table(price and price.cihaz_fiyatlari)
+        if price:
+            values["sozlesme.aylik_bedel"] = _fmt_money(price.abonelik_bedeli)
     if campaign:
         c = campaign
         values.update(
@@ -60,12 +124,9 @@ def context(contract=None, campaign=None):
                 "kampanya.baslangic": _fmt_date(timezone.localtime(c.start_date)),
                 "kampanya.bitis": _fmt_date(timezone.localtime(c.end_date)),
                 "bolge.adi": getattr(c.bolge, "ad", ""),
-                "kampanya.tarife": getattr(c.sponsorluk_tarifesi, "ad", ""),
-                "kampanya.brut_bedel": _fmt_money(c.sponsorluk_tarifesi.brut_bedel)
-                if c.sponsorluk_tarifesi
-                else "",
             }
         )
+        values.update(campaign_prices(c))
         points = list(c.kiosk_sponsorships.values_list("kiosk__eczane__ad", "kiosk__ad").distinct())
         if points:
             values["tablo.yayin_noktalari"] = table(["Eczane", "Yayın noktası"], points)
@@ -77,12 +138,18 @@ def context(contract=None, campaign=None):
         plans = list(c.cihaz_planlari.exclude(durum="IPTAL").order_by("id"))
         values.update(
             {
-                "eczane.adi": c.eczane_unvani,
-                "eczane.eczaci": c.eczaci_adi,
-                "eczane.adres": c.eczane_adresi,
-                "eczane.telefon": c.eczaci_sms_telefon,
+                **party_values(c, profile),
+                "eczane.telefon": c.eczaci_sms_telefon or c.eczane.telefon,
+                "eczane.vergi-no": c.eczane.vergi_no,
+                "eczane.kodu": c.eczane.eczane_kodu,
+                "eczane.il": c.eczane.il.ad,
+                "eczane.ilce": c.eczane.ilce.ad,
+                "eczane.banka": c.eczane.banka_adi,
+                "eczane.iban": c.eczane.iban,
                 "sirket.iban": c.odeme_iban,
                 "sirket.banka": c.odeme_banka,
+                "sozlesme.imza_yontemi": c.get_imza_tipi_display(),
+                "tablo.cihaz_fiyatlari": device_price_table(c.cihaz_fiyatlari_snapshot),
                 "sozlesme.no": str(c.pk),
                 "sozlesme.tarih": _fmt_date(c.olusturulma_tarihi),
                 "sozlesme.aktivasyon": _fmt_date(c.baslangic_tarihi),
@@ -92,7 +159,7 @@ def context(contract=None, campaign=None):
                 "sozlesme.depozito": _fmt_money(c.depozito) if c.depozito else "Yok",
                 "sozlesme.kapsam": "Kullanım bedeli. Cihaz ötelemesi: "
                 + ", ".join(f"{p.cihaz_bilgisi} {p.oteleme_ay} ay" for p in plans),
-                "sozlesme.onay": str(c.onay_kayit_no) if c.eczaci_onay_tarihi else "SMS onayı bekleniyor",
+                "sozlesme.onay": approval_status(c),
                 "cihaz.model": ", ".join(dict.fromkeys(d[0] for d in devices)),
                 "cihaz.seriler": f"{len(devices)} adet / " + ", ".join(d[1] for d in devices),
                 "cihaz.edinim": ", ".join(dict.fromkeys(d[2] for d in devices)),
@@ -144,8 +211,14 @@ def preview_context(contract, campaign, sample):
         values.update({
             "eczane.adi": "Örnek Eczanesi", "eczane.eczaci": "Örnek Eczacı",
             "eczane.adres": "Örnek Mahallesi, Örnek Sokak No. 1", "eczane.telefon": "05XX XXX XX XX",
+            "eczane.vergi_no": "1234567890", "eczane.vergi-no": "1234567890",
+            "eczane.vergi_dairesi": "Örnek Vergi Dairesi", "eczane.eposta": "eczane@example.com",
+            "eczane.kep_adresi": "eczane@ornek.kep.tr", "eczane.cep_telefonu": "05XX XXX XX XX",
+            "eczane.kodu": "ECZ-001", "eczane.il": "İstanbul", "eczane.ilce": "Kadıköy",
+            "eczane.banka": "Örnek Banka", "eczane.iban": "TR00 0000 0000 0000 0000 0000 00",
+            "sozlesme.imza_yontemi": "SMS onayı",
             "sozlesme.no": "ÖRNEK-001", "sozlesme.tarih": "01.01.2027",
-            "sozlesme.aktivasyon": "01.01.2027", "sozlesme.aylik_bedel": "1.000,00 TL",
+            "sozlesme.aktivasyon": "01.01.2027", "sozlesme.aylik_bedel": values.get("sozlesme.aylik_bedel", "3.900,00 TL"),
             "sozlesme.oteleme": "0", "sozlesme.odeme_baslangici": "01.01.2027",
             "sozlesme.depozito": "Yok", "sozlesme.kapsam": "Örnek kullanım bedeli",
             "sozlesme.onay": "SMS onayı bekleniyor", "cihaz.model": "Örnek kiosk",
@@ -205,8 +278,6 @@ def snapshot(c):
     if not link:
         return False
     values = context(c)
-    if c.imza_tipi == "ISLAK":
-        values["sozlesme.onay"] = "Islak imza bekleniyor"
     data, absent = fill(link.surum.icerik, values)
     link.icerik = data
     if "BÖLÜM J" not in data["parts"][1]:
