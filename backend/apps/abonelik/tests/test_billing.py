@@ -553,19 +553,22 @@ def test_cihaz_plani_taksitli_vade_farki_opsiyonel(db, sozlesme):
 
     ser = CihazOdemePlaniSerializer(data={
         "pesin_fiyat": "40000.00", "vade_farki_orani": "0.00",
-        "taksit_sayisi": 12, "baslangic_tarihi": "2026-01-01",
+        "taksit_sayisi": 6, "baslangic_tarihi": "2026-01-01",
     })
     assert ser.is_valid(), ser.errors
 
 
-def test_cihaz_plani_12_taksit_vade_ile_gecerli(db, sozlesme):
+def test_cihaz_plani_12_taksit_sadece_eski_kayitta_gecerli(db, sozlesme):
     from apps.abonelik.serializers import CihazOdemePlaniSerializer
 
     ser = CihazOdemePlaniSerializer(data={
         "pesin_fiyat": "40000.00", "vade_farki_orani": "30.00",
         "taksit_sayisi": 12, "baslangic_tarihi": "2026-01-01",
     })
-    assert ser.is_valid(), ser.errors
+    assert not ser.is_valid() and "taksit_sayisi" in ser.errors
+    old = CihazOdemePlani(sozlesme=sozlesme, tip="SATILIK", pesin_fiyat=40000, taksit_sayisi=12)
+    update = CihazOdemePlaniSerializer(old, data={"taksit_sayisi": 12}, partial=True)
+    assert update.is_valid(), update.errors
 
 
 # ── Fiyat tanımı (parametre) ─────────────────────────────────────────────────

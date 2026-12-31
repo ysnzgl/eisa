@@ -1,5 +1,7 @@
 # Web Panels — Vue 3 + Vite + Pinia + Tailwind CSS
 
+> Bu belge eski paneli (`web_panels`) anlatır. Yeni ekranlar [yeni panelde](10-panel-v2.md) yapılır.
+
 ## Kiosk ve envanter eşleştirmesi
 
 `DeviceManagement.vue` ve `PendingDevices.vue` kayıtlı cihazı `PhysicalDeviceSelect.vue` üzerinden seçer. Eczane değiştiğinde seçim sıfırlanır. `physicalDevice` alanı kiosk ve provizyon kayıtlarındaki ortak cihaz özetidir. `reportedSerial` yalnızca donanımın bildirdiği seri numarasıdır.
@@ -27,7 +29,7 @@ Yönetici ve eczacı için ortak `SozlesmeMatbu.vue` içinde Ek-2 sekmesi her za
 
 ## Vade ve sözleşme arşivi (2026-12-31)
 
-`SozlesmeForm.vue` yeni eczane, yeni sözleşme ve talep onayında aktivasyon ve ötelemeden ilk vadeyi önerir. Elle seçilen tarih düzenlemede korunur. “Varsayılana dön” otomatik hesabı yeniden açar. Geçmiş başlangıçlarda kullanım faturalarının adedi ve toplamı gösterilir. Sözleşmeler sekmesindeki Silinenler filtresi belge görüntüleme ve geri almayı açar.
+`SozlesmeForm.vue` yeni eczane, sözleşme ve talep onayında kullanım ötelemesi için Yok veya 3–6 ay sunar. Salt okunur İlk Fatura Tarihi, aktivasyon ayı veya öteleme seçimiyle anında güncellenir. Geçmiş başlangıçlarda fatura adedi, toplam tutar ve vadesi geçmiş borç uyarısı gösterilir. Sözleşmeler sekmesindeki Silinenler filtresi belge görüntüleme ve geri almayı açar.
 
 ## Orijinal fatura PDF’si (2026-12-13)
 
@@ -35,11 +37,11 @@ Yönetici **Abonelik ve Ödeme → Faturalar → PDF ekle** üzerinden dosyayı 
 
 ## Ödeme takvimi (2026-12-13)
 
-`SozlesmeForm` tarih seçimini ve sunucudaki peşin kullanım hesabının önizlemesini içerir. Onaylı sözleşmede ödeme takvimi ayrı düzenlenir. Eczacı Hesabım ekranında sıradaki faturayı, her iki panel de kesim ve son ödeme günlerini gösterir.
+Yeni cihaz satışlarında peşin veya 2–6 taksit seçilir. Fiyat Tanımları bölümünde her cihaz boyutu ve taksit sayısı için KDV hariç toplam bedel girilir. Eksik fiyat için formda uyarı gösterilir. Eczacı Hesabım ekranında sıradaki faturayı, her iki panel de kesim ve son ödeme günlerini gösterir.
 
-## Sözleşme v2 arayüzü (2026-12-13)
+## Sözleşme formu ve Ek-1 (2026-12-31)
 
-`SozlesmeForm` yeni sürümde eczane/eczacı, SMS cep telefonu, banka/depozito ve taksit takvimi alanlarını içerir. Ek-1 sabit matrisine göre 24 ay + en fazla 6 ay öteleme, peşin/2/4 ay/tahsis kullanılır. Yönetici yeni kayıt, talep onayı ve eczane oluşturma aynı alanları iletir. `SozlesmeMatbu` eczacıya Bölüm J kutusu + SMS kodu, Ek-2 sekmesi ve PDF indirme sunar. Onaylı form salt okunur; imzalı Ek-2 ayrı yüklenir. [Akış](../abonelik-sozlesme-v2-2026-12-13.md).
+`SozlesmeForm` eczane, SMS ve banka alanlarını tekrar istemez. Depozito Sözleşme Bilgileri içindedir. Yeni sözleşme, eczane oluşturma ve talep onayı aynı formu kullanır. `DeviceManagement.vue` eczane ekleme ve düzenlemede SMS için ayrı cep numarasını kartta saklar. `SozlesmeMatbu` eczacıya Bölüm J kutusu, SMS onayı, Ek-2 ve PDF indirme sunar.
 
 ## Eczane Paneli Sponsorlukları (2026-12-13)
 

@@ -11,12 +11,16 @@ CURRENT_VERSION = "2026-12-31-v3"
 SMS_VERSIONS = {CURRENT_VERSION, V2_VERSION, V21_VERSION, "LEGACY-SMS"}
 VERSION_DATE = date(2026, 12, 31)
 DOCUMENT_VERSIONS = {"2026-EK1", "LEGACY-ISLAK", *SMS_VERSIONS}
-FORM_FIELDS = (
-    "ilk_fatura_odeme_tarihi",
+PARTY_FIELDS = (
     "eczane_unvani", "eczane_adresi", "eczaci_adi", "eczaci_sms_telefon",
-    "odeme_iban", "odeme_banka", "depozito", "teslim_eden",
+    "odeme_iban", "odeme_banka",
+)
+FORM_FIELDS = (
+    "depozito", "teslim_eden",
     "teslim_eden_gorev", "teslim_eden_telefon", "teslim_saati",
 )
+
+DEVICE_TERMS = (1, 2, 3, 4, 5, 6)
 
 # Tarihli fiyat tanımı bulunmayan eski kayıtlar için başlangıç değerleri.
 DEVICE_PRICES = {"15.6": {1: 39500, 2: 41000, 4: 44000},
@@ -37,10 +41,49 @@ def device_prices(label, matrix=None):
     return None
 
 
-def prepare_contract_data(data):
+def party_fields(pharmacy):
+    """Ek-1 tarafları için yetkili kaynaklar eczane kartı ve şirket hesabıdır."""
+    from rest_framework.exceptions import ValidationError
     from apps.sirket.models import BankaHesabi
+    from .contract_approval import normalize_mobile
 
-    pharmacy = data["eczane"]
+    try:
+        mobile = normalize_mobile(pharmacy.eczaci_sms_telefon or pharmacy.telefon)
+    except ValidationError:
+        # Sabit hat SMS alamaz. Eksik cep numarası eczane kartından tamamlanır.
+        mobile = ""
+    bank = BankaHesabi.objects.filter(aktif=True).order_by("-varsayilan", "sira", "id").first()
+    return {
+        "eczane_unvani": pharmacy.ad, "eczane_adresi": pharmacy.adres,
+        "eczaci_adi": pharmacy.sahip_adi, "eczaci_sms_telefon": mobile,
+        "odeme_iban": bank.iban if bank else "", "odeme_banka": bank.banka_adi if bank else "",
+    }
+
+
+def refresh_pharmacy_drafts(pharmacy, uow):
+    """Eczane kartıyla aynı işlemde yalnız imzasız, yürürlükteki taslakları yenile."""
+    from django.utils import timezone
+    from apps.belgeler.revisions import protected
+    from .models import Sozlesme, SozlesmeSMSDogrulama
+
+    drafts = Sozlesme.objects.select_for_update().filter(
+        eczane=pharmacy, durum=Sozlesme.Durum.AKTIF, sozlesme_surumu__in=SMS_VERSIONS,
+        eczaci_onay_tarihi=None, islak_imza_url="",
+    ).order_by("pk")
+    for contract in drafts:
+        if protected(contract) or contract.suresi_doldu:
+            continue
+        contract.eczane = pharmacy
+        for field, value in party_fields(pharmacy).items():
+            setattr(contract, field, value)
+        uow.update(contract, update_fields=PARTY_FIELDS)
+        save_document_snapshots(contract)
+        SozlesmeSMSDogrulama.objects.filter(sozlesme=contract, kullanildi=None).update(
+            son_gecerlilik=timezone.now()
+        )
+
+
+def prepare_contract_data(data):
     data.update(sozlesme_surumu=CURRENT_VERSION, metin_tarihi=VERSION_DATE,
                 sponsorluk_tarifeleri_snapshot=[])
     data.setdefault("imza_tipi", "DIJITAL")
@@ -48,14 +91,7 @@ def prepare_contract_data(data):
     price = aktif_fiyat(bugun=data["baslangic_tarihi"])
     data["cihaz_fiyatlari_snapshot"] = (price and price.cihaz_fiyatlari) or default_matrix()
     data["gercek_imza_tarihi"] = data["baslangic_tarihi"]
-    defaults = {"eczane_unvani": pharmacy.ad, "eczane_adresi": pharmacy.adres,
-                "eczaci_adi": pharmacy.sahip_adi}
-    bank = BankaHesabi.objects.filter(aktif=True).order_by("-varsayilan", "sira", "id").first()
-    if bank:
-        defaults.update(odeme_iban=bank.iban, odeme_banka=bank.banka_adi)
-    for field, value in defaults.items():
-        if not data.get(field):
-            data[field] = value
+    data.update(party_fields(data["eczane"]))
     return data
 
 

@@ -111,7 +111,7 @@ def test_manual_future_period_does_not_skip_earlier_months(contract, admin_clien
     ]
 
 
-def test_replacement_uses_selected_range_if_two_invoices_start_in_same_month(contract, admin_client):
+def test_partial_invoices_cannot_be_reissued(contract, admin_client):
     cancelled = []
     for start, end in [("2027-03-01", "2027-03-15"), ("2027-03-15", "2027-04-15")]:
         f = contract.faturalar.create(
@@ -122,11 +122,9 @@ def test_replacement_uses_selected_range_if_two_invoices_start_in_same_month(con
         cancelled.append(f.pk)
     for pk in cancelled:
         result = issue(admin_client, contract, abonelik={"matrah": "125.00"}, kaynak_fatura=pk)
-        assert result.status_code == 201, result.data
-        previous = Fatura.objects.get(pk=pk)
-        assert result.data["hizmet_baslangic"] == str(previous.hizmet_baslangic)
-        assert result.data["hizmet_bitis"] == str(previous.hizmet_bitis)
-    assert issue(admin_client, contract, abonelik={"matrah": "120"}, kaynak_fatura=cancelled[0]).status_code == 400
+        assert result.status_code == 400 and "tam takvim ayına" in str(result.data)
+    assert issue(admin_client, contract, abonelik={"matrah": "120"}).status_code == 400
+    assert contract.faturalar.count() == 2
 
 
 def test_pharmacist_cannot_see_cancelled_or_deleted_invoice_even_with_payment_and_pdf(

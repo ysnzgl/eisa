@@ -548,6 +548,8 @@ def test_offer_sms_bound_to_content(admin_client, v2, sms):
                   phone="05321112233", method="DIJITAL")
     response = admin_client.post(URL, {**params, "sendCode": True}, format="json")
     assert response.status_code == 200, response.data
+    assert len(sms[-1]["message"]) <= 155
+    assert response.data["reference"] in sms[-1]["message"]
     params["code"] = re.search(r"onay kodunuz: ([0-9]{6})", sms[-1]["message"]).group(1)
     assert admin_client.post(URL, {**params, "terms": "Vadeli"}, format="json").status_code == 400
     response = admin_client.post(URL, params, format="json")

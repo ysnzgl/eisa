@@ -32,9 +32,29 @@ Yalnızca süper yönetici silebilir. Kiosk ile eşleşmiş, provizyon almış v
 3. Provizyon bekleyen cihazlarda eczaneyi ve kayıtlı cihazı seçip kiosk adını girin. Kiosk seri numarası bildirmişse yalnızca aynı numara seçilebilir. Listede görünmüyorsa cihazın aktif olduğunu, başka kioska bağlanmadığını ve eczane bilgisini kontrol edin.
 4. Kiosk kartında seri numarası ve model, **Cihaz Tanımları** ekranında kiosk adı, MAC ve varsa sözleşme numarası görünür. Aktif sözleşmeye bağlı cihazı başka eczaneye taşımadan önce sözleşme bağlantısını kontrol edin.
 
+## İlk fatura tarihi
+
+Yeni eczane, yeni sözleşme veya talep onayı ekranında **Aktivasyon Tarihi** ve **Kullanım Bedeli Öteleme (ay)** alanlarını seçin. **İlk Fatura Tarihi** kendiliğinden güncellenir. Bu alan salt okunurdur.
+
+**Yok** seçildiğinde aktivasyon ayı ücretsizdir. Öteleme seçtiğinizde aktivasyon ayı ilk ay sayılır. Örneğin 1 Ocak ile 31 Ocak arasında başlayan tüm standart sözleşmeler için aynı takvim geçerlidir.
+
+| Kullanım ötelemesi | İlk kesim | Son ödeme |
+|---|---|---|
+| Yok | 15 Şubat | 25 Şubat |
+| 3 ay | 15 Mart | 25 Mart |
+| 4 ay | 15 Nisan | 25 Nisan |
+| 5 ay | 15 Mayıs | 25 Mayıs |
+| 6 ay | 15 Haziran | 25 Haziran |
+
+Gün farkı faturası kesilmez. Geçmiş tarihli sözleşme kaydederken **Kullanım faturası** bölümündeki fatura sayısını ve toplamı kontrol edin. Geçmiş ayların vadeleri korunduğu için vadesi geçmiş borç oluşabilir.
+
 ## Sözleşmeye cihaz ekleme
 
 Yeni cihazları önce **Cihaz Tanımları** ekranında kaydedin. Sözleşmede her cihaz planına **Fiziksel cihazlar / seri numaraları** listesinden en az bir seri numarası ekleyin. Model, adet ve donanım değeri envanterden gelir. Seri numarası bağlanmamış eski planları güncellerken de kayıtlı cihaz seçin. Başka bir aktif sözleşmeye bağlı cihazlar pasif görünür. Alt satırda eczane adı ve sözleşme numarası yer alır. Aynı sözleşmede farklı bir plana eklenmiş cihazlar da ikinci kez seçilemez.
+
+**Satılık** seçtiğinizde **Ödeme şekli** alanından 1 taksit (peşin) veya 2–6 taksit seçin. Cihaz taksitleri kullanım bedeli ötelemesinden bağımsızdır. Örneğin 2 taksitle cihaz satabilirsiniz. Kullanım bedeli için en kısa öteleme 3 aydır.
+
+Fiyat uyarısı görürseniz **Abonelik ve Ödeme → Fiyat tanımlarını yönet** ekranını açın. Ekran boyutuna ve taksit sayısına göre **tek cihazın KDV hariç toplam satış fiyatını** girin. 3, 5 ve 6 taksit fiyatları ayrı tanımlanır. Yeni sözleşme, aktivasyon tarihinde geçerli fiyatları kaydeder. Sonradan yapılan fiyat değişikliği mevcut sözleşmeye yansımaz.
 
 ## Cihaz teslim formu oluşturma
 
@@ -75,6 +95,8 @@ Genel ve bölgesel sponsorluk şablonlarını da ekleriyle yönetebilirsiniz. Se
 
 ## İçindekiler
 
+- [İlk fatura tarihi](#ilk-fatura-tarihi)
+- [Sözleşmeye cihaz ekleme](#sözleşmeye-cihaz-ekleme)
 - [Fatura Düzeltme ve İptal](#fatura-düzeltme-ve-iptal)
 
 1. [Giriş ve Roller](#1-giriş-ve-roller)
@@ -94,7 +116,7 @@ Genel ve bölgesel sponsorluk şablonlarını da ekleriyle yönetebilirsiniz. Se
 Abonelik ekranındaki **Faturalar** sekmesinde:
 
 - **İptal Et:** İptal nedenini zorunlu olarak girin ve işlemi onaylayın. Fatura borçtan düşer; fatura ve ödeme geçmişi saklanır. Ödenmiş faturanın iptali para iadesi yapmaz.
-- **Yeniden Oluştur:** Eski/yeni tutar ve mevcut tahsilatı karşılaştırın, işlem nedenini girip onaylayın. Mevcut kalemler güncel sözleşme/cihaz bedelleriyle hesaplanır; fatura numarası, dönem, vade ve taksit sırası korunur. Yeni cihaz kalemi eklenmez. İptal edilmiş faturada bu işlem faturayı yeniden etkinleştirir.
+- **Yeniden Oluştur** ile eski ve yeni tutarı, varsa tahsilatı karşılaştırın. Gerekçe girip onaylayın. Mevcut kalemler güncel sözleşme ve cihaz bedelleriyle hesaplanır. Fatura numarası, dönem, vade ve taksit sırası korunur. Yeni cihaz kalemi eklenmez. İptal edilmiş tam aylık kullanım faturası yeniden etkinleştirilebilir. İptal edilmiş gün farkı faturası tekrar kesilemez.
 - **Tahsilatı Geri Al:** Yanlış kaydedilmiş ödemeyi gerekçe girerek geri alın. Kayıt silinmez, ödeme geçmişinde “Geri alındı” olarak gösterilir. İptal edilmemiş fatura yeniden borca açılır. Bu işlem banka üzerinden iade yapmaz.
 
 Ödenmiş faturada yeni tutar tahsilattan farklıysa önce tahsilat kaydını geri alın; ardından yeniden oluşturun ve doğru tahsilatı kaydedin. Tutar aynıysa mevcut ödeme korunur. **Görüntüle** ile iptal nedeni, işlemi yapan yönetici, tarih ve önceki/sonraki bilgiler görülebilir. Bu işlemler yalnız SuperAdmin'e açıktır.

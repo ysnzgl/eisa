@@ -50,16 +50,8 @@ def table(headers, rows):
 
 
 def device_price_table(matrix):
-    from apps.abonelik.contract_versions import default_matrix
-
-    rows = []
-    for size, prices in sorted((matrix or default_matrix()).items()):
-        row = [size + '″ FHD kiosk']
-        for term in (1, 2, 4):
-            total = Decimal(str(prices[str(term)]))
-            row.append(_fmt_money(total) + (f" ({term} × {_fmt_money(total / term)})" if term > 1 else ""))
-        rows.append(row)
-    return table(["Model", "Peşin", "2 ay vadeli", "4 ay vadeli"], rows)
+    from apps.abonelik.contract_v2 import device_price_rows
+    return table(*device_price_rows(matrix))
 
 
 def campaign_prices(c):

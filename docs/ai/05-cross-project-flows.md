@@ -18,13 +18,13 @@ Yönetici sözleşmeyi sildiğinde bekleyen SMS geçersizleşir, eczacı ve fatu
 
 Yönetici muhasebe programından aldığı PDF’yi mevcut portal faturasına elle ekler. Yükleme yeni borç veya tahsilat oluşturmaz. Eczane ödeme durumundan bağımsız olarak kendi belgesini indirebilir. Yönetici PDF’yi değiştirdiğinde ya da faturayı yeniden oluşturduğunda sistem eski PDF’yi arşivler. Yeniden hesaplama sonrası güncel belgenin yüklenmesi gerekir.
 
-## Peşin kullanım takvimi (2026-12-31)
+## Aylık kullanım takvimi (2026-12-31)
 
-Yönetici otomatik vadeyi değiştirdiğinde ilk kesime kadarki ücretli günler ile izleyen peşin ay aynı faturaya girer. Kesilmiş günler tekrar yazılmaz. Eczacıya gösterilen plan ve yönetici önizlemesi aynı hizmet aralığını kullanır. Onaylı belge ve eski faturalar vade düzenlemesinden etkilenmez. [Takvim kuralları](01-backend.md#kullanım-faturası-2026-12-31).
+Yönetici aktivasyonu ve varsa 3–6 ay ötelemeyi seçer. Aktivasyon günü ayın ilk ya da son günü olsa da aynı ay sayılır. İlk Fatura Tarihi salt okunurdur. Yönetici önizlemesi, eczacı planı, Ek-1 ve otomatik kullanım faturası aynı sabit takvimi izler. Her tam ay için yalnız bir kullanım faturası kesilir. Kesilmiş faturalar ve onaylı belgeler korunur. [Takvim kuralları](01-backend.md#kullanım-faturası-2026-12-31).
 
-## Sözleşme ve teslim akışı (2026-12-13)
+## Sözleşme ve teslim akışı (2026-12-31)
 
-Mevcut yönetici hesabı → Yeni Sözleşme formu → sürümlü ana metin + doldurulmuş Ek-1/Ek-2 kopyaları → eczacı belge görüntüleme + Bölüm J kabulü → SMS kodu → tek kullanımlık doğrulama + değişmez onay kanıtı. Ek-2 PDF kurulumda ıslak imzalanır; yükleme ana sözleşmenin SMS onayını değiştirmez. Kullanım faturası Aktivasyon Tarihi + ötelemeden başlar. Kiosk/edge API ve şemaları değişmez. [Ayrıntı](../abonelik-sozlesme-v2-2026-12-13.md).
+Yeni eczane, doğrudan sözleşme ve talep onayı aynı [Ek-1 veri kaynaklarını](01-backend.md#ek-1-veri-kaynakları-2026-12-31) kullanır. Eczane kartındaki belge alanlarının değişmesi, aktif ve süresi dolmamış imzasız taslakları aynı işlemde yeniler ve bekleyen kodları geçersiz kılar. Silinen kayıtlar ile onaylı veya imzalı belgeler korunur. Ek-2 teslim formu ayrıca oluşturulur.
 
 ## İş takibi ek dosya akışı (2026-11-07)
 

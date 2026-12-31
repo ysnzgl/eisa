@@ -7,7 +7,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue';
 import { http, humanError } from '../../services/api';
 import { useRoute } from 'vue-router';
 import { toast } from 'vue-sonner';
-import { signatureLabels, contractDetails, contractPlans, missingDevicePlan, CURRENT_CONTRACT_VERSION, isSmsContract } from '../../services/contractForm';
+import { signatureLabels, contractDetails, contractPlans, missingDevicePlan, CURRENT_CONTRACT_VERSION, isSmsContract, deviceTerms, deviceTermLabel } from '../../services/contractForm';
 import {
   listSozlesmeler, createSozlesme, updateSozlesme, deleteSozlesme, restoreSozlesme, saveCihazPlanlari,
   listFaturalar, odeFaturaAdmin, uzatSozlesme, getSozlesmeGecmis,
@@ -91,13 +91,6 @@ const faturaFilters = reactive({ eczane: null, tarih_baslangic: lastThreeMonthsS
 const odemeFilters = reactive({ eczane: null, tarih_baslangic: lastThreeMonthsStart(), tarih_bitis: thisMonthEnd() });
 const loading = ref(false);
 
-const TAKSITLER = [
-  { value: 1, label: '1 Taksit (Peşin)' },
-  { value: 4, label: '4 Taksit' },
-  { value: 8, label: '8 Taksit' },
-  { value: 12, label: '12 Taksit' },
-];
-
 const stats = computed(() => {
   const aktif  = sozlesmeler.value.filter((s) => s.durum === 'AKTIF').length;
   const iptal  = sozlesmeler.value.filter((s) => s.durum === 'IPTAL').length;
@@ -121,7 +114,7 @@ const fiyatlar = ref([]);
 const fiyatOpen = ref(false);
 const fiyatSaving = ref(false);
 const billingRunning = ref(false);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
 const DEFAULT_ACMA_KAPAMA_ORANI = 25;
 
 function hesaplaAcmaKapamaBedeli(abonelikBedeli, oran) {
@@ -272,7 +265,7 @@ const emptySozlesme = () => ({
   tur: 'STANDART',
   sozlesme_tipi_ay: 24,
   demo_gun: 30,
-  baslangic_tarihi: '',
+  baslangic_tarihi: today(),
   oteleme_ay: 0,
   aylik_kullanim_bedeli: aktifFiyat.value?.abonelik_bedeli ?? '3900.00',
   cihaz_durumu: 'TAHSIS',
@@ -473,7 +466,6 @@ function openKarar(t, onayla) {
     kararSozlesme.eczane = t.eczane;
     kararSozlesme.sozlesme_tipi_ay = 24;
     kararSozlesme.demo_gun = Number(t.istenen_demo_gun || 30);
-    kararSozlesme.baslangic_tarihi = '';
     kararSozlesme.cihaz_baslangic_tarihi = '';
     kararSozlesme.cihaz_planlari = [];
   }
@@ -528,7 +520,7 @@ async function saveKarar() {
     kararTarget.value = null;
     await Promise.all([loadTalepler(), loadSozlesmeler(), loadFaturalar()]);
   } catch (e) {
-    toast.error(e?.response?.data?.cihazlar?.toString() || e?.response?.data?.ilk_fatura_odeme_tarihi?.[0] || e?.response?.data?.detail || 'İşlem başarısız.');
+    toast.error(e?.response?.data?.cihazlar?.toString() || e?.response?.data?.oteleme_ay?.[0] || e?.response?.data?.detail || 'İşlem başarısız.');
   } finally { kararSaving.value = false; }
 }
 
@@ -649,7 +641,7 @@ async function saveSozlesme() {
     let saved;
     if (editingId.value) {
       saved = await updateSozlesme(editingId.value,
-        isSmsContract(form.sozlesme_surumu) && (form.eczaci_onay_tarihi || form.islak_imza_url) ? { notlar: form.notlar, ilk_fatura_odeme_tarihi: payload.ilk_fatura_odeme_tarihi } : payload);
+        isSmsContract(form.sozlesme_surumu) && (form.eczaci_onay_tarihi || form.islak_imza_url) ? { notlar: form.notlar } : payload);
     } else {
       // Atomik: sözleşme + cihaz planları tek istekte (ya hep ya hiç).
       saved = await createSozlesme(payload);
@@ -676,7 +668,8 @@ async function saveSozlesme() {
     closeForm();
     loadFaturalar();
   } catch (e) {
-    toast.error(e?.response?.data?.cihazlar?.toString() || e?.response?.data?.ilk_fatura_odeme_tarihi?.[0] || e?.response?.data?.detail || 'Kaydedilemedi.');
+    const errors = e?.response?.data;
+    toast.error(errors?.cihazlar?.toString() || errors?.taksit_sayisi?.toString() || errors?.oteleme_ay?.[0] || errors?.detail || 'Kaydedilemedi.');
   } finally { saving.value = false; }
 }
 
@@ -1586,11 +1579,12 @@ function fmtDate(iso) {
               <fieldset class="eisa-form-row-full">
                 <legend class="eisa-field-label">Cihaz satış fiyatları (KDV hariç toplam TL)</legend>
                 <div v-for="(row, size) in fiyatForm.cihaz_fiyatlari" :key="size" class="eisa-form-grid">
-                  <label v-for="term in [1, 2, 4]" :key="term" class="eisa-form-row">
-                    <span class="eisa-field-label">{{ size }}″ · {{ term === 1 ? 'Peşin' : term + ' ay' }}</span>
-                    <input v-model="row[term]" type="number" required step="0.01" min="0.01" class="eisa-field" />
+                  <label v-for="term in deviceTerms" :key="term" class="eisa-form-row">
+                    <span class="eisa-field-label">{{ size }}″ · {{ deviceTermLabel(term) }}</span>
+                    <input v-model="row[term]" type="number" :required="[1, 2, 4].includes(term)" step="0.01" min="0.01" placeholder="Tanımsız" class="eisa-field" />
                   </label>
                 </div>
+                <p class="eisa-form-note">Her taksit seçeneği için cihazın toplam satış fiyatını girin. Peşin, 2 ve 4 taksit fiyatları zorunludur. Boş bırakılan seçeneklerle satış yapılamaz.</p>
               </fieldset>
               <label class="eisa-form-row">
                 <span class="eisa-field-label">Aylık Abonelik Bedeli (TL)</span>
@@ -1648,7 +1642,7 @@ function fmtDate(iso) {
                     <td>{{ fmtTL(fp.abonelik_bedeli) }}
                       <details v-if="fp.cihaz_fiyatlari"><summary>Cihaz fiyatları</summary>
                         <div v-for="(row, size) in fp.cihaz_fiyatlari" :key="size">
-                          {{ size }}″ · Peşin {{ fmtTL(row[1]) }} · 2 ay {{ fmtTL(row[2]) }} · 4 ay {{ fmtTL(row[4]) }}
+                          {{ size }}″<span v-for="term in deviceTerms" :key="term"> · {{ deviceTermLabel(term) }} {{ row[term] ? fmtTL(row[term]) : '—' }}</span>
                         </div>
                       </details>
                     </td>
@@ -1885,7 +1879,8 @@ function fmtDate(iso) {
               <label class="eisa-form-row">
                 <span class="eisa-field-label">Taksit Sayısı</span>
                 <select v-model.number="cihazForm.taksit_sayisi" class="eisa-field">
-                  <option v-for="t in TAKSITLER" :key="t.value" :value="t.value">{{ t.label }}</option>
+                  <option v-for="term in deviceTerms" :key="term" :value="term">{{ deviceTermLabel(term) }}</option>
+                  <option v-if="cihazForm.taksit_sayisi > 6" :value="cihazForm.taksit_sayisi" disabled>{{ cihazForm.taksit_sayisi }} taksit (eski kayıt)</option>
                 </select>
               </label>
               <label class="eisa-form-row">

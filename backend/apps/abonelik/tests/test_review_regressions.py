@@ -16,11 +16,12 @@ pytestmark = pytest.mark.django_db
 
 def test_ay_sonu_gunu_oteleme_ve_kisa_ay_sonrasi_korunur(eczane):
     contract = Sozlesme.objects.create(eczane=eczane, sozlesme_tipi_ay=12,
-        baslangic_tarihi=dt.date(2026, 1, 31), oteleme_ay=2)
+        baslangic_tarihi=dt.date(2026, 1, 31), oteleme_ay=3)
     plan = CihazOdemePlani.objects.create(sozlesme=contract, pesin_fiyat=Decimal("100"),
         taksit_sayisi=3, oteleme_ay=1, baslangic_tarihi=dt.date(2026, 2, 28))
     assert services.faturala_ayri(bugun=dt.date(2026, 3, 14), sozlesme_id=contract.pk) == 0
-    assert services.faturala_ayri(bugun=dt.date(2026, 3, 15), sozlesme_id=contract.pk) == 3
+    assert services.faturala_ayri(bugun=dt.date(2026, 3, 15), sozlesme_id=contract.pk) == 2
+    assert contract.faturalar.filter(tip=Fatura.Tip.KULLANIM_BEDELI).get().donem == "2026-03"
     assert services.faturala_ayri(bugun=dt.date(2026, 4, 15), sozlesme_id=contract.pk) == 2
     assert Fatura.objects.get(cihaz_plani=plan, taksit_no=2).hizmet_baslangic == dt.date(2026, 3, 31)
     services.faturala_ayri(bugun=dt.date(2026, 5, 15), sozlesme_id=contract.pk)
@@ -116,18 +117,51 @@ def test_eski_sozlesmede_ceza_katsayisi_korunur(eczane, monkeypatch):
     assert contract.iptal_ceza_tutari == Decimal("2433.33")
 
 
-@pytest.mark.parametrize("taksit", [0, 2, 4, 6])
-def test_pesin_iki_dort_taksit_ve_alti_taksit_reddi(admin_client, eczane, taksit):
+@pytest.mark.parametrize("taksit", range(8))
+def test_cihaz_satisinda_birden_altiya_taksit(admin_client, eczane, taksit):
+    from apps.abonelik.contract_docx import contract_preview_html
+    from apps.abonelik.contract_versions import default_matrix
+    from apps.belgeler.services import context
     from apps.pharmacies.models import FizikselCihaz
+    matrix = default_matrix()
+    matrix["15.6"].update({"3": "42400.00", "5": "45880.01", "6": "47700.02"})
+    today = timezone.localdate()
+    price = admin_client.post("/api/abonelik/fiyatlar/", {
+        "gecerlilik_baslangic": str(today), "cihaz_fiyatlari": matrix,
+    }, format="json")
+    assert price.status_code == 201, price.data
     device = FizikselCihaz.objects.create(seri_no="PC-01", model="FHD kiosk", ekran_boyutu="15.6")
     r = admin_client.post("/api/abonelik/sozlesmeler/", {"eczane": eczane.pk,
         "sozlesme_tipi_ay": 24, "baslangic_tarihi": str(timezone.localdate()),
         "cihaz_planlari": [{"tip": "SATILIK", "cihazlar": [device.pk], "taksit_sayisi": taksit}]}, format="json")
-    if taksit == 6:
+    if taksit in (0, 7):
         assert r.status_code == 400 and "taksit_sayisi" in r.data
         return
     assert r.status_code == 201, r.content
-    assert r.data["cihaz_planlari"][0]["taksit_sayisi"] == (taksit or 1)
+    contract = Sozlesme.objects.get(pk=r.data["id"])
+    plan = contract.cihaz_planlari.get()
+    assert plan.taksit_sayisi == taksit
+    assert plan.toplam_tutar == Decimal(matrix["15.6"][str(taksit)])
+    text = contract_preview_html(contract)[0]
+    assert ("Peşin satış" if taksit == 1 else f"{taksit} taksit") in text
+    assert "47.700,02 TL" in text and "47.700,02 TL" in context(contract)["tablo.cihaz_fiyatlari"]
+    through = services.add_months(today, 8)
+    services.faturala_ayri(sozlesme_id=contract.pk, bugun=through)
+    invoices = Fatura.objects.filter(cihaz_plani=plan).order_by("taksit_no")
+    assert list(invoices.values_list("taksit_no", flat=True)) == list(range(1, taksit + 1))
+    assert sum(f.matrah for f in invoices) == plan.toplam_tutar
+    assert services.faturala_ayri(sozlesme_id=contract.pk, bugun=through) == 0
+
+
+def test_eski_tarifede_eksik_taksit_fiyatiyla_satis_yapilmaz(admin_client, eczane):
+    from apps.pharmacies.models import FizikselCihaz
+    device = FizikselCihaz.objects.create(seri_no="PC-NO-PRICE", model="FHD kiosk", ekran_boyutu="15.6")
+    result = admin_client.post("/api/abonelik/sozlesmeler/", {"eczane": eczane.pk,
+        "sozlesme_tipi_ay": 24, "baslangic_tarihi": str(timezone.localdate()),
+        "cihaz_planlari": [{"tip": "SATILIK", "cihazlar": [device.pk], "taksit_sayisi": 5,
+                            "birim_satis_bedeli": "1.00"}]}, format="json")
+    assert result.status_code == 400 and "taksit_sayisi" in result.data
+    assert not Sozlesme.objects.filter(eczane=eczane).exists()
 
 
 @pytest.mark.parametrize("kind", ["SOZLESME_EK1", "EK2"])

@@ -48,24 +48,39 @@ for (const width of [1440, 390]) {
   test(`yeni eczane vadesi ve geçmiş aktivasyon (${width}px)`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await page.route('**/api/abonelik/sozlesmeler/fatura-onizleme/', route => route.fulfill({
-      json: { fatura: { kesim_tarihi: '2026-01-26', vade_tarihi: '2026-02-05', matrah: '7045.16',
-        tutar: '8454.19', aciklama: 'Kullanım bedeli · 01.01.2026 – 25.02.2026 · 1 ay + 25 günlük kıst (25/31)' } },
+      json: { fatura: { kesim_tarihi: '2025-04-15', vade_tarihi: '2025-04-25', matrah: '3900.00',
+        tutar: '4680.00', aciklama: 'Kullanım bedeli · 01.04.2025 – 30.04.2025 · 1 ay' } },
     }));
     await page.goto('/admin/devices');
     await page.getByRole('button', { name: 'Yeni Eczane', exact: true }).click();
     const modal = page.locator('#pharmacy-modal');
-    const due = modal.getByLabel('İlk faturanın son ödeme tarihi');
-    await expect(due).toHaveValue(/^\d{4}-\d{2}-25$/);
-    await modal.getByLabel('Aktivasyon Tarihi', { exact: true }).fill('2025-12-15');
-    await expect(due).toHaveValue('2026-01-25');
-    await due.fill('2026-02-05');
-    await expect(modal.getByLabel('İlk fatura kesim tarihi')).toHaveValue('2026-01-26');
-    const reset = modal.getByRole('button', { name: /Varsayılana dön/ });
-    await expect(modal.getByText(/25 günlük kıst/)).toBeVisible();
-    await reset.scrollIntoViewIfNeeded();
+    await expect(modal.getByText('Ek-1 Bilgileri', { exact: true })).toHaveCount(0);
+    await expect(modal.getByLabel(/IBAN/)).toHaveCount(1);
+    await expect(modal.getByLabel(/Banka adı/)).toHaveCount(1);
+    await modal.locator('#ph-telefon').fill('03121234567');
+    await modal.locator('#ph-sms').fill('05321234567');
+    await modal.getByLabel(/Depozito/).scrollIntoViewIfNeeded();
+    await capture(page, info, 'sozlesme-alanlari.png');
+    await expect(modal.locator('.sf-billing input')).toHaveCount(0);
+    const first = modal.getByLabel('İlk Fatura Tarihi', { exact: true });
+    await expect(first).toHaveJSProperty('readOnly', true);
+    await expect(first).toHaveValue(/-15$/);
+    const activation = modal.getByLabel('Aktivasyon Tarihi', { exact: true });
+    await activation.fill('2025-01-01');
+    await expect(first).toHaveValue('2025-02-15');
+    const delay = modal.locator('select[name="oteleme_ay"]');
+    await expect(delay.locator('option[value="1"]')).toHaveCount(0);
+    await expect(delay.locator('option[value="2"]')).toHaveCount(0);
+    await delay.selectOption('4');
+    await expect(first).toHaveValue('2025-04-15');
+    await activation.fill('2025-01-31');
+    await expect(first).toHaveValue('2025-04-15');
+    await capture(page, info, 'nisan-kesim.png');
+    await expect(modal.getByText('15.04.2025', { exact: true })).toBeVisible();
+    await expect(modal.getByText('25.04.2025', { exact: true })).toBeVisible();
+    await expect(modal.getByText(/Vadesi geçmiş borç oluşabilir/)).toBeVisible();
+    await modal.locator('.sf-billing').scrollIntoViewIfNeeded();
     await capture(page, info, 'vade.png');
-    await reset.click();
-    await expect(due).toHaveValue('2026-01-25');
   });
 }
 
@@ -123,6 +138,26 @@ test('provizyon onayında kayıtlı seri ile eşleştirme', async ({ page }, inf
   const saved = page.waitForRequest(req => req.url().endsWith('/approve/') && req.method() === 'POST');
   await dialog.getByRole('button', { name: 'Eşleştir ve Onayla' }).click();
   expect((await saved).postDataJSON()).toMatchObject({ eczane_id: 1, fiziksel_cihaz_id: 1 });
+});
+
+test('cihaz satışında peşin ve 2–6 taksit seçilir', async ({ page }, info) => {
+  const prices = { '21.5': { 1: '45000', 2: '47000', 3: '48000', 4: '49500', 5: '51000', 6: '54000' } };
+  await page.route(url => url.pathname === '/api/abonelik/sozlesmeler/', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: [{ ...contract, sozlesme_surumu: '2026-12-31-v3', cihaz_fiyatlari_snapshot: prices,
+        cihaz_planlari: [{ ...contract.cihaz_planlari[0], tip: 'SATILIK' }] }] })
+    : route.fallback());
+  await page.goto('/admin/abonelik');
+  await page.getByRole('button', { name: 'Düzenle', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const terms = dialog.getByRole('combobox', { name: 'Ödeme şekli', exact: true });
+  await expect(terms.locator('option')).toHaveCount(6);
+  for (const n of [1, 2, 3, 4, 5, 6]) await terms.selectOption(String(n));
+  await expect(dialog.locator('.sf-plan-card')).toContainText('54.000,00');
+  await expect(dialog.locator('.sf-plan-card')).toContainText('9.000,00');
+  await capture(page, info, 'alti-taksit.png');
+  const saved = page.waitForRequest(req => req.url().endsWith('/api/abonelik/sozlesmeler/1/') && req.method() === 'PATCH');
+  await dialog.getByRole('button', { name: 'Kaydet', exact: true }).click();
+  expect((await saved).postDataJSON().cihaz_planlari[0].taksit_sayisi).toBe(6);
 });
 
 test('sözleşme cihaz planında seri seçimi kayda taşınır', async ({ page }, info) => {

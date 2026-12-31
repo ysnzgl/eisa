@@ -218,6 +218,11 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
         instance = serializer.instance
         for field, value in serializer.validated_data.items():
             setattr(instance, field, value)
+        from apps.belgeler.revisions import protected
+        from .contract_versions import party_fields
+        if instance.sozlesme_surumu in SMS_VERSIONS and not protected(instance):
+            for field, value in party_fields(instance.eczane).items():
+                setattr(instance, field, value)
         with UnitOfWork(user=self.request.user) as uow:
             uow.update(instance)
 
@@ -236,13 +241,13 @@ class SozlesmeViewSet(viewsets.ModelViewSet):
                 SozlesmeSMSDogrulama.objects.filter(sozlesme=instance, kullanildi=None).update(
                     son_gecerlilik=timezone.now()
                 )
-            old_plan = (instance.ilk_fatura_odeme_tarihi, instance.ozel_fatura_takvimi)
+            old_start = instance.kullanim_bedeli_baslangic
             self.perform_update(serializer)
             if planlar is not None:
                 self._kaydet_cihaz_planlari(instance, planlar)
             instance._prefetched_objects_cache = {}
             save_document_snapshots(instance)
-            if old_plan != (instance.ilk_fatura_odeme_tarihi, instance.ozel_fatura_takvimi):
+            if old_start != instance.kullanim_bedeli_baslangic:
                 services.faturala_ayri(bugun=timezone.localdate(), sozlesme_id=instance.pk, sadece_kullanim=True)
         return Response(serializer.data)
 

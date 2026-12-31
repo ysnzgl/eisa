@@ -2,6 +2,51 @@
 
 ## 2026-12-31
 
+### [Yeni panel] Nöbet Takvimi
+
+Nöbet günleri ve nöbetsiz ay bildirimi yeni panelin ortak takvim bileşeniyle açılır; geçmiş günler korunur.
+Eski panel ve API değişmedi. Doğrulama: 43 panel testi, derleme ve örnek API ile masaüstü/mobil kontrolü.
+
+### [Backend] Netgsm mesaj gönderimi
+
+`apps/core/services/netgsm.py` tekli ve toplu SMS, sözleşme OTP kodu, WhatsApp metni ve şablonu gönderir.
+OTP için mevcut `CONTRACT_SMS_BACKEND` ayarı kullanılır. `belgeler/approval.py` SMS başlığını kısaltır. [Kurulum](01-backend.md#netgsm) için yeni tablo veya panel değişikliği gerekmez.
+`apps/core/tests/test_netgsm.py` içindeki 13 test sahte HTTP yanıtlarıyla geçti.
+
+### [Backend] Netgsm mesaj gönderimi
+
+`apps/core/services/netgsm.py` tekli ve toplu SMS, sözleşme OTP kodu, WhatsApp metni ve şablonu gönderir.
+Mevcut `CONTRACT_SMS_BACKEND` ayarıyla etkinleşir. [Kurulum](01-backend.md#netgsm) için yeni tablo veya panel değişikliği gerekmez.
+`apps/core/tests/test_netgsm.py` içindeki 13 test sahte HTTP yanıtlarıyla geçti.
+
+### [Yeni panel] Ayrı portta tek tip tasarımlı panel
+
+`web_panels_v2` eklendi. Eski panel ve backend değişmedi. Adres 5175, oturum eski panelden ayrıdır.
+Giriş, eczacı ana sayfası, QR Okutma ve yönetici ana sayfası taşındı. Diğer ekranlar menüden eski panelde açılır. Sponsor şeridi, bekleme ekranı ve ürün kutuları aynı sayım kurallarıyla çalışır.
+Sayfalar yalnız `src/ui` bileşenleriyle kurulur. `arac/kurallar.mjs` ihlalde derlemeyi, testi ve `ai:check` komutunu durdurur.
+Çıkışta bekleyen sponsor sayımları artık oturum kapanmadan gönderilir. Eski panelde bu sayımlar hâlâ kaybolur.
+39 birim testi, 1440 ve 390 piksel tarayıcı kontrolleri ve Docker imajı denendi. Ayrıntı: [10-panel-v2.md](10-panel-v2.md).
+
+### [Abonelik ve panel] İlk fatura tarihi ve cihaz taksitleri
+
+Öteleme seçenekleri Yok veya 3–6 ay oldu. Aktivasyon günü kesimi kaydırmaz. Ocak ayında 4 ay öteleme seçilirse ilk kesim 15 Nisan’dır.
+`ilk_fatura_tarihi` salt okunur. Sözleşme, yeni eczane ve talep ekranlarında otomatik gösterilir.
+Cihaz satışında 1–6 taksit seçilir. 3, 5 ve 6 taksit fiyatları Fiyat Tanımları’ndan girilir. Ek-1 ve Belge Merkezi sözleşmenin fiyatlarını kullanır.
+Önce API, ardından panel yayımlanır. Ek migration gerekmez. 540 sunucu testi, 304 panel testi ve 3 tarayıcı kontrolü geçti.
+
+### [Abonelik ve panel] Sabit aylık kullanım faturası
+
+Kullanım faturası ayın 15’inde kesilir ve 25’inde ödenir. Elle vade ve gün farkı kaldırıldı. Güncel öteleme seçenekleri [kullanım takviminde](01-backend.md#kullanım-faturası-2026-12-31) açıklanır.
+Yönetici önizlemesi geçmiş vadeleri bildirir. Kesilmiş faturalar ve onaylı belgeler korunur.
+İptal edilen eksik dönemler manuel fatura veya yeniden oluşturma yoluyla kesilemez. Katkı payında yalnız faturanın kapsadığı günler sayılır.
+Önce API, ardından panel yayımlanır. Bu takvim değişikliği için ek migration gerekmez.
+
+### [Eczane ve sözleşme] Ek-1 bilgileri eczane kartından
+
+`SozlesmeForm.vue` içindeki yinelenen alanlar kaldırıldı. `contract_versions.py` ile yeni sözleşme, talep onayı ve imzasız taslaklar eczane kartını ve şirket tahsilat hesabını kullanır.
+`pharmacies.0027` ayrı SMS numarasını eczane kartına ekler. Önce sunucu ve migration, ardından panel yayımlanır. Onaylı belgeler korunur.
+349 Django testi ve 390 / 1440 piksel tarayıcı kontrolleri geçti. Migration kontrolü temiz.
+
 ### [Abonelik ve panel] Geçmiş aktivasyon ve düzenlenebilir ilk vade
 
 `SozlesmeForm.vue`, `serializers.py` ve `services.py` ilk vadeyi otomatik önerir. Elle seçilen gün peşin dönemi ve gün farkını belirler. Geçmiş kayıtların önizlemesi fiilî kesimi gösterir.
@@ -17,6 +62,7 @@ Doğrulamada 344 Django, 308 Vitest ve iki tarayıcı testi geçti. Arşiv, Sili
 ### [Doküman] Copilot ve Codex için ortak agent yapısı
 
 **Değişiklik:** Talimatlar kök `AGENTS.md`, skiller `.agents/skills` altında tek kaynağa toplandı. AI-RULES ve AI-WORKFLOW buraya taşındı, 00-AI-INDEX yeniden yazıldı. `npm run ai:check` skilleri, dosya yollarını, bağlantıları ve API adreslerini kodla karşılaştırır.
+**Tasarım skilleri:** `frontend-design`, `emil-design-eng` ve `improve-animations` eklendi. Kaynak ve sürümler `.agents/skills/SOURCES.md` içindedir.
 **Düzeltilen doküman hataları:** Kiosk yerel API portu ve yolları (`5234` → `8765`), QR formatı ve üreticisi, `sync/` ile `catalog/` ayrımı, oturum isteğinin alanları, kiosk kimlik header'ı, S3 env adları, eczane/kiosk/analitik adresleri.
 **Etki:** Uygulama kodu değişmedi.
 

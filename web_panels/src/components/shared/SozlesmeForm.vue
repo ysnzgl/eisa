@@ -3,12 +3,10 @@ import { computed, ref, watch, onMounted } from 'vue';
 import EisaMultiLookup from './EisaMultiLookup.vue';
 import { listPhysicalDevices } from '../../services/inventory';
 import { http } from '../../services/api';
-import { getOdemeBilgileri } from '../../services/sirket';
-import { isSmsContract, devicePrices, defaultPaymentDate } from '../../services/contractForm';
+import { isSmsContract, devicePrices, deviceTerms, deviceTermLabel, firstInvoiceDate } from '../../services/contractForm';
 
 const props = defineProps({
   form: { type: Object, required: true },
-  showPharmacyFields: { type: Boolean, default: true },
 });
 
 const KDV_SECENEKLER = [
@@ -23,6 +21,7 @@ const TEVKIFAT_SECENEKLER = [
 ];
 
 const isDemo = computed(() => props.form.tur === 'DEMO');
+const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' });
 const isV2 = computed(() => !props.form.sozlesme_surumu || isSmsContract(props.form.sozlesme_surumu));
 const defaultsError = ref('');
 const matrix = ref({});
@@ -45,26 +44,6 @@ watch(() => [props.form.baslangic_tarihi, props.form.cihaz_fiyatlari_snapshot], 
     if (active) defaultsError.value = 'Tarihli fiyat tanımı yüklenemedi. Tutarları kontrol edin.';
   }
 }, { immediate: true });
-const automaticDue = computed(() => defaultPaymentDate(props.form.baslangic_tarihi, props.form.oteleme_ay));
-const customDue = computed(() => !!props.form.ilk_fatura_odeme_tarihi &&
-  props.form.ilk_fatura_odeme_tarihi !== automaticDue.value);
-const firstIssue = computed(() => {
-  const due = props.form.ilk_fatura_odeme_tarihi || automaticDue.value;
-  if (!due) return '';
-  const date = new Date(due + 'T00:00:00Z');
-  date.setUTCDate(date.getUTCDate() - 10);
-  return date.toISOString().slice(0, 10);
-});
-function resetPaymentDate() {
-  props.form.ilk_fatura_odeme_tarihi = automaticDue.value || null;
-}
-watch([automaticDue, isDemo], ([due, demo], previous) => {
-  const f = props.form;
-  if (demo) f.ilk_fatura_odeme_tarihi = null;
-  else if (!f.ilk_fatura_odeme_tarihi || f.ilk_fatura_odeme_tarihi === previous?.[0]) {
-    f.ilk_fatura_odeme_tarihi = due || null;
-  }
-}, { immediate: true });
 const quote = ref(null);
 const quoteError = ref('');
 const quoting = ref(false);
@@ -74,7 +53,6 @@ const billingInput = computed(() => {
   return {
     id: f.id || null, baslangic_tarihi: f.baslangic_tarihi,
     sozlesme_tipi_ay: f.sozlesme_tipi_ay, oteleme_ay: f.oteleme_ay || 0,
-    ilk_fatura_odeme_tarihi: f.ilk_fatura_odeme_tarihi || null,
     aylik_kullanim_bedeli: String(f.aylik_kullanim_bedeli || 0),
     kdv_orani: Number(f.kdv_orani || 0), tevkifat_orani: f.tevkifat_orani || '',
   };
@@ -93,7 +71,7 @@ watch(billingInput, (data, _, onCleanup) => {
     } catch (e) {
       if (!controller.signal.aborted) {
         const errors = e.response?.data;
-        quoteError.value = errors?.ilk_fatura_odeme_tarihi?.[0] || errors?.detail || 'Fatura önizlemesi alınamadı.';
+        quoteError.value = errors?.oteleme_ay?.[0] || errors?.detail || 'Fatura önizlemesi alınamadı.';
       }
     } finally {
       if (!controller.signal.aborted) quoting.value = false;
@@ -101,27 +79,6 @@ watch(billingInput, (data, _, onCleanup) => {
   }, 300);
   onCleanup(() => { clearTimeout(timer); controller.abort(); });
 }, { immediate: true });
-watch(() => props.form.eczane, async (id, previous, onCleanup) => {
-  if (!props.showPharmacyFields || !id || !isV2.value || props.form.id) return;
-  let cancelled = false;
-  onCleanup(() => { cancelled = true; });
-  try {
-    const { data } = await http.get(`/api/pharmacies/${id}/`);
-    if (cancelled) return;
-    const digits = (data.telefon || '').replace(/[\s()+-]/g, '');
-    const mobile = /^(?:0090|90|0)?5\d{9}$/.test(digits) ? data.telefon : '';
-    for (const [field, value] of Object.entries({ eczaci_sms_telefon: mobile, eczane_unvani: data.ad, eczane_adresi: data.adres, eczaci_adi: data.sahip_adi })) {
-      if (previous || !props.form[field]) props.form[field] = value || '';
-    }
-  } catch { if (!cancelled) defaultsError.value = 'Eczane bilgileri alınamadı; alanları elle doldurabilirsiniz.'; }
-}, { immediate: true });
-onMounted(async () => {
-  if (!isV2.value || props.form.id || props.form.odeme_iban) return;
-  try {
-    const bank = (await getOdemeBilgileri())?.banka_hesabi;
-    if (bank && !props.form.odeme_iban) { props.form.odeme_iban = bank.iban; props.form.odeme_banka = bank.banka_adi; }
-  } catch { defaultsError.value = 'Banka bilgileri alınamadı; ödeme IBAN’ını girin.'; }
-});
 const physicalDevices = ref([]);
 const inventoryLoading = ref(false);
 const inventoryError = ref('');
@@ -174,8 +131,11 @@ const abTevkifat = computed(() => abKdv.value * abTevkifatKesri.value);
 const abNet = computed(() => abKdvDahil.value - abTevkifat.value);
 const hasAbKdv = computed(() => !isDemo.value && Number(props.form.kdv_orani) > 0);
 
+function deviceUnitPrice(p) {
+  return devicePrices(inventoryLabel(p), matrix.value)?.[Number(p.taksit_sayisi) || 1];
+}
 function planToplamSatilik(p) {
-  if (isV2.value) return (p.cihazlar?.length || 0) * Number(devicePrices(inventoryLabel(p), matrix.value)?.[Number(p.taksit_sayisi) || 1] || p.birim_satis_bedeli || 0);
+  if (isV2.value) return (p.cihazlar?.length || 0) * Number(deviceUnitPrice(p) || 0);
   return (Number(p.adet) || 1) * (Number(p.pesin_fiyat) || 0) * (1 + (Number(p.vade_farki_orani) || 0) / 100);
 }
 function planToplamKiralik(p) {
@@ -229,27 +189,12 @@ function fmtTL(v) {
 }
 </script>
 <template>
-  <fieldset class="sf-wrapper" :disabled="isV2 && !!form.eczaci_onay_tarihi">
-    <div v-if="isV2" class="sf-section">
-      <div class="sf-section-header"><i class="fa-solid fa-building"></i> Ek-1 Bilgileri</div>
-      <div class="eisa-form-grid sf-section-body">
-        <p v-if="defaultsError" class="eisa-form-note eisa-form-row-full" role="alert">{{ defaultsError }}</p>
-        <template v-if="showPharmacyFields">
-          <label class="eisa-form-row"><span class="eisa-field-label">Eczane unvanı</span><input v-model="form.eczane_unvani" class="eisa-field" /></label>
-          <label class="eisa-form-row"><span class="eisa-field-label">Eczacı adı soyadı</span><input v-model="form.eczaci_adi" class="eisa-field" /></label>
-          <label class="eisa-form-row eisa-form-row-full"><span class="eisa-field-label">Eczane tam adresi</span><textarea v-model="form.eczane_adresi" class="eisa-field" rows="2"></textarea></label>
-          <label class="eisa-form-row"><span class="eisa-field-label">Eczacının cep telefonu</span><input v-model="form.eczaci_sms_telefon" type="tel" class="eisa-field" placeholder="05xx xxx xx xx" /></label>
-        </template>
-        <label class="eisa-form-row"><span class="eisa-field-label">Depozito (TL, yoksa 0)</span><input v-model="form.depozito" type="number" min="0" step="0.01" class="eisa-field" /></label>
-        <label class="eisa-form-row"><span class="eisa-field-label">Ödeme IBAN’ı</span><input v-model="form.odeme_iban" class="eisa-field" placeholder="TR…" /></label>
-        <label class="eisa-form-row"><span class="eisa-field-label">Banka adı</span><input v-model="form.odeme_banka" class="eisa-field" /></label>
-        <p class="eisa-form-note eisa-form-row-full">Teslim bilgilerini kayıt sonrasında Sözleşmeler → Teslim formu oluştur adımında girin.</p>
-      </div>
-    </div>
+  <fieldset class="sf-wrapper" :disabled="isV2 && !!(form.eczaci_onay_tarihi || form.islak_imza_url)">
     <!-- ━━ BÖLÜM 1: SÖZLEŞME ━━ -->
     <div class="sf-section">
       <div class="sf-section-header"><i class="fa-solid fa-file-contract"></i> Sözleşme Bilgileri</div>
       <div class="eisa-form-grid sf-section-body">
+        <p v-if="defaultsError" class="eisa-form-note eisa-form-row-full" role="alert">{{ defaultsError }}</p>
         <label class="eisa-form-row"><span class="eisa-field-label">Tür</span>
           <select v-model="form.tur" class="eisa-field"><option value="STANDART">Standart</option><option value="DEMO">Demo</option></select>
         </label>
@@ -265,11 +210,27 @@ function fmtTL(v) {
           <input type="date" name="baslangic_tarihi" v-model="form.baslangic_tarihi" class="eisa-field" />
         </label>
         <label v-if="!isDemo" class="eisa-form-row"><span class="eisa-field-label">Kullanım Bedeli Öteleme (ay)</span>
-          <input type="number" min="0" :max="isV2 ? 6 : 36" v-model.number="form.oteleme_ay" class="eisa-field" />
+          <select name="oteleme_ay" v-model.number="form.oteleme_ay" class="eisa-field">
+            <option :value="0">Yok</option>
+            <option v-if="form.id && [1, 2].includes(form.oteleme_ay)" :value="form.oteleme_ay" disabled>{{ form.oteleme_ay }} ay (eski kayıt)</option>
+            <option v-for="months in [3, 4, 5, 6]" :key="months" :value="months">{{ months }} ay</option>
+            <option v-if="form.id && form.oteleme_ay > 6" :value="form.oteleme_ay" disabled>{{ form.oteleme_ay }} ay (eski kayıt)</option>
+          </select>
+        </label>
+        <label v-if="!isDemo" class="eisa-form-row"><span class="eisa-field-label">İlk Fatura Tarihi</span>
+          <input type="date" name="ilk_fatura_tarihi" class="eisa-field" readonly
+            :value="firstInvoiceDate(form.baslangic_tarihi, form.oteleme_ay)" />
+        </label>
+        <label v-if="isV2" class="eisa-form-row"><span class="eisa-field-label">Depozito (TL, yoksa 0)</span>
+          <input v-model="form.depozito" type="number" min="0" step="0.01" class="eisa-field" />
         </label>
         <label class="eisa-form-row eisa-form-row-full"><span class="eisa-field-label">Notlar</span>
           <textarea v-model="form.notlar" rows="2" class="eisa-field"></textarea>
         </label>
+        <p v-if="isV2 && !form.eczaci_onay_tarihi && !form.islak_imza_url" class="eisa-form-note eisa-form-row-full">
+          Ek-1 için eczane kartındaki bilgiler ve e-isa’nın tahsilat hesabı kullanılır.
+          Teslim bilgilerini kayıt sonrasında Sözleşmeler → Teslim formu oluştur adımında girin.
+        </p>
         <p v-if="!isDemo" class="eisa-reset-info eisa-form-row-full">
           <i class="fa-solid fa-circle-info"></i> Toplam süre: <strong>{{ toplamAy }} ay</strong> (öteleme dahil).
         </p>
@@ -352,10 +313,15 @@ function fmtTL(v) {
                 <div class="eisa-input-group"><input type="number" step="0.01" min="0" v-model="p.vade_farki_orani" class="eisa-field" :disabled="Number(p.taksit_sayisi) <= 1" /><span class="eisa-input-suffix">%</span></div>
               </label>
               <label class="eisa-form-row"><span class="eisa-field-label">Ödeme şekli</span>
-                <select v-if="isV2" v-model.number="p.taksit_sayisi" class="eisa-field"><option :value="1">Peşin satış</option><option :value="2">2 ay vadeli satış</option><option :value="4">4 ay vadeli satış</option></select>
-                <input v-else type="number" min="0" max="12" v-model.number="p.taksit_sayisi" class="eisa-field" />
+                <select name="taksit_sayisi" v-model.number="p.taksit_sayisi" class="eisa-field">
+                  <option v-for="term in deviceTerms" :key="term" :value="term">{{ deviceTermLabel(term) }}</option>
+                  <option v-if="p.id && p.taksit_sayisi > 6" :value="p.taksit_sayisi" disabled>{{ p.taksit_sayisi }} taksit (eski kayıt)</option>
+                </select>
               </label>
-              <p v-if="isV2" class="eisa-form-note">Birim bedel tarihli fiyat tanımından alınır: {{ fmtTL(devicePrices(inventoryLabel(p), matrix)?.[Number(p.taksit_sayisi) || 1]) }}</p>
+              <p v-if="isV2 && deviceUnitPrice(p)" class="eisa-form-note">Cihaz başına toplam satış bedeli {{ fmtTL(deviceUnitPrice(p)) }} + KDV.</p>
+              <p v-else-if="isV2 && inventoryLabel(p) && !inventoryLoading" class="eisa-error-banner" role="alert">
+                Bu cihazın {{ deviceTermLabel(p.taksit_sayisi) }} fiyatı tanımlı değil. Fiyat Tanımları’nı kontrol edin.
+              </p>
               <label v-if="isV2" class="eisa-form-row"><span class="eisa-field-label">İlk taksit tarihi</span><input v-model="p.ilk_taksit_tarihi" type="date" :min="form.baslangic_tarihi" class="eisa-field" /></label>
               <label v-if="isV2 && Number(p.taksit_sayisi) > 1" class="eisa-form-row"><span class="eisa-field-label">Sonraki taksitler ayın kaçıncı günü?</span><input v-model.number="p.taksit_gunu" type="number" min="1" max="31" class="eisa-field" /></label>
             </template>
@@ -371,7 +337,11 @@ function fmtTL(v) {
               </div>
             </template>
             <label class="eisa-form-row"><span class="eisa-field-label">Cihaz Öteleme (ay)</span>
-              <input type="number" min="0" max="36" v-model.number="p.oteleme_ay" class="eisa-field" />
+              <select v-model.number="p.oteleme_ay" class="eisa-field">
+                <option :value="0">Yok</option>
+                <option v-if="p.id && [1, 2].includes(p.oteleme_ay)" :value="p.oteleme_ay" disabled>{{ p.oteleme_ay }} ay (eski kayıt)</option>
+                <option v-for="i in 34" :key="i" :value="i + 2">{{ i + 2 }} ay</option>
+              </select>
             </label>
             <label v-if="p.tip === 'SATILIK'" class="eisa-form-row"><span class="eisa-field-label">KDV Oranı</span>
               <select v-model.number="p.cihaz_kdv_orani" class="eisa-field">
@@ -384,7 +354,7 @@ function fmtTL(v) {
               </select>
             </label>
           </div>
-          <div v-if="p.tip === 'SATILIK'" class="sf-tutar-grid" style="margin-top:.5rem;">
+          <div v-if="p.tip === 'SATILIK' && (!isV2 || deviceUnitPrice(p))" class="sf-tutar-grid" style="margin-top:.5rem;">
             <div class="sf-tutar-kalem">
               <span>{{ p.tip === 'KIRALIK' ? 'Aylık' : 'Toplam' }}</span>
               <strong>{{ fmtTL(planToplam(p)) }}</strong>
@@ -440,38 +410,17 @@ function fmtTL(v) {
   <section v-if="!isDemo" class="sf-section sf-billing">
     <div class="sf-section-header"><i class="fa-solid fa-calendar-days"></i> Kullanım faturası</div>
     <div class="sf-section-body">
-      <div class="sf-billing-dates">
-        <label class="eisa-form-row">
-          <span class="eisa-field-label">İlk fatura kesim tarihi</span>
-          <input :value="firstIssue" name="ilk_fatura_kesim_tarihi" type="date" class="eisa-field" readonly />
-        </label>
-        <label class="eisa-form-row">
-          <span class="eisa-field-label">İlk faturanın son ödeme tarihi</span>
-          <input v-model="form.ilk_fatura_odeme_tarihi" name="ilk_fatura_odeme_tarihi" type="date" class="eisa-field"
-            @blur="!form.ilk_fatura_odeme_tarihi && resetPaymentDate()" />
-        </label>
-      </div>
-      <template v-if="customDue">
-        <button v-if="automaticDue" type="button" class="eisa-btn eisa-btn-ghost eisa-btn--sm sf-default-date" @click="resetPaymentDate">
-          <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
-          Varsayılana dön ({{ trDate(automaticDue) }})
-        </button>
-        <p class="eisa-form-note">Kesim, seçilen son ödeme tarihinden 10 gün öncedir. Gün farkı peşin aylık bedelle birlikte hesaplanır. Sonraki aylarda aynı ödeme günü kullanılır.</p>
-        <p v-if="!form.oteleme_ay && firstIssue.slice(0, 7) === form.baslangic_tarihi?.slice(0, 7)" class="eisa-form-note">
-          <strong>İlk kesim aktivasyon ayında. Bu ayın kullanımı aktivasyon gününden itibaren ücretlendirilir.</strong>
-        </p>
-      </template>
-      <p v-else class="eisa-form-note">Varsayılan kesim ayın 15’i, son ödeme ayın 25’idir. Öteleme yoksa aktivasyon ayı ücretsizdir. Ötelemede bu ay ilk ay sayılır. Son ödeme tarihini değiştirebilirsiniz.</p>
+      <p class="eisa-form-note">Kesim ayın 15’inde, son ödeme 25’indedir. Öteleme yoksa ilk fatura aktivasyondan sonraki ay kesilir. Ötelemede aktivasyon ayı ilk ay sayılır.</p>
       <p v-if="form.id" class="eisa-form-note">Kesilmiş faturalar ve onaylı belgeler korunur.</p>
       <div aria-live="polite">
         <p v-if="quoting" class="eisa-form-note">Hesaplanıyor…</p>
         <p v-else-if="quoteError" class="eisa-error-banner">{{ quoteError }}</p>
         <template v-else-if="quote">
-          <p v-if="quote.planlanan_kesim && quote.planlanan_kesim < quote.kesim_tarihi" class="eisa-form-note">
-            Planlanan kesim {{ trDate(quote.planlanan_kesim) }}. Geçmiş dönemler bugün kesilir ve ödeme için 10 gün verilir.
+          <p v-if="quote.vade_tarihi && quote.vade_tarihi < today" class="eisa-form-note">
+            Geçmiş ayların faturaları kendi kesim ve son ödeme tarihleriyle kaydedilir. Vadesi geçmiş borç oluşabilir.
           </p>
           <p v-if="quote.fatura_sayisi > 1" class="eisa-form-note">
-            Bugün {{ quote.fatura_sayisi }} kullanım faturası kesilecek. Toplam {{ fmtTL(quote.toplam_tutar) }}. İlk faturanın ayrıntıları aşağıda.
+            Geçmiş dönemler dahil {{ quote.fatura_sayisi }} aylık fatura oluşturulacak. Toplam {{ fmtTL(quote.toplam_tutar) }}. İlk faturanın ayrıntıları aşağıda.
           </p>
           <div class="sf-tutar-grid">
             <div class="sf-tutar-kalem"><span>Kesim</span><strong>{{ trDate(quote.kesim_tarihi) }}</strong></div>
@@ -489,9 +438,6 @@ function fmtTL(v) {
 <style scoped>
 .sf-inventory { display:flex; flex-wrap:wrap; gap:.6rem; padding:.55rem .75rem; color:#075f59; background:#ecf8f6; border-radius:8px; font-size:.84rem; }
 .sf-billing { margin-top:.75rem; }
-.sf-billing-dates { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:.75rem; }
-.sf-billing-dates input[readonly] { background:#f4f7fa; color:#526071; }
-.sf-default-date { justify-self:end; max-width:100%; white-space:normal; }
 .sf-billing .sf-section-body { display:grid; gap:.6rem; }
 .sf-billing p { margin:0; }
 .sf-wrapper { display:flex; flex-direction:column; gap:.75rem; border:0; padding:0; margin:0; min-width:0; }

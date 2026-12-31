@@ -66,9 +66,10 @@ export const YONETICI_KIOSK_KONULARI = [
         adimlar: [
           '"Yeni Eczane" düğmesine basın.',
           'Yıldızlı alanları doldurun: eczane adı, il, ilçe, adres, eczacı adı soyadı, T.C. kimlik no, vergi dairesi, vergi no, telefon ve e-posta.',
-          'Cep telefonu yazdıysanız "SMS onayı için bu numarayı kullan" kutusu işaretli gelir; sabit hat yazdıysanız "Eczacının cep telefonu (SMS onayı)" alanını doldurun.',
+          'Cep telefonu yazdıysanız "SMS onayı için bu numarayı kullan" seçili gelir. Farklı bir numara için seçimi kaldırın. Sabit hat kullanıyorsanız "Eczacının cep telefonu (SMS onayı)" alanını doldurun.',
+          'Eczane bilgileri Ek-1’e otomatik aktarılır. SMS numarasını daha sonra eczane kartında düzenleyebilirsiniz. Karttaki IBAN eczanenin kendi hesabıdır.',
           '"Sözleşme Bilgileri" bölümünde "Tür" ile "Aktivasyon Tarihi" alanlarını doldurun. Geçmiş bir tarih seçebilirsiniz.',
-          'Standart sözleşmede "İlk faturanın son ödeme tarihi" otomatik dolar. Tarihi değiştirebilir veya "Varsayılana dön" düğmesine basabilirsiniz. Geçmiş dönemler için oluşacak faturaları kaydetmeden önce kontrol edin.',
+          'Standart sözleşmede öteleme için "Yok" veya 3–6 ay seçin. İlk Fatura Tarihi otomatik hesaplanır. "Kullanım faturası" bölümünde son ödeme tarihini ve varsa geçmiş dönemlerin toplamını kontrol edin.',
           'Standart sözleşmede "Abonelik & Ödeme" bölümündeki "Aylık Kullanım Bedeli" ve "KDV Oranı" değerlerini kontrol edin.',
           'Kiosk verilecekse "Cihazlar" bölümünde "Cihaz Ekle" düğmesiyle cihaz planı ekleyin.',
           '"Ekle" düğmesine basın.',

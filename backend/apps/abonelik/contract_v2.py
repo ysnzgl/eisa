@@ -91,9 +91,37 @@ def party_values(c, profile):
     }
 
 
+def device_price_rows(matrix):
+    """Ek-1 ve Belge Merkezi aynı dört sütunlu fiyat tablosunu kullanır."""
+    from .contract_versions import DEVICE_TERMS, default_matrix
+
+    matrix = matrix or default_matrix()
+    sizes = sorted(matrix)
+    terms = [n for n in DEVICE_TERMS if any(str(n) in row for row in matrix.values())]
+
+    def price(size, term):
+        value = matrix[size].get(str(term))
+        if value is None:
+            return "—"
+        total = Decimal(str(value))
+        if term == 1:
+            return _fmt_money(total)
+        regular = (total / term).quantize(Decimal("0.01"))
+        last = total - regular * (term - 1)
+        parts = (f"{term} × {_fmt_money(regular)}" if last == regular
+                 else f"{term - 1} × {_fmt_money(regular)} + {_fmt_money(last)}")
+        return f"{_fmt_money(total)} ({parts})"
+
+    if terms == [1, 2, 4]:
+        return (["Model", "Peşin", "2 ay vadeli", "4 ay vadeli"],
+                [[size + "″ FHD kiosk", *(price(size, n) for n in terms)] for size in sizes])
+    return (["Ödeme şekli", *(size + "″ FHD kiosk" for size in sizes)],
+            [["Peşin" if n == 1 else f"{n} taksit", *(price(size, n) for size in sizes)] for n in terms])
+
+
 def fill_ek1(root, contract):
     from .services import cihaz_donem_tarihi
-    from .contract_versions import CURRENT_VERSION, V21_VERSION, default_matrix
+    from .contract_versions import CURRENT_VERSION, V21_VERSION
 
     tables = root.findall("./w:body/w:tbl", NS)
     if len(tables) != 9:
@@ -109,17 +137,17 @@ def fill_ek1(root, contract):
     cell(0, 2, "; ".join(dict.fromkeys(d[0] for d in devices)))
     cell(0, 3, f"{len(devices)} adet / " + ", ".join(d[1] for d in devices))
     cell(0, 4, f"{_fmt_date(contract.olusturulma_tarihi)} / {_fmt_date(contract.baslangic_tarihi)}")
-    matrix = contract.cihaz_fiyatlari_snapshot or default_matrix()
-    price_rows = tables[1].findall("./w:tr", NS)[1:] if contract.sozlesme_surumu == CURRENT_VERSION else []
-    for row in price_rows:
-        cells = _cells(row)
-        size = _text(cells[0]).split('"')[0].strip()
-        for term, target in zip((1, 2, 4), cells[1:]):
-            total = Decimal(matrix[size][str(term)])
-            text = _fmt_money(total)
-            if term > 1:
-                text += f" ({term} × {_fmt_money(total / term)})"
-            _replace(target, text)
+    if contract.sozlesme_surumu == CURRENT_VERSION:
+        headers, rows = device_price_rows(contract.cihaz_fiyatlari_snapshot)
+        template_rows = tables[1].findall("./w:tr", NS)
+        if headers[0] == "Ödeme şekli":
+            for target, value in zip(_cells(template_rows[0]), headers):
+                _replace(target, value)
+            _replace_data_rows(tables[1], rows)
+        else:
+            for row, values in zip(template_rows[1:], rows):
+                for target, value in zip(_cells(row)[1:], values[1:]):
+                    _replace(target, value)
     cell(2, 0, f"{_fmt_money(contract.aylik_kullanim_bedeli)} + KDV")
     cell(3, 1, f"☐ Yok     ☒ Var: {contract.oteleme_ay} ay" if contract.oteleme_ay else "☒ Yok     ☐ Var: — ay")
     cell(3, 3, "Kullanım bedeli başlangıcı: " + _fmt_date(contract.kullanim_bedeli_baslangic))
@@ -132,12 +160,10 @@ def fill_ek1(root, contract):
     if contract.sozlesme_surumu in (V21_VERSION, CURRENT_VERSION):
         payment = _cells(tables[4].findall("./w:tr", NS)[2])[1]
         terms = "Faturalar her ayın 15’inde kesilir; son ödeme tarihi aynı ayın 25’idir (10 takvim günü). Ötelemesiz abonelikte sözleşmenin başladığı ay ücretsizdir; ilk fatura sonraki ayın 15’inde kesilir. Ötelemede katılım ayı birinci ay sayılır; ayrıca ücretsiz ay eklenmez."
-        if contract.ozel_fatura_takvimi:
-            terms = ("Kullanım faturası, kararlaştırılan son ödeme tarihinden 10 takvim günü önce kesilir. "
-                     "İlk kesime kadar geçen ücretli günler ile izleyen dönemin peşin bedeli birlikte faturalanır. "
-                     "Sonraki vadeler her ay aynı gün, bu gün yoksa ayın son günüdür.")
-        if contract.ilk_fatura_odeme_tarihi:
-            terms += f" İlk planlanan son ödeme tarihi {_fmt_date(contract.ilk_fatura_odeme_tarihi)}."
+        if not contract.is_demo:
+            from .services import ilk_kullanim_vadesi
+            terms += (f" İlk fatura tarihi {_fmt_date(contract.ilk_fatura_tarihi)}."
+                      f" İlk planlanan son ödeme tarihi {_fmt_date(ilk_kullanim_vadesi(contract))}.")
         _replace(payment, terms)
     cell(7, 14, _fmt_money(contract.depozito) if contract.depozito else "Yok")
     physical = [d for p in plans for d in p.cihazlar.all()]

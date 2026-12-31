@@ -60,9 +60,11 @@ def preview(fatura):
             s = fatura.sozlesme
             if not s or s.is_demo:
                 raise ValueError("Standart sözleşme bulunamadı; faturayı iptal edebilirsiniz.")
-            # Yeni katılım ayı kampanyası daha önce kesilmiş faturayı silmez.
-            original_start = services.add_months(s.baslangic_tarihi, int(s.oteleme_ay))
-            original_start = min(original_start, s.kullanim_bedeli_baslangic)
+            # Önceki takvimde düzenlenen faturayı kendi hizmet döneminde düzelt.
+            original_start = fatura.hizmet_baslangic or services.add_months(
+                s.baslangic_tarihi, max(0, s.oteleme_ay - 1)
+            )
+            original_start = max(s.baslangic_tarihi, min(original_start, s.kullanim_bedeli_baslangic))
             if not (original_start.strftime('%Y-%m') <= fatura.donem <= s.bitis_tarihi.strftime('%Y-%m')):
                 continue
             tutar = services.kullanim_matrahi(s.aylik_kullanim_bedeli, fatura.kullanim_tam_ay,
@@ -101,7 +103,9 @@ def preview(fatura):
     if toplam <= 0:
         raise ValueError("Yeni tutar sıfır veya negatif; faturayı iptal edin.")
     if fatura.durum == Fatura.Durum.IPTAL:
-        from .manual_invoices import check_conflicts
+        from .manual_invoices import check_conflicts, check_subscription_month
+        if any(line["tip"] == FaturaKalemi.KalemTip.ABONELIK for line in sonuc):
+            check_subscription_month(fatura)
         check_conflicts(fatura, sonuc)
     odeme = fatura.odemeler.filter(geri_alinma_tarihi__isnull=True).aggregate(t=Sum("tutar"))["t"] or Decimal("0.00")
     engel = ""

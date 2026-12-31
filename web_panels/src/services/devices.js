@@ -37,6 +37,7 @@ export function mapPharmacyFromApi(p) {
     bankaAdi: p.banka_adi ?? '',
     iban: p.iban ?? '',
     telefon: p.telefon ?? '',
+    smsTelefon: p.eczaci_sms_telefon ?? '',
     kepAdresi: p.kep_adresi ?? '',
     eposta: p.eposta ?? '',
     eczaneKodu: p.eczane_kodu ?? '',
@@ -58,6 +59,7 @@ function mapPharmacyToApi(data) {
   if (data.vergiNo   !== undefined) out.vergi_no     = data.vergiNo;
   if (data.adres     !== undefined) out.adres        = data.adres;
   if (data.telefon   !== undefined) out.telefon      = data.telefon;
+  if (data.smsTelefon !== undefined) out.eczaci_sms_telefon = data.smsTelefon;
   if (data.kepAdresi !== undefined) out.kep_adresi = data.kepAdresi;
   if (data.eposta    !== undefined) out.eposta       = data.eposta;
   if (data.eczaneKodu !== undefined) out.eczane_kodu = data.eczaneKodu || null;

@@ -45,10 +45,11 @@ def commercial_approval(request, params, rendered, *, send=False):
             cache.add(limit, 0, 3600)
             require(cache.incr(limit) <= 5, "Saatlik SMS sınırına ulaşıldı.")
         code = f"{secrets.randbelow(1000000):06d}"
-        title = " ".join(rendered["title"].split())[:64]
+        # Netgsm OTP sınırı 155 karakter. € sağlayıcıda dört karaktere genişler.
+        title = " ".join(rendered["title"].split()).replace("€", "EUR")[:32]
         provider = contract_approval.send_contract_sms(phone=phone, message=(
             f"e-isa {title} ({digest[:10]}) onay kodunuz: {code}. "
-            "Belgeyi okuyup kabul ediyorsaniz kodu ilgili e-isa yetkilisine iletin. 5 dakika gecerlidir."))
+            "Belgeyi okuyup kabul ediyorsaniz kodu e-isa yetkilisine iletin. 5 dk gecerlidir."))
         cache.set(key, (digest, make_password(code), provider), 300)
         return {"reference": digest[:10]}, None
 

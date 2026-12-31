@@ -2,6 +2,7 @@
   "scripts": {
     "dev:all": "concurrently -n web,backend,scheduler,kiosk-api,kiosk-ui,site -c blue,magenta,yellow,cyan,green,red \"npm --prefix web_panels run dev\" \"cd backend && py manage.py runserver\" \"cd backend && py manage.py run_scheduler\" \"npm --prefix kiosk_edge/api-node run dev\" \"npm --prefix kiosk_edge/ui run dev\" \"npm --prefix web_site run dev\"",
     "dev:web": "concurrently -n backend,portal,site -c magenta,blue,red \"cd backend && py manage.py runserver 8000 --settings=core_api.settings_dev_sqlite\" \"npm --prefix web_panels run dev\" \"npm --prefix web_site run dev\"",
+    "dev:panel-v2": "npm --prefix web_panels_v2 run dev",
     "dev:site": "npm --prefix web_site run dev",
     "ai:check": ".venv\\Scripts\\python.exe scripts/ai/check.py"
   },

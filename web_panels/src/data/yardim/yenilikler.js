@@ -11,14 +11,20 @@
 export const YENILIKLER = [
   {
     tarih: '2026-12-31',
+    baslik: 'Ek-1 bilgileri eczane kartından geliyor',
+    metin: 'Eczane ve eczacı bilgilerini sözleşmede yeniden girmeniz gerekmiyor. SMS için ayrı bir cep numarasını eczane kartında saklayabilirsiniz.',
+    konu: 'abonelik-odeme',
+  },
+  {
+    tarih: '2026-12-31',
     baslik: 'Sözleşme ve Belgeler ekranı yenilendi',
     metin: 'Belge listesi ve düzenleyici artık Abonelik ve Ödeme ekranıyla aynı tasarımı kullanıyor. Telefonda tüm belge sekmelerini iki sütunda görebilirsiniz.',
     konu: 'sozlesme-belgeler',
   },
   {
     tarih: '2026-12-31',
-    baslik: 'İlk fatura vadesi',
-    metin: 'Yeni eczanede ilk vade aktivasyon ve ötelemeye göre gelir. Tarihi sonradan değiştirebilir ve geçmiş tarihli sözleşmelerin fatura toplamını kaydetmeden görebilirsiniz.',
+    baslik: 'Aylık fatura takvimi',
+    metin: 'İlk Fatura Tarihi aktivasyon ayına göre otomatik hesaplanır. Öteleme için Yok veya 3–6 ay seçilebilir. Kesim ayın 15’inde, son ödeme 25’indedir. Cihaz satışında 1–6 taksit seçilebilir.',
     konu: 'abonelik-odeme',
   },
   {

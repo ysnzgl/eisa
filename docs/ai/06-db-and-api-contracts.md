@@ -63,17 +63,20 @@ Yönetici `GET /api/abonelik/sozlesmeler/{id}/belge-olustur/`, eczacı kendi kay
 
 ## Ödeme takvimi (2026-12-31)
 
-`abonelik.0035` ile sunucunun yönettiği `ozel_fatura_takvimi` eklenir. Mevcut kayıtlar varsayılan takvimde kalır. `ilk_fatura_odeme_tarihi` yeni kayıtta boşsa veya PATCH ile null gönderilirse otomatik hesaplanır. Varsayılandan farklı tarih özel takvimi etkinleştirir. Kesim ücretli başlangıçtan önceyse, bitişe ulaştıysa veya dönem tamamen faturalanmışsa önizleme ve kayıt aynı alan için 400 döndürür.
+`Sozlesme.ilk_fatura_tarihi` ve `ilk_fatura_odeme_tarihi` salt okunurdur. Sözleşme, eczane, talep kararı, PATCH ve önizleme isteklerindeki özel tarihler dikkate alınmaz. `abonelik.0035` ile gelen `ozel_fatura_takvimi` yalnız eski kayıtlar için saklanır. Kullanım ötelemesi (`oteleme_ay`) 0 veya 3–6 olabilir. Geçersiz yeni değerler için 400 döner. Eski kayıt değerini değiştirmeden düzenlemek mümkündür.
 
-`abonelik.0028` ile `Sozlesme.ilk_fatura_odeme_tarihi` ve `Fatura.kullanim_tam_ay/kullanim_ek_gun/kullanim_baz_gun` eklenir. Kullanım faturası sözleşme ve hizmet başlangıcına göre tekildir. Yönetici `POST /api/abonelik/sozlesmeler/fatura-onizleme/` ile planı okur. Tarih doğrudan sözleşme, eczane kaydı, talep kararı ve PATCH üzerinden kaydedilebilir. Eczacı için `hesabim/` yanıtında `sonraki_fatura` vardır.
+`ilk_fatura_tarihi` planın ilk kesimini gösterir ve demo sözleşmede boştur. Yönetici `POST /api/abonelik/sozlesmeler/fatura-onizleme/` ile henüz faturalanmamış ilk dönemi görür. Önceden fatura kesildiyse `fatura.kesim_tarihi` sözleşmenin ilk kesiminden farklı olabilir. Eczacı için `hesabim/` yanıtında `sonraki_fatura` vardır. Kullanım faturası sözleşme ve hizmet başlangıcına göre tekildir. Yeni aylık kesimlerde `kullanim_tam_ay=1`, `kullanim_ek_gun=0`, `kullanim_baz_gun=0` olur.
 
-## Sözleşme v2 (2026-12-13)
+## Sözleşme ve eczane kartı (2026-12-31)
 
-- `Sozlesme`: sürüm tarihi, forma ait eczane/iletişim/banka/depozito/teslim alanları, iki DOCX snapshot, kabul öncesi özgün DOCX, belge hash'i ve onay kanıtı. `SozlesmeSMSDogrulama`: hash'lenmiş kod, süre/deneme/gönderim sınırları, bağlı kullanıcı/telefon/belge. Migration `0026/0027` eski sürümleri dönüştürmez.
-- `cihaz_planlari`: `ilk_taksit_tarihi`, `taksit_gunu`, salt okunur `birim_satis_bedeli`; v2 satışta peşin/2/4, kullanım ötelemesi 0–6. Sabit Ek-1 matrisi uygulanır.
+- `pharmacies.0027` ile `/api/pharmacies/` eczane kartına isteğe bağlı `eczaci_sms_telefon` eklendi. Ayrı cep numarası +90 biçiminde saklanır. Boşsa eczanenin cep telefonu kullanılır.
+- Sözleşmede `eczane_unvani`, `eczane_adresi`, `eczaci_adi`, `eczaci_sms_telefon`, `odeme_iban` ve `odeme_banka` salt okunurdur. İstemcinin gönderdiği kopyalar yok sayılır. Depozito, cihaz ve ücretler sözleşmede kalır.
+- `Sozlesme` sürüm tarihini, belge kopyalarını, belge özetini ve onay kanıtını saklar. `SozlesmeSMSDogrulama` kod özetini, süre ve deneme sınırlarını, bağlı kullanıcıyı, telefonu ve belgeyi tutar.
+- `cihaz_planlari` içinde `ilk_taksit_tarihi`, `taksit_gunu` ve salt okunur `birim_satis_bedeli` yer alır. Yeni satışta `taksit_sayisi` 1–6 aralığındadır. Cihaz ötelemesi kullanım takviminden bağımsızdır. Yeni seçimlerde 1 ve 2 ay kabul edilmez.
+- `cihaz_fiyatlari` her boyutta peşin, 2 ve 4 taksit toplamlarını ve tanımlanmışsa 3, 5, 6 taksit toplamlarını içerir. Tanımsız fiyatla satış 400 döndürür. Eski fiyatlar ve imzalı belgeler değişmez.
 - Eczacı `POST /api/abonelik/sozlesmelerim/{id}/onay-kodu/`: `{belge_hash, onemli_hukumler_okundu:true}` → maskeli telefon + süreler. `onayla/`: aynı alanlar + `kod`; yalnız kendi eczanesi, etkin kayıt, güncel belge.
 - `metin/` taslakta `belge_hash`, `sozlesme_surumu`, `metin_tarihi`, `sms_onay` içerir; onaylı metin ve Ek-2 ayrı döner.
-- Yeni sözleşmede ana belgeyi ıslak imzaya çevirme reddedilir. `islak-imza-yukle` Ek-2 yükleyebilir, SMS onayını etkilemez. Onaylı koşul/plan düzenleme ve silme reddedilir.
+- Yeni sözleşmede varsayılan imza yöntemi `DIJITAL` olup `ISLAK` seçilebilir. `islak-imza-yukle` üzerinden Ek-2 yüklemek ana sözleşmenin SMS onayını etkilemez. İmzalı veya onaylı sözleşmenin koşulları ve planları yerinde değiştirilemez. [Mantıksal silme ve geri alma](#sözleşme-arşivi-2026-12-13) belgeyi ve onay geçmişini korur.
 - Sağlayıcı/proxy/PDF ayarları: [v2 uygulama notu](../abonelik-sozlesme-v2-2026-12-13.md).
 
 ## Fiziksel cihaz ve belge API'leri (2026-11-08)

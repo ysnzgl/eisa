@@ -1,9 +1,13 @@
 ---
 name: eisa-panel-vue-screen-change
-description: e-isa yönetici ve eczacı paneli (web_panels, Vue 3) değişiklikleri. Ekran, rota, menü, bileşen, modal, form, servis çağrısı veya panel yardım metni eklenirken ya da değişirken kullan.
+description: e-isa eski yönetici ve eczacı paneli (web_panels, Vue 3) düzeltmeleri. Eski paneldeki ekran, form, servis çağrısı veya panel yardım metni değişirken kullan. Yeni ekran, yeni tasarım ve ekran taşıma için eisa-panel-design-system skillini aç.
 ---
 
-# Panel değişikliği
+# Eski panel değişikliği
+
+`web_panels` yayındaki eski paneldir. Yeni ekran ve yeni tasarım burada yapılmaz, `web_panels_v2` içinde `eisa-panel-design-system` ile yapılır. Burada yalnız kullanıcının istediği düzeltmeyi yap.
+
+Servis veya yardım dosyası değiştirdiysen yeni paneldeki kopyayı yenile: `npm --prefix web_panels_v2 run esle -- al`.
 
 ## Nereye bakılır
 

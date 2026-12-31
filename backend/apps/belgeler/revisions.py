@@ -11,11 +11,12 @@ from rest_framework.exceptions import ValidationError
 
 from apps.abonelik.contract_versions import (
     DOCUMENT_VERSIONS,
+    PARTY_FIELDS,
     SMS_VERSIONS,
+    party_fields,
     save_document_snapshots,
 )
 from apps.abonelik.models import Sozlesme, SozlesmeSMSDogrulama
-from apps.sirket.models import BankaHesabi
 
 from .models import Dosya, OncekiSozlesme, SozlesmeBelgesi
 from .services import contract_pdf, revision_label, snapshot
@@ -91,13 +92,8 @@ def activate(c, rev):
     if c.sozlesme_surumu == "2026-EK1":
         c.imza_tipi = "ISLAK"
     c.metin_tarihi = timezone.localdate()
-    c.eczane_unvani = c.eczane_unvani or c.eczane.ad
-    c.eczaci_adi = c.eczaci_adi or c.eczane.sahip_adi or ""
-    c.eczane_adresi = c.eczane_adresi or c.eczane.adres or ""
-    if not c.odeme_iban:
-        bank = BankaHesabi.objects.filter(aktif=True).order_by("-varsayilan", "sira", "pk").first()
-        if bank:
-            c.odeme_iban, c.odeme_banka = bank.iban, bank.banka_adi
+    for field, value in party_fields(c.eczane).items():
+        setattr(c, field, value)
     reset = (
         "eczaci_onay_tarihi",
         "eczaci_onay_ip",
@@ -120,11 +116,7 @@ def activate(c, rev):
             "sozlesme_surumu",
             "imza_tipi",
             "metin_tarihi",
-            "eczane_unvani",
-            "eczaci_adi",
-            "eczane_adresi",
-            "odeme_iban",
-            "odeme_banka",
+            *PARTY_FIELDS,
         ]
     )
     SozlesmeSMSDogrulama.objects.filter(sozlesme=c, kullanildi=None).update(son_gecerlilik=timezone.now())

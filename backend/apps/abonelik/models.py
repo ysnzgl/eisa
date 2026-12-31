@@ -74,7 +74,7 @@ class Sozlesme(BaseModel):
     )
     baslangic_tarihi = models.DateField(help_text="Sözleşme başlangıç tarihi.")
     ilk_fatura_odeme_tarihi = models.DateField(null=True, blank=True)
-    # Önceki sürümlerde saklanan ancak kullanılmayan vadeler takvimi değiştirmesin.
+    # Eski özel takvim bilgisi korunur. Yeni kesimlerde kullanılmaz.
     ozel_fatura_takvimi = models.BooleanField(default=False, editable=False)
     oteleme_ay = models.PositiveSmallIntegerField(
         default=0,
@@ -239,18 +239,19 @@ class Sozlesme(BaseModel):
 
     @property
     def kullanim_bedeli_baslangic(self):
-        """Ötelemesiz katılım ayı ücretsiz; ötelemede katılım ayı birinci aydır."""
-        from apps.abonelik.services import PAYMENT_TERM, add_months
+        """İlk kesimin ait olduğu ay. Öncesindeki günler için borç oluşmaz."""
+        from apps.abonelik.services import add_months
 
         if self.is_demo:
             return None
-        if not self.oteleme_ay:
-            following = add_months(self.baslangic_tarihi.replace(day=1), 1)
-            if (self.ozel_fatura_takvimi and self.ilk_fatura_odeme_tarihi
-                    and self.ilk_fatura_odeme_tarihi - PAYMENT_TERM < following):
-                return self.baslangic_tarihi
-            return following
-        return add_months(self.baslangic_tarihi, int(self.oteleme_ay) - 1)
+        # Aktivasyon ayı ilk aydır. Gün, kesimi bir sonraki aya taşımaz.
+        offset = max(1, self.oteleme_ay - 1)
+        return add_months(self.baslangic_tarihi.replace(day=1), offset)
+
+    @property
+    def ilk_fatura_tarihi(self):
+        start = self.kullanim_bedeli_baslangic
+        return start.replace(day=15) if start else None
 
     @property
     def bitis_tarihi(self):

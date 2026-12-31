@@ -20,6 +20,7 @@ description: e-isa backend (Django/DRF) değişiklikleri. Model, migration, seri
 - Dosyalar `apps/core/services/storage_service.py` üzerinden saklanır. Medya proxy'sine yeni önek eklemek dosyayı erişime açar, önce gizliliği değerlendir.
 - Zamanlanmış işler `apps/campaigns/management/commands/run_scheduler.py` içindedir ve tekrar çalışınca aynı sonucu vermelidir.
 - Loglarda kişisel veri, anahtar veya istek gövdesi yazma.
+- [Netgsm](../../../docs/ai/01-backend.md#netgsm) SMS gönderimini zaman aşımında otomatik tekrarlama. Sağlayıcı aynı isteğe ikinci görev açabilir. Token yenilemeyi ortak serviste tut.
 
 ## Migration
 

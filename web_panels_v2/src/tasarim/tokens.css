@@ -1,0 +1,72 @@
+/* Tasarımın tek kaynağı. Renk, yazı boyutu, köşe ve gölge yalnız burada tanımlanır. */
+:root {
+  --renk-sahne: #4b0a13;
+  --renk-sahne-2: #6d1a25;
+  --renk-sahne-3: #83232f;
+  --renk-sahne-yazi: #ffffff;
+  --renk-sahne-yazi-2: #f0d3d7;
+  --renk-halka: #c98891;
+  --renk-vurgu: #b1121b;
+  --renk-vurgu-2: #960e16;
+  --renk-vurgu-yazi: #ffffff;
+  --renk-dikkat: #ffbf3f;
+  --renk-dikkat-2: #f0b02e;
+  --renk-dikkat-zemin: #ffe9b8;
+  --renk-olumlu: #17683f;
+  --renk-olumlu-zemin: #dcf1e4;
+  --renk-yazi: #2b1317;
+  --renk-yazi-2: #74585d;
+  --renk-zemin: #fbf7f8;
+  --renk-yuzey: #ffffff;
+  --renk-dolgu: #f3e6e8;
+  --renk-dolgu-2: #ead5d9;
+  --renk-cizgi: #eadde0;
+  --renk-alan-cizgi: #cbb3b8;
+  --renk-soluk-seri: #dcc0c5;
+  --renk-perde: rgb(43 6 12 / 0.55);
+  --renk-perde-koyu: rgb(43 6 12 / 0.95);
+  --renk-parlak: rgb(255 255 255 / 0.09);
+
+  --yazi-xs: 0.875rem;
+  --yazi-s: 0.9375rem;
+  --yazi-m: 1rem;
+  --yazi-l: 1.125rem;
+  --yazi-xl: 1.4375rem;
+  --yazi-2xl: 1.8125rem;
+  --yazi-sayi: 2.25rem;
+  --yazi-buyuk-sayi: 3.375rem;
+  --yazi-baslik: clamp(1.75rem, 3.1vw, 2.9rem);
+
+  --kose-s: 6px;
+  --kose-m: 10px;
+  --kose-l: 12px;
+  --kose-tam: 999px;
+
+  --b1: 4px;
+  --b2: 8px;
+  --b3: 12px;
+  --b4: 16px;
+  --b5: 24px;
+  --b6: 40px;
+  --b7: 52px;
+  --kenar: 40px;
+
+  --golge-acilir: 0 14px 34px rgb(30 0 6 / 0.26);
+  --golge-kart: 0 18px 44px rgb(43 6 12 / 0.16);
+
+  --cikis: cubic-bezier(0.23, 1, 0.32, 1);
+  --gecis: cubic-bezier(0.77, 0, 0.175, 1);
+  --cekmece: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Denetim öğeleri bulunduğu zemine göre bu değişkenleri okur; koyu sahne kendi değerlerini verir. */
+  --dugme-zemin: var(--renk-dolgu);
+  --dugme-zemin-2: var(--renk-dolgu-2);
+  --dugme-yazi: var(--renk-yazi);
+  --bag: var(--renk-vurgu);
+  --alan-zemin: var(--renk-yuzey);
+  --alan-cizgi: var(--renk-alan-cizgi);
+  --alan-yer: var(--renk-yazi-2);
+  --odak: var(--renk-vurgu);
+  --ikincil: var(--renk-yazi-2);
+}
+@media (max-width: 900px) { :root { --kenar: 16px; --b7: 40px; } }

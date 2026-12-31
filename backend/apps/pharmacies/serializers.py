@@ -53,6 +53,7 @@ class EczaneSerializer(serializers.ModelSerializer):
             "banka_adi",
             "iban",
             "telefon",
+            "eczaci_sms_telefon",
             "eposta",
             "kep_adresi",
             "eczane_kodu",
@@ -120,6 +121,16 @@ class EczaneSerializer(serializers.ModelSerializer):
         if not re.fullmatch(r"[2-5]\d{9}", digits):
             raise serializers.ValidationError("Geçerli bir telefon numarası girin (örn: 0532 123 45 67).")
         return "0" + digits
+
+    def validate_eczaci_sms_telefon(self, value):
+        from apps.abonelik.contract_approval import normalize_mobile
+
+        if not value:
+            return ""
+        try:
+            return normalize_mobile(value)
+        except serializers.ValidationError as error:
+            raise serializers.ValidationError(error.detail["eczaci_sms_telefon"]) from error
 
     def validate_eposta(self, value):
         return value.strip().lower()

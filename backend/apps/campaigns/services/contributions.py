@@ -10,7 +10,6 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.abonelik.models import Fatura, FaturaKalemi, Sozlesme
-from apps.abonelik.services import add_months
 from apps.announcements.models import Announcement
 from apps.pharmacies.models import Kiosk, KioskEczaneAtama
 
@@ -101,11 +100,15 @@ def hesapla_ve_kaydet(tahsilat: SponsorTahsilat) -> list[KatkiHakedis]:
     ):
         contracts[s.eczane_id].append(s)
     invoices = defaultdict(list)
+    partial_months = defaultdict(set)
     for f in Fatura.objects.filter(
         sozlesme_id__in=[s.pk for rows in contracts.values() for s in rows],
         durum__in=(Fatura.Durum.BEKLIYOR, Fatura.Durum.GECIKTI, Fatura.Durum.ODENDI),
     ).filter(Q(tip=Fatura.Tip.KULLANIM_BEDELI) | Q(kalemler__tip=FaturaKalemi.KalemTip.ABONELIK)).distinct():
         invoices[f.sozlesme_id].append(f)
+        for boundary in (f.hizmet_baslangic, f.hizmet_bitis):
+            if boundary and boundary.day != 1:
+                partial_months[f.sozlesme_id].add(boundary.replace(day=1))
 
     gunler = defaultdict(int)
     gun = max(tahsilat.donem_baslangic, timezone.localtime(campaign.start_date).date())
@@ -124,11 +127,14 @@ def hesapla_ve_kaydet(tahsilat: SponsorTahsilat) -> list[KatkiHakedis]:
             ):
                 continue
             for s in contracts[eczane_id]:
-                # Kampanya öncesinde kesilmiş katılım ayı faturaları hakedişini korur.
-                original_start = add_months(s.baslangic_tarihi, int(s.oteleme_ay))
-                original_start = min(original_start, s.kullanim_bedeli_baslangic)
+                # Eski faturalar geçerlidir. Yeni takvimde kesilmeyen eksik
+                # aylar için fatura arama.
                 covered = any(_fatura_gunu_kapsar(f, gun) for f in invoices[s.pk])
-                if original_start <= gun < s.bitis_tarihi and (covered or gun >= s.kullanim_bedeli_baslangic):
+                full_month = (
+                    s.kullanim_bedeli_baslangic <= gun < s.bitis_tarihi.replace(day=1)
+                    and gun.replace(day=1) not in partial_months[s.pk]
+                )
+                if s.baslangic_tarihi <= gun < s.bitis_tarihi and (covered or full_month):
                     if not covered:
                         raise ValueError(f"Eczane #{eczane_id}: {gun:%d.%m.%Y} hizmet gününü kapsayan abonelik faturası eksik.")
                     gunler[eczane_id] += 1

@@ -467,6 +467,11 @@ class EczaneViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         instance: Eczane = serializer.instance
         serializer.validated_data.pop("sozlesme", None)
+        belge_degisti = any(
+            key in serializer.validated_data and serializer.validated_data[key] != getattr(instance, key)
+            for key in ("ad", "adres", "sahip_adi", "telefon", "eczaci_sms_telefon", "il", "ilce",
+                        "vergi_no", "vergi_dairesi", "eposta", "kep_adresi", "iban", "banka_adi", "eczane_kodu")
+        )
         konum_degisti = any(
             k in serializer.validated_data and serializer.validated_data[k] != getattr(instance, k)
             for k in ("il", "ilce", "aktif")
@@ -475,6 +480,9 @@ class EczaneViewSet(viewsets.ModelViewSet):
             setattr(instance, k, v)
         with UnitOfWork(user=self.request.user) as uow:
             uow.update(instance)
+            if belge_degisti:
+                from apps.abonelik.contract_versions import refresh_pharmacy_drafts
+                refresh_pharmacy_drafts(instance, uow)
         if konum_degisti:
             # İl/ilçe değişince hedefli kiosk sponsorlukları kiosklara yeniden eşitlenir.
             from apps.campaigns.services.hedef_atama import eczane_hedeflerini_uygula

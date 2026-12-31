@@ -503,3 +503,10 @@ APSCHEDULER_RUN_NOW_TIMEOUT = 25  # saniye
 # Yalnız ters proxy ağları; internetten gelen başlıklara doğrudan güvenilmez.
 TRUSTED_PROXY_CIDRS = config("TRUSTED_PROXY_CIDRS", default="", cast=Csv())
 CONTRACT_SMS_BACKEND = config("CONTRACT_SMS_BACKEND", default="")
+
+NETGSM_API_KEY = config("NETGSM_API_KEY", default="")
+NETGSM_SMS_SENDER = config("NETGSM_SMS_SENDER", default="")
+NETGSM_OTP_ENTERPRISE = config("NETGSM_OTP_ENTERPRISE", default=False, cast=bool)
+NETGSM_WHATSAPP_USER = config("NETGSM_WHATSAPP_USER", default="")
+NETGSM_WHATSAPP_PASSWORD = config("NETGSM_WHATSAPP_PASSWORD", default="")
+NETGSM_WHATSAPP_FROM = config("NETGSM_WHATSAPP_FROM", default="")

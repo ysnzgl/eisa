@@ -46,9 +46,7 @@ def aylik_kesim_tarihi(baslangic, *, sonraki_ay=False):
 
 
 def ilk_kullanim_vadesi(sozlesme):
-    if sozlesme.ozel_fatura_takvimi:
-        return sozlesme.ilk_fatura_odeme_tarihi
-    return aylik_kesim_tarihi(sozlesme.kullanim_bedeli_baslangic) + PAYMENT_TERM
+    return sozlesme.kullanim_bedeli_baslangic.replace(day=25)
 
 
 def donem_str(d: _dt.date) -> str:
@@ -273,8 +271,6 @@ def kaydet_cihaz_planlari(sozlesme, planlar, *, user=None):
             data["baslangic_tarihi"] = add_months(sozlesme.baslangic_tarihi, oteleme)
             if sozlesme.sozlesme_surumu in SMS_VERSIONS:
                 taksit = data.get("taksit_sayisi", getattr(instance, "taksit_sayisi", 1))
-                if taksit not in (1, 2, 4):
-                    raise ValidationError({"taksit_sayisi": "Yeni sözleşmede peşin, 2 veya 4 ay vadeli satış seçilebilir."})
                 if data.get("tip", getattr(instance, "tip", "SATILIK")) == "SATILIK":
                     from .contract_versions import device_prices
                     prices = device_prices(data.get("cihaz_bilgisi", getattr(instance, "cihaz_bilgisi", "")), sozlesme.cihaz_fiyatlari_snapshot)
@@ -282,6 +278,9 @@ def kaydet_cihaz_planlari(sozlesme, planlar, *, user=None):
                         raise ValidationError({"cihaz_bilgisi": "Cihaz Tanımları ekranında modelin ekran boyutunu kontrol edin (15.6, 18.5 veya 21.5 inç)."})
                     if any(device_prices(f"{d.model} {d.ekran_boyutu}", sozlesme.cihaz_fiyatlari_snapshot) != prices for d in devices):
                         raise ValidationError({"cihazlar": "Seri numaralarının ekran modeli seçilen modelle aynı olmalı; farklı modeller için ayrı cihaz planı ekleyin."})
+                    if taksit not in prices:
+                        raise ValidationError({"taksit_sayisi":
+                            f"Bu cihaz için {taksit} taksit fiyatı tanımlı değil. Fiyat Tanımları’nı kontrol edin."})
                     data["pesin_fiyat"] = Decimal(prices[1])
                     data["birim_satis_bedeli"] = Decimal(prices[taksit])
                     data["vade_farki_orani"] = Decimal("0")
@@ -582,7 +581,7 @@ def _olustur_acma_kapama_fatura(fatura: Fatura, *, user=None) -> None:
 
 
 def kullanim_matrahi(aylik, tam_ay, ek_gun, baz_gun):
-    """Kuruş yuvarlaması günlük birim ücrete değil, toplam matraha uygulanır."""
+    """Eski faturayı düzeltirken kayıtlı ay ve günlerden toplam matrahı hesapla."""
     aylik = Decimal(aylik)
     fark = aylik * ek_gun / baz_gun if ek_gun else Decimal(0)
     return (aylik * tam_ay + fark).quantize(Decimal("0.01"))
@@ -618,74 +617,28 @@ def _kullanim_kapsami(sozlesme):
     return end, future
 
 
-def faturalanan_bitis(sozlesme):
-    return _kullanim_kapsami(sozlesme)[0]
-
-
-def _ay_ve_gun(start, end):
-    months = _ay_farki(start, end)
-    if add_months(start, months) > end:
-        months -= 1
-    base = add_months(start, months)
-    days = (end - base).days
-    return months, days, (add_months(start, months + 1) - base).days if days else 0
-
-
-def _ozel_kullanim_donemi(anchor, covered, limit):
-    """Vadeyi her ay ilk seçilen güne bağla, kısa aylardaki kırpmayı taşıma."""
-    def cut(i):
-        return add_months(anchor, i) - PAYMENT_TERM
-
-    i = max(0, _ay_farki(anchor, covered + PAYMENT_TERM) - 1)
-    while cut(i + 1) <= covered:
-        i += 1
-    issue, following = cut(i), cut(i + 1)
-    end = min(following, limit)
-    if covered <= issue and end == following:
-        # İlk kesime kadarki fark ile peşin alınan ay tek faturadır.
-        months, days, base = _ay_ve_gun(covered, issue)
-        months += 1
-    elif covered < issue:
-        months, days, base = _ay_ve_gun(covered, end)
-    else:
-        # Önceden faturalanmış günleri veya sözleşme dışı günleri düş.
-        months, days, base = 0, (end - covered).days, (following - issue).days
-    return issue, end, months, days, base
-
-
 def kullanim_donemi(sozlesme, onceki_bitis=None, *, sinir=None):
-    """Hizmet dönemi [başlangıç, bitiş). Özel vade yoksa takvim ayını kullan."""
+    """Yalnız tam, daha önce faturalanmamış bir takvim ayını döndürür."""
     from .models import FaturaKalemi
     if sozlesme.is_demo or sozlesme.durum != Sozlesme.Durum.AKTIF:
         return None
     start = sozlesme.kullanim_bedeli_baslangic
-    covered = max(start, onceki_bitis or start)
-    if covered >= sozlesme.bitis_tarihi:
+    if onceki_bitis and onceki_bitis > start:
+        # Eski özel takvim ay ortasında bittiyse aynı ayı tekrar ücretlendirme.
+        start = onceki_bitis
+        if start.day != 1:
+            start = add_months(start.replace(day=1), 1)
+    end = add_months(start, 1)
+    if end > sozlesme.bitis_tarihi or (sinir and end > sinir):
         return None
-    limit = min(sozlesme.bitis_tarihi, sinir or sozlesme.bitis_tarihi)
-    if sozlesme.ozel_fatura_takvimi:
-        issue, end, months, days, base = _ozel_kullanim_donemi(
-            sozlesme.ilk_fatura_odeme_tarihi, covered, limit)
-    else:
-        month_start = covered.replace(day=1)
-        following = add_months(month_start, 1)
-        issue = aylik_kesim_tarihi(covered)
-        end = min(following, limit)
-        if covered == month_start and end == following:
-            months, days, base = 1, 0, 0
-        else:
-            months, days, base = 0, (end - covered).days, (following - month_start).days
-    amount = kullanim_matrahi(sozlesme.aylik_kullanim_bedeli, months, days, base)
-    parts = [f"{months} ay"] if months else []
-    if days:
-        parts.append(f"{days} günlük kıst ({days}/{base})")
-    label = f"Kullanım bedeli · {covered:%d.%m.%Y} – {end - _dt.timedelta(days=1):%d.%m.%Y} · " + " + ".join(parts)
     item = _vergi_kalemi(
-        tip=FaturaKalemi.KalemTip.ABONELIK, matrah=amount, kdv_orani=sozlesme.kdv_orani,
-        tevkifat_orani=sozlesme.tevkifat_orani, cihaz_plani=None, taksit_no=None, aciklama=label,
+        tip=FaturaKalemi.KalemTip.ABONELIK, matrah=sozlesme.aylik_kullanim_bedeli,
+        kdv_orani=sozlesme.kdv_orani, tevkifat_orani=sozlesme.tevkifat_orani,
+        cihaz_plani=None, taksit_no=None,
+        aciklama=f"Kullanım bedeli · {start:%d.%m.%Y} – {end - _dt.timedelta(days=1):%d.%m.%Y} · 1 ay",
     )
-    return dict(period=covered, hizmet_bitis=end, kesim_tarihi=issue, kalem=item,
-                tam_ay=months, ek_gun=days, baz_gun=base)
+    return dict(period=start, hizmet_bitis=end, kesim_tarihi=start.replace(day=15), kalem=item,
+                tam_ay=1, ek_gun=0, baz_gun=0)
 
 
 def kalan_kullanim_donemleri(sozlesme, kapsam=None):
@@ -695,7 +648,7 @@ def kalan_kullanim_donemleri(sozlesme, kapsam=None):
         while (last or sozlesme.kullanim_bedeli_baslangic) < start:
             cycle = kullanim_donemi(sozlesme, last, sinir=start)
             if not cycle:
-                return
+                break
             yield cycle
             last = cycle["hizmet_bitis"]
         last = max(last or stop, stop)
@@ -714,8 +667,6 @@ def fatura_plani(sozlesme):
         return None
     today = timezone.localdate()
     issue = cycle["kesim_tarihi"]
-    if not sozlesme.pk or sozlesme.ozel_fatura_takvimi:
-        issue = max(today, issue)
     count, total = 1, cycle["kalem"]["tutar"]
     if cycle["kesim_tarihi"] <= today:
         for following in cycles:
@@ -729,15 +680,11 @@ def fatura_plani(sozlesme):
                 matrah=str(cycle["kalem"]["matrah"]))
 
 
-def _faturala_kullanim(contract, bugun, *, ilk_kayit=False):
+def _faturala_kullanim(contract, bugun):
     count = 0
     for cycle in kalan_kullanim_donemleri(contract):
         if cycle["kesim_tarihi"] > bugun:
             break
-        # Yeni geçmiş kayıtta ödeme süresi fiilî kesimde başlar. Var olan
-        # sabit takvimlerin gecikmiş toplu üretiminde dönem tarihlerini koru.
-        if ilk_kayit or contract.ozel_fatura_takvimi:
-            cycle["kesim_tarihi"] = bugun
         if not _ayri_fatura_olustur(contract, fatura_tipi=Fatura.Tip.KULLANIM_BEDELI, **cycle):
             break
         count += 1
@@ -748,7 +695,7 @@ def faturala_ayri(*, bugun: _dt.date | None = None,
                   sozlesme_id: int | None = None, sadece_kullanim=False) -> int:
     """Abonelik ve her cihaz planı için bağımsız faturalar üretir.
 
-    Varsayılan kesim 15, vade 25'tir. Özel vade yalnız kullanım takvimini değiştirir.
+    Kullanım faturası her tam takvim ayı için ayın 15'inde, 25'i vadeli kesilir.
     Abonelik ve cihaz ötelemeleri ayrıdır; kesilmiş faturalar değiştirilmez.
     Eski birleşik faturada aynı kalem varsa ikinci kez borç doğurmaz.
     """
@@ -772,7 +719,7 @@ def _faturala_sozlesme(pk, bugun, sadece_kullanim, sadece_cihaz=None, *, ilk_kay
         pk=pk, durum=Sozlesme.Durum.AKTIF, tur=Sozlesme.Tur.STANDART).first()
     if not sozlesme:
         return 0
-    olusturulan = 0 if sadece_cihaz else _faturala_kullanim(sozlesme, bugun, ilk_kayit=ilk_kayit)
+    olusturulan = 0 if sadece_cihaz else _faturala_kullanim(sozlesme, bugun)
     if not sadece_kullanim:
         for plan in sozlesme.cihaz_planlari.all():
             if sadece_cihaz and plan.tip != sadece_cihaz:

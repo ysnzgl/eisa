@@ -1,6 +1,6 @@
 # Sözleşme ve belgeler
 
-**28 Aralık 2026** · [Kısa kullanım rehberi](KULLANIM_REHBERI.md) · [API ve veri modeli](ai/06-db-and-api-contracts.md)
+**31 Aralık 2026** · [Kısa kullanım rehberi](KULLANIM_REHBERI.md) · [API ve veri modeli](ai/06-db-and-api-contracts.md)
 
 ## Kurulum
 
@@ -27,6 +27,14 @@ Django uygulaması `apps.belgeler` ve `belgeler.0001_initial`, `0002_oncekisozle
 6. Standart veya eczaneye özel şablonu gerekçeyle yayınlayın. Yeni sözleşme önce eczaneye özel yayını, sonra standart yayını seçer. Hiçbiri yoksa mevcut Word üretimi sürer. Sürüm belge seti düzeyinde sabitlenir. Bir eki değiştirmek de yeni set sürümü oluşturur.
 7. Tek bir kayıt için Eczane sözleşmeleri → Metni düzenle → Sözleşmeye uygula seçeneğini kullanın. Uygulama, onaysız SMS sözleşmesinin kopyalarını yeniler. SMS ana sözleşmeyle Ek-1'i kapsar. Ek-2 sahada imzalanır. Onaylı sözleşmeler yerinde düzenlenmez.
 8. Sürümler ekranında eski metni karşılaştırın, bütün sürümü ya da yalnızca seçili eki taslağa alın. Karşılaştırma paragraf ve hücre metinlerini temel alır. Görsel ve biçim farkları için PDF'yi ayrıca kontrol edin.
+
+## Ek-1 ve cihaz taksitleri
+
+Ek-1 için unvan, adres, eczacı ve SMS telefonu eczane kartından gelir. Tahsilat hesabı şirket tanımından alınır. Eczanenin kendi banka bilgilerini tahsilat hesabı yerine kullanmayın.
+
+Şablonda `{{tablo.cihaz_fiyatlari}}` cihaz fiyatlarını, `{{tablo.taksit_plani}}` seçilen cihazların ödeme şeklini, birim bedelini ve taksit tarihlerini gösterir. Her tabloyu ayrı bir paragrafa yerleştirin. Sözleşme oluşturulduğunda kaydedilen fiyatlar korunur. Sonradan yayımlanan fiyatlar mevcut sözleşmeye aktarılmaz.
+
+Önizlemede cihaz taksitleri ile [ilk kullanım faturasının tarihini](KULLANIM_REHBERI.md#ilk-fatura-tarihi) ayrı kontrol edin. Belgeyi düzenlemek faturalama takvimini değiştirmez.
 
 ## Bağımsız teslim tutanağı
 

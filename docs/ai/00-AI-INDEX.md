@@ -7,7 +7,8 @@ Kurallar, komutlar ve skiller: [AGENTS.md](../../AGENTS.md). Bu dosya yalnız ha
 | Konu | Doküman |
 |---|---|
 | Backend uygulamaları, modeller, env, scheduler | [01-backend.md](01-backend.md) |
-| Yönetici ve eczacı paneli | [02-web-panels.md](02-web-panels.md) |
+| Eski yönetici ve eczacı paneli | [02-web-panels.md](02-web-panels.md) |
+| Yeni panel, tasarım kuralı, taşınan ekranlar | [10-panel-v2.md](10-panel-v2.md) |
 | Kiosk yerel API, SQLite, senkronizasyon, provisioning | [03-kiosk-edge-api-node.md](03-kiosk-edge-api-node.md) |
 | Kiosk arayüzü, ekran akışı, ses, idle | [04-kiosk-edge-ui.md](04-kiosk-edge-ui.md) |
 | Modüller arası akışlar | [05-cross-project-flows.md](05-cross-project-flows.md) |
@@ -31,7 +32,8 @@ Kurallar, komutlar ve skiller: [AGENTS.md](../../AGENTS.md). Bu dosya yalnız ha
 | Kiosk onayı ve cihaz envanteri | 05 §0, 01, 06 |
 | Kiosk ses ve cihaz ayarları | 03, 04, 06 |
 | Duyuru ve nöbet | 05 §7.1–7.2, 01, 02 |
-| Abonelik, sözleşme, fatura | belge-merkezi, 01, 06 |
+| İlk fatura tarihi, kullanım ötelemesi, vade | [Kesim kuralları](01-backend.md#kullanım-faturası-2026-12-31), [API](06-db-and-api-contracts.md#ödeme-takvimi-2026-12-31), [panel](02-web-panels.md#vade-ve-sözleşme-arşivi-2026-12-31) |
+| Sözleşme, cihaz fiyatları, taksitler ve teslim | [Ek-1 ve Ek-2](../belge-merkezi.md#ek-1-ve-cihaz-taksitleri), [sözleşme alanları](06-db-and-api-contracts.md#sözleşme-ve-eczane-kartı-2026-12-31), 05 |
 | Barkod logo | 05 §7, 07 |
 | Teknik log ve correlation ID | 05 §6, 01 |
 | Site bloğu, blog, başvuru | CONTRACT.md, `web_site/src/blocks/README.md` |

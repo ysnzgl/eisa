@@ -17,8 +17,11 @@ SKILLS = ROOT / ".agents" / "skills"
 CHANGELOG = ROOT / "docs/ai/99-ai-changelog.md"
 AGENTS_MAX_BYTES = 12_000  # Codex toplam sınırı 32 KiB; her oturumda yüklendiği için küçük tutulur.
 HISTORICAL = re.compile(r"FAZ2_|implementation-plan|99-ai-changelog|abonelik-sozlesme-|/qa/|ENVIRONMENT_SECRETS|rancher-|web-sitesi/(PLAN|README)")
-EXTERNAL_SKILLS = {"vue-testing-best-practices", "vercel-react-best-practices"}
-CODE_DIRS = ("backend/", "web_panels/src/", "kiosk_edge/api-node/src/", "kiosk_edge/ui/src/", "web_site/src/")
+EXTERNAL_SKILLS = {
+    "vue-testing-best-practices", "vercel-react-best-practices",
+    "frontend-design", "emil-design-eng", "improve-animations",
+}
+CODE_DIRS = ("backend/", "web_panels/src/", "web_panels_v2/src/", "web_panels_v2/arac/", "kiosk_edge/api-node/src/", "kiosk_edge/ui/src/", "web_site/src/")
 CODE_EXT = {".py", ".js", ".mjs", ".ts", ".tsx", ".vue", ".svelte"}
 REMOVED = re.compile(r"kaldır|artık yok|silindi", re.I)
 
@@ -159,6 +162,26 @@ def check_freshness() -> None:
         warnings.append("Changelog bu dosyalardan eski: " + ", ".join(newer[:8]) + (" ..." if len(newer) > 8 else ""))
 
 
+def check_panel_v2() -> None:
+    """Yeni panelin tek tip tasarım kuralı ve eski panelden alınan kopyaları."""
+    panel = ROOT / "web_panels_v2"
+    if not (panel / "node_modules").is_dir():
+        warnings.append("Yeni panel tasarımı denetlenemedi. Önce: npm --prefix web_panels_v2 ci")
+        return
+
+    def node(script: str) -> list[str]:
+        out = subprocess.run(["node", f"arac/{script}"], cwd=panel, capture_output=True)
+        lines = out.stdout.decode("utf8").splitlines()
+        if not lines:
+            errors.append(f"web_panels_v2/arac/{script} çalışmadı: {out.stderr.decode('utf8', 'replace')[-300:]}")
+        return lines
+
+    errors.extend(f"web_panels_v2/{x[4:].strip()}" for x in node("denetle.mjs") if x.startswith("HATA"))
+    stale = [x[7:].strip() for x in node("esle.mjs") if x.startswith("DEGISTI")]
+    if stale:
+        warnings.append("Eski panelde değişen, yeni panelde eski kalan kopyalar: " + ", ".join(stale) + ". Çözüm: npm --prefix web_panels_v2 run esle -- al")
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf8")
     files = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
@@ -167,6 +190,7 @@ def main() -> int:
     check_skills()
     check_paths(docs, files)
     check_freshness()
+    check_panel_v2()
     check_endpoints(docs)
     for item in errors:
         print("HATA ", item)

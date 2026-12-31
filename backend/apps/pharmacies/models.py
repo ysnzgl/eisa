@@ -40,6 +40,10 @@ class Eczane(BaseModel):
         help_text="10 haneli vergi kimlik numarası (sözleşmede görünür).",
     )
     telefon = models.CharField(max_length=20, blank=True, default="")
+    eczaci_sms_telefon = models.CharField(
+        max_length=20, blank=True, default="",
+        help_text="Ayrı bir onay numarası yoksa eczanenin cep telefonu kullanılır.",
+    )
     banka_adi = models.CharField(max_length=120, blank=True, default="")
     iban = models.CharField(max_length=34, blank=True, default="")
     eposta = models.EmailField(blank=True, default="")

@@ -41,8 +41,16 @@ def check_conflicts(invoice, lines):
                              "Önce ilgili faturayı iptal edin.")
 
 
+def check_subscription_month(invoice):
+    start = dt.date.fromisoformat(invoice.donem + "-01")
+    if (invoice.kullanim_ek_gun or invoice.kullanim_tam_ay != 1
+            or invoice.hizmet_baslangic not in (None, start)
+            or invoice.hizmet_bitis not in (None, services.add_months(start, 1))):
+        raise ValueError("Yalnızca tam takvim ayına ait kullanım faturası yeniden oluşturulabilir.")
+
+
 def _subscription_period(contract, month, source):
-    # İptal edilmiş kıst faturanın tarihleri, takvim sonradan değişse de korunur.
+    # İptalden sonra da yalnız tam aylık kullanım faturası kesilebilir.
     invoices = contract.faturalar.filter(ABONELIK, donem=month)
     if source:
         previous = invoices.filter(pk=source, durum=Fatura.Durum.IPTAL).first()
@@ -51,10 +59,10 @@ def _subscription_period(contract, month, source):
     else:
         previous = (invoices.filter(durum=Fatura.Durum.IPTAL).order_by("-iptal_tarihi", "-id").first()
                     or invoices.first())
-    if previous and previous.hizmet_baslangic and previous.hizmet_bitis:
-        return dict(hizmet_baslangic=previous.hizmet_baslangic, hizmet_bitis=previous.hizmet_bitis,
-                    kullanim_tam_ay=previous.kullanim_tam_ay, kullanim_ek_gun=previous.kullanim_ek_gun,
-                    kullanim_baz_gun=previous.kullanim_baz_gun)
+    if previous:
+        check_subscription_month(previous)
+        if previous.hizmet_baslangic and previous.hizmet_bitis:
+            return dict(hizmet_baslangic=previous.hizmet_baslangic, hizmet_bitis=previous.hizmet_bitis)
     for cycle in services.kalan_kullanim_donemleri(contract):
         period = services.donem_str(cycle["period"])
         if period == month:

@@ -18,10 +18,10 @@ const pharmacies = [
 ];
 let wrapper;
 
-function mountPage({ realMatbu = false } = {}) {
+function mountPage({ realMatbu = false, realForm = false } = {}) {
   wrapper = mount(AbonelikYonetimi, {
     attachTo: document.body,
-    global: { stubs: { SozlesmeForm: true, SozlesmeMatbu: !realMatbu, EczanePicker: true } },
+    global: { stubs: { SozlesmeForm: !realForm, SozlesmeMatbu: !realMatbu, EczanePicker: true, RouterLink: true } },
   });
   return wrapper;
 }
@@ -46,45 +46,29 @@ afterEach(() => {
 });
 
 describe('Yeni Sözleşme eczane seçimi', () => {
-  it('2 Ocak başlangıcında ötelemesiz Şubat, dört ay ötelemede Nisan vadesini önerir', async () => {
-    const form = reactive({ tur: 'STANDART', sozlesme_tipi_ay: 24, baslangic_tarihi: '2027-01-02',
+  it('yalnız geçerli ötelemeleri sunar ve vade göndermeden sunucunun aylık planını gösterir', async () => {
+    vi.useFakeTimers();
+    post.mockResolvedValue({ data: { fatura: { kesim_tarihi: '2027-04-15', vade_tarihi: '2027-04-25',
+      matrah: '3100.00', tutar: '3100.00', aciklama: 'Nisan · 1 ay' } } });
+    const form = reactive({ tur: 'STANDART', sozlesme_tipi_ay: 24, baslangic_tarihi: '2027-01-20',
       oteleme_ay: 0, cihaz_planlari: [] });
     wrapper = mount(SozlesmeForm, { props: { form } });
-    const issue = wrapper.get('[name="ilk_fatura_kesim_tarihi"]');
-    const due = wrapper.get('[name="ilk_fatura_odeme_tarihi"]');
-    expect(issue.element.readOnly).toBe(true);
-    expect(due.element.readOnly).toBe(false);
-    expect(issue.element.value).toBe('2027-02-15');
-    expect(due.element.value).toBe('2027-02-25');
-    form.oteleme_ay = 4;
-    await flushPromises();
-    expect(issue.element.value).toBe('2027-04-15');
-    expect(due.element.value).toBe('2027-04-25');
-    expect(form.ilk_fatura_odeme_tarihi).toBe('2027-04-25');
-    form.oteleme_ay = 0;
-    await flushPromises();
-    expect(issue.element.value).toBe('2027-02-15');
-    expect(due.element.value).toBe('2027-02-25');
-  });
-
-  it('geçmiş tarihte elle seçilen vadeyi korur, varsayılana dönünce takvimi izler', async () => {
-    const form = reactive({ tur: 'STANDART', sozlesme_tipi_ay: 24, baslangic_tarihi: '2024-01-31',
-      oteleme_ay: 1, cihaz_planlari: [], ilk_fatura_odeme_tarihi: null });
-    wrapper = mount(SozlesmeForm, { props: { form } });
-    const due = wrapper.get('[name="ilk_fatura_odeme_tarihi"]');
-    expect(due.element.readOnly).toBe(false);
-    expect(due.element.value).toBe('2024-02-25');
-    await due.setValue('2024-03-10');
-    expect(wrapper.get('[name="ilk_fatura_kesim_tarihi"]').element.value).toBe('2024-02-29');
-    form.oteleme_ay = 0;
-    await flushPromises();
-    expect(due.element.value).toBe('2024-03-10');
-    await wrapper.get('.sf-default-date').trigger('click');
-    expect(due.element.value).toBe('2024-02-25');
-    form.baslangic_tarihi = '2024-02-01';
-    await flushPromises();
-    expect(due.element.value).toBe('2024-03-25');
-    expect(form.ilk_fatura_odeme_tarihi).toBe('2024-03-25');
+    const defer = wrapper.get('select[name="oteleme_ay"]');
+    expect(defer.findAll('option').map(o => o.element.value)).toEqual(['0', '3', '4', '5', '6']);
+    const first = wrapper.get('[name="ilk_fatura_tarihi"]');
+    expect(first.element.readOnly).toBe(true);
+    expect(first.element.value).toBe('2027-02-15');
+    expect(wrapper.find('.sf-billing input').exists()).toBe(false);
+    await defer.setValue('4');
+    expect(first.element.value).toBe('2027-04-15');
+    await vi.advanceTimersByTimeAsync(350);
+    const body = post.mock.lastCall[1];
+    expect(body.oteleme_ay).toBe(4);
+    expect(body).not.toHaveProperty('ilk_fatura_odeme_tarihi');
+    expect(body).not.toHaveProperty('ilk_fatura_tarihi');
+    expect(wrapper.get('.sf-billing').text()).toContain('15.04.2027');
+    expect(wrapper.get('.sf-billing').text()).toContain('25.04.2027');
+    expect(wrapper.get('.sf-billing').text()).not.toMatch(/kıst|gün farkı|Varsayılana dön/i);
   });
 
   it('silme ve geri alma sonrasında kaydı doğru listede gösterir', async () => {
@@ -115,7 +99,7 @@ describe('Yeni Sözleşme eczane seçimi', () => {
     expect(wrapper.get('tbody').text()).toContain('Deneme 87');
   });
 
-  it('onaylı sözleşmede kayıtlı vadeyi açıp yalnız ödeme tarihini değiştirebilir', async () => {
+  it('onaylı sözleşmede eski özel vadeyi önizlemeye ve güncellemeye göndermez', async () => {
     vi.useFakeTimers();
     const contract = { id: 12, eczane: 7, tur: 'STANDART', sozlesme_surumu: '2026-12-13-v2.1',
       durum: 'AKTIF', etkin_durum: 'AKTIF', eczaci_onay_tarihi: '2027-03-01T09:00:00Z',
@@ -128,21 +112,18 @@ describe('Yeni Sözleşme eczane seçimi', () => {
     wrapper = mount(AbonelikYonetimi, { attachTo: document.body, global: { stubs: { Teleport: true, SozlesmeMatbu: true } } });
     await flushPromises();
     await wrapper.get('[aria-label="Düzenle"]').trigger('click');
-    const due = wrapper.get('[name="ilk_fatura_odeme_tarihi"]');
-    expect(due.element.matches(':disabled')).toBe(false);
+    expect(wrapper.find('[name="ilk_fatura_odeme_tarihi"]').exists()).toBe(false);
     expect(wrapper.get('fieldset.sf-wrapper').element.disabled).toBe(true);
-    expect(due.element.readOnly).toBe(false);
-    expect(due.element.value).toBe('2027-04-29');
-    await due.setValue('2027-04-25');
     await vi.advanceTimersByTimeAsync(350);
     expect(post).toHaveBeenCalledWith('/api/abonelik/sozlesmeler/fatura-onizleme/',
-      expect.objectContaining({ id: 12, ilk_fatura_odeme_tarihi: '2027-04-25' }), expect.anything());
+      expect.objectContaining({ id: 12 }), expect.anything());
+    expect(post.mock.lastCall[1]).not.toHaveProperty('ilk_fatura_odeme_tarihi');
     expect(wrapper.get('.sf-billing').text()).toContain('1 ay');
     expect(wrapper.get('.sf-billing').text()).toContain('15.04.2027');
     const save = wrapper.findAll('.eisa-modal button').find(b => /Kaydet|Güncelle/.test(b.text()));
     await save.trigger('click');
     await flushPromises();
-    expect(patch).toHaveBeenCalledWith('/api/abonelik/sozlesmeler/12/', { notlar: '', ilk_fatura_odeme_tarihi: '2027-04-25' });
+    expect(patch).toHaveBeenCalledWith('/api/abonelik/sozlesmeler/12/', { notlar: '' });
   });
 
   it('görüntüle ikonundan doğru sözleşme metnini açar, kapatır ve başka sözleşmeye geçer', async () => {
@@ -223,7 +204,7 @@ describe('Yeni Sözleşme eczane seçimi', () => {
         ? (format === 'array' ? pharmacies : { results: pharmacies })
         : [],
     }));
-    mountPage();
+    mountPage({ realForm: true });
     await flushPromises();
     const lookup = await openCreate();
     expect(get).toHaveBeenCalledWith('/api/pharmacies/');
@@ -237,6 +218,10 @@ describe('Yeni Sözleşme eczane seçimi', () => {
     await items[0].trigger('click');
     expect(lookup.props('modelValue')).toBe(7);
     expect(lookup.get('.lookup-selected').text()).toContain('Merkez Eczanesi');
+    const section = wrapper.getComponent(SozlesmeForm).get('.sf-wrapper');
+    expect(section.text()).not.toMatch(/Ek-1 Bilgileri|Eczane unvanı|Eczacı adı soyadı|Eczane tam adresi|Eczacının cep telefonu|IBAN|Banka adı/);
+    expect(section.text()).toContain('Depozito');
+    expect(get).not.toHaveBeenCalledWith('/api/pharmacies/7/');
     expect(error).not.toHaveBeenCalled();
   });
 

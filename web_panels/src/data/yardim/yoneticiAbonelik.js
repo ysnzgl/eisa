@@ -16,8 +16,8 @@ export const YONETICI_ABONELIK_KONULARI = [
         soru: 'Yeni sözleşme nasıl oluşturulur?',
         adimlar: [
           '"Sözleşmeler" sekmesinde "Yeni Sözleşme" düğmesine basın.',
-          '"Eczane" alanında eczaneyi arayıp seçin; unvan, adres ve eczacı adı eczane kaydından dolar.',
-          '"Ek-1 ve Teslim Bilgileri" bölümünde "Eczacının cep telefonu (SMS onayı)" ile ödeme ve teslim bilgilerini doldurun.',
+          '"Eczane" alanında eczaneyi seçin. Ek-1 için unvan, adres, eczacı adı ve SMS numarası eczane kartından alınır.',
+          'Bilgiler eksikse eczane kartını düzenleyin. Tahsilat hesabı e-isa’nın şirket tanımından gelir. Varsa depozitoyu "Sözleşme Bilgileri" bölümüne girin.',
           '"Sözleşme Bilgileri" bölümünde "Tür", "Süre" ve "Aktivasyon Tarihi" alanlarını doldurun. Geçmiş tarih seçebilir ve "Kullanım Bedeli Öteleme (ay)" girebilirsiniz.',
           '"Kullanım faturası" bölümünde otomatik gelen son ödeme tarihini ve varsa geçmiş dönemlerin toplamını kontrol edin.',
           '"Abonelik & Ödeme" bölümünde "Aylık Kullanım Bedeli" ve "KDV Oranı" değerlerini kontrol edin.',
@@ -26,12 +26,19 @@ export const YONETICI_ABONELIK_KONULARI = [
         ],
       },
       {
-        soru: 'İlk faturanın son ödeme tarihini nasıl değiştiririm?',
+        soru: 'İlk kullanım faturası ne zaman kesilir?',
         adimlar: [
-          'Sözleşme satırındaki "Düzenle" düğmesine basın. "Kullanım faturası" bölümünde "İlk faturanın son ödeme tarihi" alanını değiştirin.',
-          'Varsayılan kesim ayın 15’i, vade 25’idir. Başka bir tarih seçtiğinizde kesim 10 gün önceye gelir. İlk kesimi aktivasyon ayına alırsanız kullanım o ay da ücretlendirilir.',
-          'Önizlemede gün farkını ve ücretlendirilen tarihleri kontrol edin. Gerekirse "Varsayılana dön" düğmesini kullanın.',
-          'Kaydedin. Kesilmiş faturalar ve imzalı belgeler korunur.',
+          'Öteleme için "Yok" seçerseniz aktivasyon ayı ücretsizdir. İlk fatura sonraki ayın 15’inde kesilir. Son ödeme ayın 25’idir.',
+          'Öteleme 3–6 ay olabilir. Aktivasyon ayı ilk ay sayılır. Aktivasyon günü sonucu değiştirmez.',
+          '1 Ocak veya 31 Ocak aktivasyonunda 4 ay öteleme seçerseniz ilk kesim 15 Nisan, son ödeme 25 Nisan olur. İlk Fatura Tarihi otomatik hesaplanır ve elle değiştirilemez.',
+          'Kesim ve son ödeme tarihlerini "Kullanım faturası" bölümünde görebilirsiniz. Tarihler otomatik belirlenir.',
+        ],
+      },
+      {
+        soru: 'Cihaz satışında taksit nasıl seçilir?',
+        adimlar: [
+          'Cihazlar bölümünde Satılık seçin. Ödeme şekli alanından peşin veya 2–6 taksit seçin.',
+          'Fiyat Tanımları bölümünde her ekran boyutu ve taksit seçeneği için KDV hariç toplam satış fiyatını girin. İlgili fiyat tanımlı olmadan satış kaydedilemez.',
         ],
       },
       {
@@ -82,7 +89,8 @@ export const YONETICI_ABONELIK_KONULARI = [
     ],
     ipuclari: [
       'Yeni sözleşme formundaki aylık bedel ve KDV oranları geçerli fiyat tanımından gelir. Formun altındaki "Kullanım faturası" bölümü ilk faturanın kesim ve son ödeme tarihini kaydetmeden önce gösterir.',
-      'Yeni sözleşmede ana sözleşme ve Ek-1 eczacının SMS koduyla onaylanır. Ek-2 ıslak imzalanır; imzalı hâlini sözleşme formundaki "Ek-2 Dosyası Seç" düğmesiyle yükleyin.',
+      'Eczane kartı değiştiğinde imzasız aktif taslaklar yenilenir. Eski SMS kodu geçersiz olur. İmzalı belgeler korunur.',
+      'Ek-2 için kayıttan sonra "Teslim formu oluştur" işlemini kullanın.',
       'SMS ile onaylanan sözleşmenin bilgileri onaydan sonra değiştirilemez. Demo sözleşmenin toplam süresi uzatmalar dahil 30 günü aşamaz.',
       'Silinen sözleşme için yeni fatura kesilmez; belgeler, mevcut borçlar ve ödemeler korunur. Tarihleri eczanenin başka bir aktif sözleşmesiyle çakışan aktif sözleşme geri alınamaz.',
     ],

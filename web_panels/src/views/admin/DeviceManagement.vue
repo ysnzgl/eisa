@@ -80,7 +80,7 @@ const modalTarget  = ref(null);
 
 const EMPTY_FORM = () => ({
   name: '', il: '', ilce: '', adres: '', owner: '', tcNo: '',
-  vergiDairesi: null, vergiNo: '', bankaAdi: '', iban: '', telefon: '', eposta: '', kepAdresi: '', eczaneKodu: '', isActive: true,
+  vergiDairesi: null, vergiNo: '', bankaAdi: '', iban: '', telefon: '', smsTelefon: '', eposta: '', kepAdresi: '', eczaneKodu: '', isActive: true,
 });
 const form      = ref(EMPTY_FORM());
 const formError = ref('');
@@ -102,14 +102,9 @@ const isLandline = computed(() => /^(?:90|0)?[234]\d{9}$/.test(phoneDigits.value
 
 function buildSozlesmePayload() {
   const c = contractForm.value;
-  const pharmacy = form.value;
   const base = {
     ...contractDetails(c),
     imza_tipi: c.imza_tipi,
-    eczane_unvani: pharmacy.name.trim(),
-    eczane_adresi: pharmacy.adres.trim(),
-    eczaci_adi: pharmacy.owner.trim(),
-    eczaci_sms_telefon: isMobile.value && usePharmacyMobile.value ? phoneDigits.value : c.eczaci_sms_telefon,
     cihaz_planlari: contractPlans(c),
     tur: c.tur, baslangic_tarihi: c.baslangic_tarihi,
     durum: c.durum, notlar: c.notlar,
@@ -474,6 +469,7 @@ async function openAdd() {
 }
 
 async function openEdit(pharmacy) {
+  usePharmacyMobile.value = !pharmacy.smsTelefon;
   form.value = {
     name:       pharmacy.name,
     il:         pharmacy.il,
@@ -486,6 +482,7 @@ async function openEdit(pharmacy) {
     bankaAdi:   pharmacy.bankaAdi,
     iban:       pharmacy.iban,
     telefon:    pharmacy.telefon,
+    smsTelefon: pharmacy.smsTelefon || '',
     eposta:     pharmacy.eposta,
     kepAdresi:  pharmacy.kepAdresi ?? '',
     eczaneKodu: pharmacy.eczaneKodu,
@@ -516,6 +513,9 @@ function validatePharmacyForm(f) {
     .filter(([key]) => !String(f[key] ?? '').trim())
     .map(([, label]) => label);
   if (missing.length) return `Zorunlu alanlar boş: ${missing.join(', ')}.`;
+  if (isMobile.value && !usePharmacyMobile.value && !f.smsTelefon) {
+    return 'SMS onayı için eczacının cep telefonunu girin veya mevcut numarayı seçin.';
+  }
   if (!/^[1-9]\d{10}$/.test(f.tcNo.replace(/\s/g, ''))) return 'T.C. kimlik numarası 11 haneli olmalıdır.';
   if (!/^\d{10}$/.test(f.vergiNo.replace(/\s/g, ''))) return 'Vergi numarası 10 haneli olmalıdır.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.eposta.trim())) return 'Geçerli bir e-posta adresi girin.';
@@ -541,6 +541,7 @@ async function saveForm() {
   saving.value    = true;
   formError.value = '';
   try {
+    const pharmacy = { ...form.value, smsTelefon: isMobile.value && usePharmacyMobile.value ? '' : form.value.smsTelefon };
     if (modalMode.value === 'add') {
       if (!contractForm.value.baslangic_tarihi) {
         formError.value = 'Sözleşme başlangıç tarihi zorunludur.';
@@ -549,9 +550,9 @@ async function saveForm() {
       }
       formError.value = missingDevicePlan(contractForm.value);
       if (formError.value) return;
-      await createPharmacy({ ...form.value, sozlesme: buildSozlesmePayload() });
+      await createPharmacy({ ...pharmacy, sozlesme: buildSozlesmePayload() });
     } else {
-      await updatePharmacy(modalTarget.value.id, { ...form.value });
+      await updatePharmacy(modalTarget.value.id, pharmacy);
     }
     await loadPharmacies();
     closeModal();
@@ -1527,14 +1528,14 @@ async function copyAppKey() {
                 <div class="eisa-form-row">
                   <label for="ph-telefon" class="eisa-field-label">Telefon <span style="color:#EF4444;">*</span></label>
                   <input id="ph-telefon" name="telefon" v-model="form.telefon" type="tel" placeholder="05xx xxx xx xx" class="eisa-field" />
-                  <template v-if="modalMode === 'add'">
+                  <template v-if="isMobile || isLandline || !usePharmacyMobile">
                     <label v-if="isMobile" class="eisa-toggle eisa-toggle-row">
                       <input id="ph-use-mobile" v-model="usePharmacyMobile" type="checkbox" />
                       SMS onayı için bu numarayı kullan
                     </label>
                     <label v-if="isLandline || !usePharmacyMobile" class="eisa-form-row eisa-toggle-row">
                       <span class="eisa-field-label">Eczacının cep telefonu (SMS onayı)</span>
-                      <input id="ph-sms" v-model.trim="contractForm.eczaci_sms_telefon" type="tel"
+                      <input id="ph-sms" v-model.trim="form.smsTelefon" type="tel"
                              class="eisa-field" placeholder="05xx xxx xx xx" @input="usePharmacyMobile = false" />
                     </label>
                   </template>
@@ -1583,7 +1584,7 @@ async function copyAppKey() {
                   </select>
                   <span v-if="contractForm.imza_tipi === 'ISLAK'">İmzalı dosyayı kayıttan sonra Sözleşmeler ekranından yükleyin.</span>
                 </label>
-                <SozlesmeForm :form="contractForm" :show-pharmacy-fields="false" />
+                <SozlesmeForm :form="contractForm" />
               </template>
             </div>
 

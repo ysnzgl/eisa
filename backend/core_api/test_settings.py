@@ -24,6 +24,12 @@ CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"
 # Sentry devre dışı
 SENTRY_DSN = ""
 
+# Yerel ortamdan canlı mesajlaşma bilgilerini devralma.
+CONTRACT_SMS_BACKEND = ""
+NETGSM_API_KEY = NETGSM_SMS_SENDER = ""
+NETGSM_OTP_ENTERPRISE = False
+NETGSM_WHATSAPP_USER = NETGSM_WHATSAPP_PASSWORD = NETGSM_WHATSAPP_FROM = ""
+
 # Web sitesi: testlerde siteye HTTP revalidate çağrısı yapılmaz, medya lokal diske yazılır.
 SITE_REVALIDATE_URLS = []
 SITE_REVALIDATE_HEADLESS_HOST = ""

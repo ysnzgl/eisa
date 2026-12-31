@@ -1,14 +1,39 @@
 # Backend — Django 5 + DRF + PostgreSQL
 
+## Netgsm
+
+`apps.core.services.netgsm` sunucu içinden çağrılır. Yeni HTTP ucu yoktur. Canlı ayarları yalnız backend ortamına verin. Test ayarları bu bilgileri temizler.
+
+- [SMS v3](https://api-docs.netgsm.com.tr/sms/sending/send-sms/) için `NETGSM_API_KEY` ve kayıtlı başlıkla birebir aynı `NETGSM_SMS_SENDER` gerekir. [Token yenileme](https://api-docs.netgsm.com.tr/auth/token/refresh-token/) önceki erişim belirtecini geçersiz kılar. Canlı süreçler aynı Django önbelleğini kullanmalıdır. Aynı anahtarı bağımsız ortamlarda paylaşmayın.
+- Sözleşme, Ek-2 ve Belge Merkezi doğrulamasını açmak için [OTP](https://api-docs.netgsm.com.tr/sms/sending/send-otp/) yetkili hesapla `CONTRACT_SMS_BACKEND=apps.core.services.netgsm.send_otp` ayarlayın. Yalnız kurumsal OTP hizmeti varsa `NETGSM_OTP_ENTERPRISE=True` kullanın. Boş backend ayarı onayı kapalı tutar. Alfanümerik göndericide OTP sınırı 155 karakterdir. Belge Merkezi SMS başlığını 32 karakterle sınırlar, doğrulama tam belgeye bağlı kalır.
+- [WhatsApp](https://api-docs.netgsm.com.tr/whatsapp/send-message/) için `NETGSM_WHATSAPP_USER` ve `NETGSM_WHATSAPP_PASSWORD` gerekir. Birden çok gönderici varsa `NETGSM_WHATSAPP_FROM` alanına ülke koduyla birlikte yalnız rakamları yazın. Serbest metni son 24 saatte yazanlara gönderin. Diğer alıcılar için onaylı şablon kullanın.
+
+```python
+from apps.core.services import netgsm
+
+job_id = netgsm.send_sms(phone=telefon, message=bilgi)
+result = netgsm.send_bulk_sms(messages=[(telefon, bilgi), (diger_telefon, diger_metin)], iys_filter="BRAND")
+message_id = netgsm.send_whatsapp(phone=telefon, message=yanit)
+message_id = netgsm.send_whatsapp_template(phone=telefon, template=sablon, parameters=[ad])
+```
+
+Alıcılar Türkiye cep numarasıdır. Toplu gönderimde tekrarlanan numara veya geçersiz girdi tüm isteği gönderimden önce durdurur. Tekli SMS varsayılanı `NONE` yalnız bilgilendirme içindir. Ticari gönderimde uygun İYS filtresini açıkça seçin (`BRAND`, `RETAILER`, `BRAND_AND_RETAILER`). Şablon gövdesinde sıralı değerler için liste, adlı değerler için sözlük verin.
+
+Kimlik, sağlayıcının isteği kabul ettiğini gösterir. Teslimat ayrıca izlenmelidir. Toplu sonuçta `job_id`, `accepted`, `rejected`, `rejected_items` (sıfırdan başlayan giriş sırası ve ret kodu) ve `truncated` (listenin eksik olması) bulunur. Yerel girdi hatası `ValueError`, yapılandırma veya sağlayıcı hatası `NetgsmError` üretir. Zaman aşımında ve kısmi kabulde tüm listeyi otomatik tekrarlamayın.
+
 ## Belge Merkezi (2026-12-28)
 
 `apps.belgeler` içinde `Dosya` belgeyi, `Surum` ana metin ve eklerin birlikte kaydedilen sürümünü, `SozlesmeBelgesi` sözleşmenin kullandığı sürümü ve `OncekiSozlesme` önceki kopyayı tutar. Geçişler hazır taslakları yayınlamaz. Yeni kayıtta önce eczaneye özel yayın, ardından standart yayın aranır. Yayın yoksa mevcut Word üretimi devam eder.
 
 `revisions.py` seçilen kayıtları denetler ve eski kopyayı arşivler. ZIP içindeki kayıt bilgileri imzalı taramaların depolama anahtarlarını içerir. Depolama temizliğinde bu başvuruları koruyun. PDF üretimi ReportLab ve DejaVu kullanır. [Kurulum ve doğrulama](../belge-merkezi.md).
 
+## Ek-1 veri kaynakları (2026-12-31)
+
+`contract_versions.party_fields` eczane kartından unvan, adres, eczacı ve SMS telefonunu okur. Ayrı SMS numarası yoksa cep telefonu olan eczane numarası kullanılır. Sabit hatta kod gönderilmez. Ödeme hesabı aktif şirket hesaplarından varsayılan önceliğiyle seçilir. Şablondaki `eczane.iban` ve `eczane.banka` ise eczanenin kendi hesabıdır.
+
 ## Sözleşme arşivi (2026-12-13)
 
-`Sozlesme.objects` yalnız silinmemiş kayıtları döndürür. Yönetici arşivi `tum_kayitlar` kullanır. Silme ve dönem üretimi aynı sözleşme satırını kilitler. Eski faturalar ve onay kanıtı korunur. Yeni sözleşmelerde ilk planlanan vade geçmişte olabilir, gerçek kesim her zaman fiili gündür.
+`Sozlesme.objects` yalnız silinmemiş kayıtları döndürür. Yönetici arşivi `tum_kayitlar` kullanır. Silme ve dönem üretimi aynı sözleşme satırını kilitler. Eski faturalar ve onay kanıtı korunur.
 
 ## Orijinal fatura PDF’leri (2026-12-13)
 
@@ -16,17 +41,19 @@
 
 ## Kullanım faturası (2026-12-31)
 
-Varsayılan aylık kesim 15, vade 25’tir. Ötelemesiz katılım ayı ücretsizdir. Öteleme varsa katılım ayı ilk ay sayılır. Özel vadede `services.kullanim_donemi` her ay seçilen günden 10 gün geri gider. Kısa ayda vade son güne çekilir, sonraki ay asıl güne döner. Ötelemesiz sözleşmede ilk kesim aktivasyon ayına alınırsa o ayın kullanımı aktivasyondan itibaren ücretlendirilir. Geçmiş başlangıçlı yeni kayıtta geçmiş dönemlerin kesimi kayıt günü yapılır. Mevcut sabit takvimin geciken toplu işinde dönem tarihleri korunur.
+Kullanım faturası her ayın 15’inde kesilir ve aynı ayın 25’inde ödenir. Öteleme yoksa katılım ayı ücretsizdir, ilk kesim sonraki aydadır. 3–6 ay ötelemede aktivasyon ayı ilk aydır. Aktivasyonun günü hesabı değiştirmez. Ocak ayında başlayan tüm sözleşmelerde 4 ay öteleme ilk kesimi 15 Nisan’a getirir. Eski 1 ve 2 ay kayıtları normal takvimi kullanır.
+
+`services.kullanim_donemi` yalnız tam takvim aylarını ücretlendirir. İlk ve son eksik aylar ile eski bir faturanın kısmen kapsadığı ay için gün farkı kesilmez. İptal edilen eksik dönem manuel olarak yeniden kesilemez. Daha önce kesilmiş faturalar kendi dönem ve tutarlarını korur. Geçmiş aktivasyonda her ayın kendi 15 ve 25 tarihleri kullanıldığı için kayıt sırasında vadesi geçmiş borç oluşabilir.
 
 ## Sözleşme v2 ve SMS onayı (2026-12-13)
 
-İlk v2 kayıtları `2026-12-13-v2` sürüm/tarih ve Ek-1/Ek-2 DOCX kopyalarıyla oluşturulur. `contract_versions`, `contract_v2`, `contract_approval` modülleri; migration `abonelik.0026/0027`. Önemli hükümler kabulü + süreli, deneme/gönderim sınırlı SMS kodu; sürüm, hash, IP, cihaz ve zaman kanıtı. Onaylı koşullar/planlar düzenlenemez. Ek-2 yüklemesi ana sözleşmenin onayını değiştirmez. DOCX ve PDF çıktıları LibreOffice gerektirmez. SMS sağlayıcısı henüz seçilmedi; yapılandırma yokken onay kapalıdır. [Ayrıntı ve kurulum](../abonelik-sozlesme-v2-2026-12-13.md).
+İlk v2 kayıtları `2026-12-13-v2` sürüm/tarih ve Ek-1/Ek-2 DOCX kopyalarıyla oluşturulur. `contract_versions`, `contract_v2`, `contract_approval` modülleri; migration `abonelik.0026/0027`. Önemli hükümler kabulü + süreli, deneme/gönderim sınırlı SMS kodu; sürüm, hash, IP, cihaz ve zaman kanıtı. Onaylı koşullar/planlar düzenlenemez. Ek-2 yüklemesi ana sözleşmenin onayını değiştirmez. DOCX ve PDF çıktıları LibreOffice gerektirmez. SMS onayı yapılandırma yokken kapalıdır. [Netgsm kurulumu](#netgsm).
 
 ## Abonelik sözleşmesi ve sponsorluk mali akışı (2026-11-08)
 
 Kullanıcı incelemesi düzeltmesi: `pharmacies.0019` fiziksel seri envanterini, `abonelik.0025` ödeme planı-cihaz bağını ekler. Provizyon ve mevcut kiosk eşleştirmesi aynı atomik servisle yapılır. Kaynak DOCX'ler SHA-256 kaydıyla `backend/contract_templates` içinde saklanır; yeni sürümde görüntüleme tam doldurulan DOCX'ten HTML üretir. Admin ve eczacı indirmesi aynı üreticiyi kullanır; eczacı sorgusu kendi eczanesiyle sınırlanır. Ek-2 manuel 4/5/7 bölümleri ve Ek-1 sabit paket/teyit hükümleri korunur. Bölge/tarife API'sinde kullanıcıdan kod istenmez.
 
-`abonelik` migration 0020-0024; Tahsis cihaz modeli, gerçek kesim/hizmet/vergi alanları, resmi tatil takvimi, iki ayrı ıslak imza belgesi, varsayılan ıslak imza, bölge/tarife snapshot'ları ve ayrı fatura tekilliklerini ekler. Mevcut sözleşmeler `LEGACY` olarak korunur; yalnız yeni `2026-EK1` kayıtları yeni belge setini kullanır. Yeni dönemlerde abonelik ve her cihaz ödeme planı ayrı fatura üretir; ötelemeler ve kesimden 7 iş günü sonraki vadeler birbirinden bağımsızdır. Eski `BIRLESIK` kayıtları mali geçmiş için okunur, yeni birleşik fatura üretilmez. `contract_docx.py`, ortamda tanımlı onaylı Ek-1/Ek-2 DOCX şablonlarının yalnız değişken hücrelerini doldurur ve eksik alan kontrolü sunar.
+`abonelik.0020`–`0024` geçişleri tahsis cihazlarını, kesim, hizmet ve vergi alanlarını, resmi tatil takvimini ve ayrı fatura kayıtlarını ekledi. `LEGACY` ve `2026-EK1` kayıtlarının belge sürümü korunur. Eski şablonlardaki 7 iş günü ifadesi güncel kullanım takvimine uygulanmaz. Otomatik kesimde kullanım bedeli ile cihaz planları ayrı faturalanır. Manuel işlemde aynı dönem için birleşik fatura oluşturulabilir.
 
 `campaigns` migration 0036-0037; tarihli bölge/tarife, kampanya tarife snapshot'ı, sponsor tahsilatı, değişmez hesap özeti ve eczane katkı hakedişini ekler. Katkı havuzu fiili brüt tahsilatın %15'idir; hizmet aralığını kapsayan abonelik faturası ve mevcut cihaz atama tarihçesi üzerinden cihaz-gün oranıyla dağıtılır. Öteleme günleri paydaya girmez ve geriye dönük hak doğurmaz; teknik fatura eksikliğinde hesap hata vererek bekler. Bölge paydası yalnız yayın atamalarıyla daraltılmaz. Eczane faturası tebliğinden 15 gün sonra katkı ödeme vadesi üretilir. Hesaplanmış tahsilat değiştirilemez; sıfır sonuç da kesin hesap olarak korunur. Ara bildirim, mahsup, iade ve eksik cihaz geçmişiyle ilgili açık işler kod inceleme raporunda listelenir.
 
@@ -136,7 +163,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 | `/api/announcements/admin/` | `AdminAnnouncementViewSet` | JWT (SuperAdmin) | Genel duyuru CRUD; sistem duyurusunda sınırlı PATCH |
 | `/api/announcements/me/active/` | `ActiveAnnouncementsView` | JWT (Eczacı) | Bugünkü hedeflenmiş occurrence ve sistem uyarıları |
 | `/api/announcements/{id}/read/` | `MarkAnnouncementReadView` | JWT (Eczacı) | Bugünkü occurrence için okundu kaydı |
-| `/api/abonelik/sozlesmeler/` | `SozlesmeViewSet` | JWT (SuperAdmin) | Sözleşme CRUD (12/24/36 ay + öteleme) |
+| `/api/abonelik/sozlesmeler/` | `SozlesmeViewSet` | JWT (SuperAdmin) | Sözleşme oluşturma, düzenleme ve arşivleme. Yeni standart sözleşmeler 24 ay + öteleme. |
 | `/api/abonelik/sozlesmeler/{id}/cihaz-plani/` | `SozlesmeViewSet.cihaz_plani` | JWT (SuperAdmin) | Cihaz ödeme planı upsert (PUT) |
 | `/api/abonelik/sozlesmeler/{id}/uzat/` | `SozlesmeViewSet.uzat` | JWT (SuperAdmin) | Sözleşme uzatma (standart ay / demo gün) |
 | `/api/abonelik/sozlesmeler/{id}/gecmis/` | `SozlesmeViewSet.gecmis` | JWT (SuperAdmin) | Uzatma tarihçesi + eczane sözleşme zinciri |
@@ -264,7 +291,7 @@ gunicorn core_api.wsgi --bind 0.0.0.0:8000  # Prod
 - `Sozlesme`: Eczane hizmet sözleşmesi (eczane FK PROTECT, **tur [DEMO/STANDART]**, sozlesme_tipi_ay [12/24/36, standartta], **demo_gun [1..30, demo'da]**, baslangic_tarihi, oteleme_ay, aylik_kullanim_bedeli [def 3900], durum [**AKTIF/IPTAL** — girişte AKTIF, iptalde IPTAL], **ek_ay_toplam/ek_gun_toplam** [uzatma birikimi], **onceki_sozlesme FK self** [tarihçe zinciri], notlar). Türetilen: `toplam_ay`, `toplam_gun`, `bitis_tarihi` (demo: gün, standart: ay), `kalan_gun`, **`suresi_doldu`** (AKTIF & bitiş geçmiş), **`etkin_durum` [AKTIF/SURESI_DOLDU/IPTAL]** (türetilir — ayrı "tamamlandı" durumu YOK).
 - `SozlesmeUzatma`: Sözleşme uzatma tarihçesi (sozlesme FK CASCADE, ek_ay/ek_gun, neden, audit). Standart=ay, demo=gün; demo toplamı 30 günü aşamaz.
 - `SozlesmeTalebi`: Eczacı sözleşme talebi (eczane FK, talep_tipi [YENI/UZATMA/IPTAL], durum [BEKLIYOR/ONAYLANDI/REDDEDILDI], hedef_sozlesme FK, istenen_tur/istenen_tip_ay/istenen_demo_gun/ek_ay/ek_gun, aciklama, red_nedeni, karar_veren, olusan_sozlesme). Admin onayında uygulanır.
-- `CihazOdemePlani`: Cihaz taksit planı (sozlesme OneToOne CASCADE, pesin_fiyat, vade_farki_orani [%], taksit_sayisi [1/4/8/12], baslangic_tarihi, durum). Türetilen: `toplam_tutar = pesin*(1+vade/100)`, `taksit_tutari = toplam / taksit_sayisi`. **Kural:** taksit_sayisi != 1 (peşin değil) iken vade_farki_orani > 0 zorunlu (serializer validasyonu).
+- `CihazOdemePlani` yeni satışlarda 1–6 taksit destekler. Peşin satış 1 taksittir. Ekran boyutu ve taksit sayısı sözleşmedeki `cihaz_fiyatlari_snapshot` tablosundan birim toplam bedeli belirler. Son taksit yuvarlama farkını kapatır. Mevcut uzun vadeli kayıtlar korunur.
 - `Fatura`: Cariye borç kalemi (eczane FK PROTECT, sozlesme/cihaz_plani FK SET_NULL, tip [KULLANIM_BEDELI/CIHAZ_TAKSIT], donem [YYYY-MM], taksit_no nullable, tutar, vade_tarihi, durum [BEKLIYOR/ODENDI/GECIKTI/IPTAL], odenme_tarihi, aciklama). Partial unique constraint: taksit_no dolu iken (eczane,tip,donem,taksit_no); NULL iken (eczane,tip,donem) — idempotent üretim.
 - `Odeme`: Tahsilat kaydı (fatura FK CASCADE, tutar, yontem [KREDI_KARTI/OTOMATIK_CEKIM/MANUEL], odeme_tarihi). Mock; gerçek gateway çağrısı yok — tek entegrasyon noktası `services.ode_fatura`.
 
@@ -340,13 +367,14 @@ Notlar (QR contract, 2026-07-20):
 6. Admin sistem duyurusunda yalnız `title`, `message`, `action_label`, `severity`, `active` alanlarını değiştirebilir; sistem duyurusu DELETE 405 döner.
 7. Session detayındaki normalize etken madde satırları, kiosk öneri JSON snapshot'ı ile karşılaştırılarak additive `source=RECOMMENDED|PHARMACIST_ADDED` alanını döndürür; bu ayrım için şema değişikliği gerekmez.
 
-### Abonelik / Faturalandırma Akışı *(2026-10-01)*
-1. SuperAdmin → web_panels AbonelikYonetimi → `POST /api/abonelik/sozlesmeler/` → `Sozlesme` (12/24/36 ay + öteleme ayı). Öteleme her ay sözleşme sonuna eklenir (vade kaydırma): örn. 24 + 6 = 30 ay.
-2. Opsiyonel cihaz planı → `PUT /api/abonelik/sozlesmeler/{id}/cihaz-plani/` → `CihazOdemePlani` (peşin + vade farkı → 4/8 eşit taksit).
-3. Scheduler `gunluk_faturalandirma` (her gün 02:00 UTC, `apps/campaigns/management/commands/run_scheduler.py`) üç idempotent adım çalıştırır:
-   - `faturala_kullanim_bedeli`: AKTIF sözleşmelerde öteleme bittikten (`kullanim_bedeli_baslangic`) sözleşme bitişine kadar, içinde bulunulan dönemin kullanım bedeli faturası.
-   - `faturala_cihaz_taksit`: Ayın ilk haftasında (vade ayın 7'si) sıradaki cihaz taksiti; ayda tek taksit, taksit sayısı dolunca plan TAMAMLANDI.
-   - `guncelle_gecikmis_faturalar`: Vade + `GRACE_DAYS` (7) geçmiş BEKLIYOR faturaları GECIKTI yapar.
+### Abonelik ve faturalandırma akışı (2026-12-31)
+1. Yönetici `POST /api/abonelik/sozlesmeler/` ile sözleşme oluşturur. Yeni standart sözleşmelerin süresi 24 aydır. Öteleme bu süreye eklenir. Örneğin 4 ay ötelemeyle toplam süre 28 aydır. [İlk kesim hesabı](#kullanım-faturası-2026-12-31) ayrıca yapılır.
+2. Opsiyonel `cihaz_planlari` listesi sözleşmeyle birlikte kaydedilir. Satılık cihaz için seçilen taksit fiyatının tanımlanmış olması gerekir.
+3. `apps/campaigns/management/commands/run_scheduler.py` günlük `gunluk_faturalandirma` işini 02:00 UTC için kaydeder. `apps/abonelik/jobs.py` iki adımı sırayla çalıştırır.
+   - `faturala_ayri` aktif standart sözleşmelerde kesim günü gelmiş tam kullanım aylarını ve cihaz planlarını ayrı işler. Daha önce faturalanan dönemleri tekrar kesmez. Tüm taksitleri faturalanmış cihaz satış planını tamamlar.
+   - `guncelle_gecikmis_faturalar` son ödeme tarihi geçmiş `BEKLIYOR` kayıtlarını `GECIKTI` yapar. Örneğin 25 Nisan vadeli açık fatura 26 Nisan’daki günlük işlemde gecikmiş olarak işaretlenir.
+
+   Panel erişimi ayrıca değerlendirilir. `GRACE_DAYS` 7 gündür. Vade üzerinden 7 günden fazla süre geçmiş açık borç erişimi kısıtlayabilir. Bu süre son ödeme tarihini değiştirmez.
 4. Eczacı `GET /api/abonelik/hesabim/` ile borç/erişim/**panel_kisitli** durumunu, `POST /api/abonelik/faturalarim/{id}/ode/` ile "Ödeme Yap" (mock) tahsilatını yapar → fatura ODENDI. Ayrıca `odemelerim/`, `hareketlerim/`, `taleplerim/` (GET+POST) eczacıya açık.
 5. **Kısıtlı panel (hard-block değil):** `services.panel_kisitli(eczane_id)→(bool, neden [SOZLESME_YOK|ODEME_GECIKTI])`. Login/refresh 403 KALDIRILDI — eczacı her zaman girer; aktif sözleşmesi yoksa veya ödeme gecikmişse yalnız "Hesabım ve Ödemeler" erişilebilir. Backend enforcement: `IsEczaciPanelAcik` (eczacı+açık) ve `PanelAcikVeyaAdmin` (admin veya açık eczacı) izinleri. Uygulandığı yerler: analytics (`IsEczaci` alias→`IsEczaciPanelAcik`), destek create, announcements duty write. Açık kalan: abonelik hesabım/faturalarım/talep, announcements me/active + read, auth, users/me.
 6. **Demo/Sözleşmesizlik:** Demo bir sözleşme türüdür (`tur=DEMO`). `eczane_demo_modunda()` = aktif sözleşme DEMO. **Yeni eczane oluştururken sözleşme zorunlu**: `POST /api/pharmacies/` nested write-only `sozlesme`; `EczaneViewSet.perform_create` tek UoW. `EczaneSerializer` liste rozetleri: `aktif_sozlesme {tur, bitis_tarihi, kalan_gun}` + `odeme_durumu [DEMO/GECIKTI/BEKLEYEN/GUNCEL/YOK]`.

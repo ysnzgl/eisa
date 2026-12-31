@@ -36,22 +36,21 @@ describe('Yeni eczane ve sözleşme bilgileri', () => {
   afterEach(() => wrapper.unmount());
 
   it.each([
-    ['0532 123 45 67', '', '05321234567'],
-    ['+90 (532) 123 45 67', '', '905321234567'],
-    ['+90 (532) 123 45 67', '05421234567', '05421234567'],
-    ['0312 123 45 67', '', ''],
-    ['0312 123 45 67', '05521234567', '05521234567'],
-  ])('%s ile kayıt sırasında kimlik ve adresi tek formdan sözleşmeye aktarır', async (phone, sms, expected) => {
+    ['0532 123 45 67', ''],
+    ['+90 (532) 123 45 67', ''],
+    ['+90 (532) 123 45 67', '05421234567'],
+    ['0312 123 45 67', ''],
+    ['0312 123 45 67', '05521234567'],
+  ])('%s ile kayıtta kimlik ve SMS numarasını yalnız eczane kartına yazar', async (phone, sms) => {
     const section = wrapper.get('#pharmacy-modal .sf-wrapper');
-    expect(section.text()).not.toMatch(/Eczane unvanı|Eczacı adı soyadı|Eczane tam adresi|SMS onayı/);
+    expect(section.text()).not.toMatch(/Ek-1 Bilgileri|Eczane unvanı|Eczacı adı soyadı|Eczane tam adresi|SMS onayı|IBAN|Banka adı/);
+    expect(section.text()).toContain('Depozito');
     expect(section.text()).not.toContain('Teslim eden personel');
     expect(section.text()).toContain('Teslim formu oluştur');
     const start = section.get('[name="baslangic_tarihi"]');
-    const due = wrapper.get('#pharmacy-modal [name="ilk_fatura_odeme_tarihi"]');
-    expect(due.element.value).toMatch(/^\d{4}-\d{2}-25$/);
+    expect(wrapper.find('#pharmacy-modal [name="ilk_fatura_odeme_tarihi"]').exists()).toBe(false);
     await start.setValue('2025-12-13');
-    expect(due.element.value).toBe('2026-01-25');
-    await due.setValue('2026-01-30');
+    await section.get('[name="oteleme_ay"]').setValue('4');
     await wrapper.get('#ph-il').setValue('6');
     await flushPromises();
     await wrapper.get('#ph-ilce').setValue('1');
@@ -71,13 +70,17 @@ describe('Yeni eczane ve sözleşme bilgileri', () => {
     await wrapper.get('#pharmacy-modal .eisa-modal-footer .eisa-btn-cta').trigger('click');
     await flushPromises();
     expect(http.post).toHaveBeenCalledWith('/api/pharmacies/', expect.objectContaining({
-      telefon: phone,
+      telefon: phone, eczaci_sms_telefon: sms, ad: 'Merkez Eczanesi', sahip_adi: 'Ayşe Örnek',
+      adres: 'Örnek Mahallesi No 5',
       sozlesme: expect.objectContaining({
-        eczane_unvani: 'Merkez Eczanesi', eczaci_adi: 'Ayşe Örnek',
-        baslangic_tarihi: '2025-12-13', ilk_fatura_odeme_tarihi: '2026-01-30',
-        eczane_adresi: 'Örnek Mahallesi No 5', eczaci_sms_telefon: expected,
+        baslangic_tarihi: '2025-12-13', oteleme_ay: 4,
       }),
     }));
+    const payload = http.post.mock.calls.find(([url]) => url === '/api/pharmacies/')[1];
+    expect(payload.sozlesme).not.toHaveProperty('ilk_fatura_odeme_tarihi');
+    for (const field of ['eczane_unvani', 'eczaci_adi', 'eczane_adresi', 'eczaci_sms_telefon', 'odeme_iban', 'odeme_banka']) {
+      expect(payload.sozlesme).not.toHaveProperty(field);
+    }
   });
 });
 
